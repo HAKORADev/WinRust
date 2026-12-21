@@ -40,6 +40,24 @@ patch is listed.
 
 - The **App history** page shows its time column in the user's own time format instead of the
   hardcoded 24-hour `13:11`. The stored history file keeps its sortable 24-hour format.
+- **Compressed memory** is read now: the store process is looked up by its real name
+  (`MemCompression`) as well as the display name, so the memory page's "In use (compressed)" line
+  actually appears instead of staying at 0.
+- **Slots used** now counts the SMBIOS type 17 structures (one per physical memory position, empty
+  or not) instead of summing the type 16 device counts, which some boards overstate — the row
+  matched the real slot count again (the type 16 sum stays as the fallback for tables without any
+  type 17, as on some VMs).
+- The Speed page no longer lies after a reinstall: groups whose undo files are gone but whose
+  artifacts are still on the system show **"already set, not from here"** instead of a blind Off.
+  Detection reads the real state per group — the hosts block marker, the known updater services
+  sitting disabled, the Defender exclusion paths in the registry (registry groups were covered by
+  `tweaks::already_set` before; these three were not). The markers search has a host test.
+
+### topbar (the bar), continued
+
+- **Airplane mode has its own tray icon now**: while airplane mode is on, the network spot in the
+  bar draws the same airplane glyph the quick-settings tile uses, instead of reading the turned-off
+  radio as "no network".
 
 ### common (winrust-common)
 
