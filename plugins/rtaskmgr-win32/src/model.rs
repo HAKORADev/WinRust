@@ -411,12 +411,18 @@ pub fn build_rows(d: &Data, c: &BuildCtx) -> Vec<Row> {
             .hist
             .iter()
             .filter(|h| q.is_empty() || h.iter().any(|c| c.to_lowercase().contains(&q)))
-            .map(|h| Row {
-                key: h[0].clone(),
-                cells: h.clone(),
-                sortv: vec![f64::NAN, h[1].parse().unwrap_or(0.0), h[2].parse().unwrap_or(0.0), h[3].parse().unwrap_or(0.0), h[4].parse().unwrap_or(0.0), f64::NAN],
-                heat: vec![None; 6],
-                ..Default::default()
+            .map(|h| {
+                // the stored stamp keeps its 24-hour shape (it is the file format, sortable); the row
+                // shows it in the user's own time format: 1:11 PM on a 12-hour machine (patch 1)
+                let mut cells = h.clone();
+                cells[0] = winrust_common::times::stamp_display(&h[0]);
+                Row {
+                    key: h[0].clone(),
+                    cells,
+                    sortv: vec![f64::NAN, h[1].parse().unwrap_or(0.0), h[2].parse().unwrap_or(0.0), h[3].parse().unwrap_or(0.0), h[4].parse().unwrap_or(0.0), f64::NAN],
+                    heat: vec![None; 6],
+                    ..Default::default()
+                }
             })
             .collect(),
         Page::Rules => d
