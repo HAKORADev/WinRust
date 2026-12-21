@@ -53,6 +53,16 @@ patch is listed.
   sitting disabled, the Defender exclusion paths in the registry (registry groups were covered by
   `tweaks::already_set` before; these three were not). The markers search has a host test.
 
+### rust-settings (Settings)
+
+- **The arrow keys scroll now**: up and down roll the page's rows (two rows per press), the way the
+  wheel does. Before, up and down switched pages.
+- **Left and right switch tabs** — with or without Tab held (patch 1: they did nothing on a page).
+- **A visible scrollbar** stands on the right edge of a page whose rows do not fit: a thin track and
+  thumb the mouse can use — grab the thumb to drag, click the track to page half a view. It shares
+  the same scroll position as the wheel and the arrows; it hides while everything fits and while a
+  dialog, a list or a confirmation holds the page.
+
 ### topbar (the bar), continued
 
 - **Airplane mode has its own tray icon now**: while airplane mode is on, the network spot in the

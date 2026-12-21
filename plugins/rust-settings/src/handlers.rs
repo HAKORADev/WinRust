@@ -5,6 +5,25 @@
 use super::*;
 
 pub(super) unsafe fn on_mousemove(hwnd: HWND, lp: LPARAM) -> LRESULT {
+        // a grabbed scrollbar thumb rides the pointer: the thumb's top follows the pointer's y (patch 1)
+        if APP.with_borrow(|a| a.sbar.is_some()) {
+            let y = (lp >> 16) as i16 as i32;
+            let mut rc: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut rc);
+            let moved = APP.with_borrow_mut(|a| {
+                let grab = a.sbar?;
+                let (track, thumb, max) = scrollbar(a, rc.right, rc.bottom)?;
+                let run = (track.bottom - track.top - (thumb.bottom - thumb.top)).max(1);
+                let s = ((y - grab - track.top).max(0) as i64 * max as i64 / run as i64) as i32;
+                let moved = a.scroll != s.min(max);
+                a.scroll = s.min(max);
+                Some(moved)
+            });
+            if moved == Some(true) {
+                InvalidateRect(hwnd, null(), 0);
+            }
+            return 0;
+        }
         if let Some(src) = APP.with_borrow(|a| a.drag) {
             let (mut rc, dpi) = (std::mem::zeroed::<RECT>(), APP.with_borrow(|a| a.dpi));
             GetClientRect(hwnd, &mut rc);
@@ -94,6 +113,26 @@ pub(super) unsafe fn on_lbuttondown(hwnd: HWND, lp: LPARAM) -> LRESULT {
         APP.with_borrow_mut(|a| {
             if a.prompt.is_none() && a.connecting.is_none() && a.msg.take().is_some() {
                 KillTimer(hwnd, MSG_TIMER);
+            }
+        });
+        // the scrollbar: grabbing the thumb drags it, a click on the track pages half a view (patch 1)
+        APP.with_borrow_mut(|a| {
+            if a.home || a.prompt.is_some() {
+                return;
+            }
+            let Some((track, thumb, _)) = scrollbar(a, rc.right, rc.bottom) else { return };
+            if x < track.left - 6 || x > track.right + 6 {
+                return;
+            }
+            if y >= thumb.top && y <= thumb.bottom {
+                a.sbar = Some(y - thumb.top);
+                SetCapture(hwnd);
+                InvalidateRect(hwnd, null(), 0);
+            } else {
+                let view = rc.bottom * 96 / a.dpi.max(1);
+                let step = (view - ROWS_TOP).max(ROW_H) / 2 * if y < thumb.top { -1 } else { 1 };
+                clamp_scroll(hwnd, step);
+                InvalidateRect(hwnd, null(), 0);
             }
         });
         if let Some(i) = tile_under(rc.right, x, y) {
@@ -260,9 +299,24 @@ pub(super) unsafe fn on_keydown(hwnd: HWND, wp: WPARAM) -> LRESULT {
                 }
             }
             VK_RETURN if APP.with_borrow(|a| a.pending > 0) => finish_confirm(hwnd, true),
-            k @ (VK_UP | VK_DOWN) => {
-                let to = APP.with_borrow(|a| if k == VK_UP { a.page.saturating_sub(1) } else { (a.page + 1).min(a.pages.len() - 1) });
-                goto(hwnd, to);
+            k @ (VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT)
+                if !APP.with_borrow(|a| a.home) && APP.with_borrow(|a| a.pending == 0 && a.prompt.is_none() && a.pick.is_none()) =>
+            {
+                if matches!(k, VK_UP | VK_DOWN) {
+                    // the arrows roll the page's rows (patch 1: up and down switched pages before)
+                    let mut rc: RECT = std::mem::zeroed();
+                    GetClientRect(hwnd, &mut rc);
+                    let step = 2 * ROW_H * APP.with_borrow(|a| a.dpi.max(96)) / 96;
+                    clamp_scroll(hwnd, if k == VK_UP { -step } else { step });
+                } else {
+                    // the tabs: left and right walk the pages, with or without Tab held
+                    // (patch 1: the page order was walked with up and down)
+                    let to = APP.with_borrow(|a| {
+                        let d = if k == VK_LEFT { -1 } else { 1 };
+                        (a.page as i32 + d).clamp(0, a.pages.len() as i32 - 1) as usize
+                    });
+                    goto(hwnd, to);
+                }
                 InvalidateRect(hwnd, null(), 0);
             }
             _ => {}

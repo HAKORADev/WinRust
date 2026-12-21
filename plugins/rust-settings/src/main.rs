@@ -229,6 +229,7 @@ struct App {
     arr: Option<ArrDrag>,   // a display of the arrangement picture is being dragged
     layout: Vec<display::Mon>, // the displays as the picture shows them
     armed: Option<String>,  // the row (by label) whose destructive action waits for a second click
+    sbar: Option<i32>,      // the scrollbar's thumb is being dragged: the pointer's y minus the thumb's top
     apps: Option<Vec<ext::App>>, // the installed programs, read when the page opens
 }
 
@@ -584,6 +585,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 release_tile(hwnd, lp);
                 let dropped = APP.with_borrow_mut(|a| {
                     a.drag = None;
+                    a.sbar = None;
                     a.arr.take().map(|d| (d, a.layout.clone()))
                 });
                 if let Some((d, mons)) = dropped {

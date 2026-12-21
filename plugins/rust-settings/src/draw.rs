@@ -117,6 +117,38 @@ pub(super) fn max_scroll(rows: usize, ch: i32) -> i32 {
     (ROWS_TOP + ROW_H * rows as i32 + 24 - ch).max(0)
 }
 
+/// The scrollbar of the open page in a client `cw × ch` (device px): the track and the thumb on the
+/// right edge, and the scroll maximum (logical px) behind them. None while everything fits, on the
+/// home grid, or while a dialog holds the page — the thumb rides the same `scroll` the wheel and the
+/// arrows drive (patch 1).
+pub(super) fn scrollbar(a: &App, cw: i32, ch: i32) -> Option<(RECT, RECT, i32)> {
+    if a.home || (a.page == SECURITY_PAGE && security::is_home()) || a.pick.is_some() || a.prompt.is_some() || a.pending > 0 {
+        return None;
+    }
+    let pg = a.pages.get(a.page)?;
+    let dpi = a.dpi.max(1);
+    let p = |v: i32| v * dpi / 96;
+    let max = max_scroll(pg.rows.len(), ch * 96 / dpi);
+    if max <= 0 {
+        return None;
+    }
+    let top = p(ROWS_TOP - 8);
+    let track_h = ch - top - p(12);
+    if track_h < p(40) {
+        return None;
+    }
+    let (l, r) = (cw - p(11), cw - p(5));
+    let track = RECT { left: l, top, right: r, bottom: top + track_h };
+    // the thumb keeps the share of the track the visible rows keep of the whole page
+    let view = (ch - top) as i64;
+    let total = view + p(max) as i64;
+    let th = ((view * track_h as i64 / total) as i32).max(p(24));
+    let run = (track_h - th).max(1) as i64;
+    let thumb_top = top + (run * a.scroll.min(max) as i64 / max as i64) as i32;
+    let thumb = RECT { left: l, top: thumb_top, right: r, bottom: thumb_top + th };
+    Some((track, thumb, max))
+}
+
 /// Paints the title bar and border in the style's colours (Windows 11; older Windows ignores the calls and keeps its own).
 pub(super) unsafe fn frame(hwnd: HWND) {
     let t = theme();
@@ -661,6 +693,11 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                     shape(mem, RECT { left: r.right - p(6), top: a0, right: r.right - p(3), bottom: a1 }, mix(t.card, t.dim, 0.6 * k), rd(3) * 2);
                 }
                 RestoreDC(mem, saved);
+            }
+            // the page's scrollbar: a thin thumb on the right edge, for the mouse (patch 1)
+            if let Some((track, thumb, _)) = scrollbar(a, cw, ch) {
+                shape(mem, track, mix(t.bg, t.fg, 0.08), rd(4));
+                shape(mem, thumb, mix(t.bg, t.fg, 0.30), rd(4));
             }
             // the cube of the tile breaks apart over its page, or flies back together on the grid
             if let Some((i, k, opening)) = home::FX.with_borrow_mut(|f| f.morph()) {
