@@ -74,3 +74,22 @@ patch is listed.
 - New `times` module: `time_text` (a SYSTEMTIME in the user's short-time format, with or without
   seconds) and `stamp_display` (a stored history stamp shown in the user's time format, date left
   ISO, junk passes through unchanged). Used by the Event Viewer and the App history page.
+
+### Still to do in this patch
+
+The rest of the patch 1 list, not started yet (the changelog grows with every change, in place):
+
+- **Explorer**: the context menu does not show the system-registered entries (NVIDIA Control Panel,
+  Lock Hunter and friends) and has no option for them; per-folder sort defaults instead of an
+  explorer-wide one; sorting by date must stop pinning folders to the top; the selection highlight
+  should end with the file's visible text, not run the whole row; the grid/details button of the
+  This PC disk area does nothing and has to support both views; the Quick access and This PC sidebar
+  groups should collapse; the sidebar itself and the "Map network drive..." button should be
+  switchable; "Show more options" becomes "System menu"; the system menu must not stall the
+  explorer while it opens.
+- **All WinRust windows**: the slider behaviour fix and resizable/maximizable windows instead of
+  fixed resolutions.
+
+Cross-check status: `winrust-common`, `rtaskmgr-win32`, `rust-settings` and `wintools` compile clean
+for `x86_64-pc-windows-msvc` (this sandbox's cross-check); `topbar` cannot be checked here — its
+`windows` crate needs more memory than the machine has, so its changes wait for a Windows build.
