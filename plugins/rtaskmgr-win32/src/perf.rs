@@ -12,9 +12,11 @@ struct Counter(PDH_HCOUNTER);
 pub struct Perf {
     query: PDH_HQUERY,
     disk_time: Option<Counter>,
+    disk_idle: Option<Counter>, // 100 - это число и есть честная занятость диска (см. sample)
     disk_read: Option<Counter>,
     disk_write: Option<Counter>,
     disk_lat: Option<Counter>,
+    mem_comp: Option<Counter>,
     disk_time_a: Option<Counter>, // то же по каждому физическому диску (PhysicalDisk(*))
     disk_read_a: Option<Counter>,
     disk_write_a: Option<Counter>,
@@ -67,6 +69,7 @@ pub struct Sample {
     pub disks: Vec<DiskSample>,
     pub nics: Vec<NetIf>,
     pub mem_modified: u64,
+    pub mem_compressed: u64, // the compressed store itself (Memory\Compressed Bytes)
     pub mem_standby: u64,
     pub mem_free: u64,
     pub disk_active: f32, // %
@@ -106,6 +109,9 @@ impl Perf {
             let p = Perf {
                 query,
                 disk_time: add(r"\PhysicalDisk(_Total)\% Disk Time"),
+                // % Disk Time lies on many NVMe drives (a steady 0 while data clearly moves): the
+                // honest number is 100 - % Idle Time, the way Task Manager effectively derives it too
+                disk_idle: add(r"\PhysicalDisk(_Total)\% Idle Time"),
                 disk_read: add(r"\PhysicalDisk(_Total)\Disk Read Bytes/sec"),
                 disk_write: add(r"\PhysicalDisk(_Total)\Disk Write Bytes/sec"),
                 disk_lat: add(r"\PhysicalDisk(_Total)\Avg. Disk sec/Transfer"),
@@ -114,6 +120,7 @@ impl Perf {
                 disk_write_a: add(r"\PhysicalDisk(*)\Disk Write Bytes/sec"),
                 disk_lat_a: add(r"\PhysicalDisk(*)\Avg. Disk sec/Transfer"),
                 mem_mod: add(r"\Memory\Modified Page List Bytes"),
+                mem_comp: add(r"\Memory\Compressed Bytes"),
                 mem_sb_res: add(r"\Memory\Standby Cache Reserve Bytes"),
                 mem_sb_norm: add(r"\Memory\Standby Cache Normal Priority Bytes"),
                 mem_sb_core: add(r"\Memory\Standby Cache Core Bytes"),
@@ -177,7 +184,11 @@ impl Perf {
     pub fn sample(&mut self) -> Sample {
         unsafe { PdhCollectQueryData(self.query) };
         let mut s = Sample {
-            disk_active: Self::value(&self.disk_time).clamp(0.0, 100.0) as f32,
+            disk_active: if self.disk_idle.is_some() {
+                (100.0 - Self::value(&self.disk_idle)).clamp(0.0, 100.0) as f32
+            } else {
+                Self::value(&self.disk_time).clamp(0.0, 100.0) as f32
+            },
             disk_read: Self::value(&self.disk_read),
             disk_write: Self::value(&self.disk_write),
             disk_ms: (Self::value(&self.disk_lat) * 1000.0) as f32,
@@ -249,6 +260,7 @@ impl Perf {
 
         // состав памяти
         s.mem_modified = Self::value(&self.mem_mod) as u64;
+        s.mem_compressed = Self::value(&self.mem_comp) as u64;
         s.mem_standby = (Self::value(&self.mem_sb_res) + Self::value(&self.mem_sb_norm) + Self::value(&self.mem_sb_core)) as u64;
         s.mem_free = Self::value(&self.mem_free) as u64;
 

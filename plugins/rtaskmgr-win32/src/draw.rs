@@ -905,7 +905,13 @@ pub fn perf_items<'a>(d: &'a Data) -> Vec<PerfItem<'a>> {
                 let mh = &d.hw_mem;
                 let kind_txt = mh.kind();
                 let reserved = (mh.installed_mb() * 1_048_576).saturating_sub(total);
-                let compressed = d.procs.iter().find(|p| p.name.eq_ignore_ascii_case("Memory Compression") || p.name.eq_ignore_ascii_case("MemCompression")).map_or(0, |p| p.mem);
+                // the compressed store straight from the Memory\Compressed Bytes counter; the process
+                // lookup stays as a fallback, since a toolhelp snapshot never lists MemCompression
+                let compressed = if d.sample.mem_compressed > 0 {
+                    d.sample.mem_compressed
+                } else {
+                    d.procs.iter().find(|p| p.name.eq_ignore_ascii_case("Memory Compression") || p.name.eq_ignore_ascii_case("MemCompression")).map_or(0, |p| p.mem)
+                };
                 let cached = if d.sample.mem_modified + d.sample.mem_standby > 0 { d.sample.mem_modified + d.sample.mem_standby } else { m.cache };
                 let mut facts: Vec<(String, String)> = vec![];
                 if let Some((kind_txt, mfr)) = mem_dimm_facts(mh) {

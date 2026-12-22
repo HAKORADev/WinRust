@@ -142,7 +142,36 @@ pub fn memory_hw() -> MemHw {
         return MemHw::default();
     }
     let len = u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]) as usize;
-    parse_smbios(&buf[8..(8 + len).min(buf.len())])
+    let mut hw = parse_smbios(&buf[8..(8 + len).min(buf.len())]);
+    drop_phantoms(&mut hw.dimms);
+    hw
+}
+
+/// SMBIOS sometimes carries phantom "populated" slots (the user saw 3 of 5 where the board really
+/// has 2 of 4). When the module sizes cannot all fit the memory the firmware itself reports as
+/// installed, an impossible total is the signature of a phantom: the smallest, least-attributed
+/// entries go until the sum fits. A sane table is left exactly as it was.
+fn drop_phantoms(dimms: &mut Vec<Dimm>) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetPhysicallyInstalledSystemMemory(total: *mut u64) -> i32;
+    }
+    let mut kb = 0u64;
+    unsafe { if GetPhysicallyInstalledSystemMemory(&mut kb) == 0 || kb == 0 { return; } }
+    let installed_mb = kb / 1024;
+    let sum: u64 = dimms.iter().map(|d| d.size_mb).sum();
+    if sum <= installed_mb { return; }
+    // prefer modules the table actually describes (manufacturer and locator strings), then by size
+    dimms.sort_by_key(|d| std::cmp::Reverse((!d.mfr.is_empty() && !d.locator.is_empty(), d.size_mb)));
+    let mut acc = 0u64;
+    let mut keep = Vec::new();
+    for d in dimms.drain(..) {
+        if acc + d.size_mb <= installed_mb {
+            acc += d.size_mb;
+            keep.push(d);
+        }
+    }
+    *dimms = keep;
 }
 
 // ======================= диск =======================
