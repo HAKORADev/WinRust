@@ -196,6 +196,7 @@ pub(crate) fn effective_scope(preferred: SearchScope, dir: &Path) -> SearchScope
 }
 
 /// Cycles to the next usable scope for `dir` (the chip click still cycles; the drop-down picks exactly).
+#[cfg(test)]
 pub(crate) fn next_scope(current: SearchScope, dir: &Path) -> SearchScope {
     let current = match current { SearchScope::DriveOf(_) => SearchScope::Drive, c => c };
     if this_pc(dir) { return SearchScope::All; }

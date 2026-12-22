@@ -325,10 +325,6 @@ pub fn state(id: Id, is_admin: bool) -> State {
         Id::FastCopy => on(fastcopy_file().is_file()),
         Id::DefenderOff => on(winrust_common::reg::get_dword(DEFENDER_KEY, "DisableAntiSpyware") == Some(1)),
         Id::PauseUpd => on(winrust_common::reg::get_dword(WU_AU, "NoAutoUpdate") == Some(1)),
-        Id::TempNow => State::Info(tf!("во временных папках {}", "temp folders hold {}", ja: "テンポラリに {}", pt: "as pastas temporárias têm {}", zh: "临时文件夹共 {}", es: "las carpetas temporales ocupan {}", de: "in den Temp-Ordnern liegen {}", fr: "les dossiers temporaires occupent {}", tr: "geçici klasörlerde {} var", tw: "暫存資料夾共 {}", uk: "у тимчасових теках {}", crate::ui::fmt_mem(temp_size()))),
-        Id::FastCopy => on(fastcopy_file().is_file()),
-        Id::DefenderOff => on(winrust_common::reg::get_dword(DEFENDER_KEY, "DisableAntiSpyware") == Some(1)),
-        Id::PauseUpd => on(winrust_common::reg::get_dword(WU_AU, "NoAutoUpdate") == Some(1)),
         Id::Shell if !topbar_installed() => State::Unavailable(t!("нужна панель topbar (без неё не будет меню «Пуск»)", "needs the topbar (no Start menu without it)", ja: "topbar が必要です (なければスタート メニューがありません)", pt: "requer a topbar (sem ela não há menu Iniciar)", zh: "需要 topbar（没有它就没有开始菜单）", es: "necesita la topbar (sin ella no hay menú Inicio)", de: "erfordert topbar (ohne sie gibt es kein Startmenü)", fr: "nécessite la topbar (sans elle, le menu Démarrer est indisponible)", tr: "topbar gerekiyor (onsuz Başlat menüsü yok)", tw: "需要 topbar（否則將沒有開始功能表）", uk: "потрібна панель topbar (без неї не буде меню «Пуск»)").into()),
         Id::Shell => on(shell_blocked()),
         // still "on" while an undo file exists, so that it can be turned off
