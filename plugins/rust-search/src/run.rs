@@ -20,6 +20,37 @@ pub fn split_cmd(line: &str, exists: impl Fn(&str) -> bool) -> (String, String) 
     (file.to_string(), args.trim().to_string())
 }
 
+/// WinRust's own Run schemes: `cmd:command` runs the rest in Command Prompt, `powershell:command` in Windows
+/// PowerShell. Bare `cmd:` / `powershell:` just open the shell. Returns the (file, args) to start, or None when
+/// the line is not one of the schemes (a `D:` drive or `C:\path` is not).
+pub fn shell_scheme(line: &str) -> Option<(String, String)> {
+    let (s, rest) = line.trim().split_once(':')?;
+    let rest = rest.trim();
+    let (exe, flag) = if s.eq_ignore_ascii_case("cmd") {
+        ("cmd.exe", "/k") // the window stays: the point of the prefix is to see the output
+    } else if s.eq_ignore_ascii_case("powershell") {
+        ("powershell.exe", "-Command")
+    } else {
+        return None;
+    };
+    let args = if rest.is_empty() { String::new() } else { format!("{flag} {rest}") };
+    Some((exe.into(), args))
+}
+
+/// A typed `D:Folder` (drive letter, no backslash) means the folder `D:\Folder`: Windows reads it as a
+/// drive-relative path, which is almost never what was meant. Returns the joined path when it exists;
+/// `D:` alone and `D:\Folder` are already complete and stay as typed.
+pub fn drive_folder(line: &str) -> Option<String> {
+    let line = line.trim();
+    let mut cs = line.chars();
+    let (d, rest) = (cs.next()?, line.get(1..)?);
+    if !d.is_ascii_alphabetic() || !rest.starts_with(':') { return None; }
+    let name = rest[1..].trim();
+    if name.is_empty() || name.starts_with(['\\', '/']) { return None; }
+    let joined = format!("{d}:\\{name}");
+    std::path::Path::new(&joined).exists().then_some(joined)
+}
+
 fn has_scheme(line: &str) -> bool {
     line.split_once(':').is_some_and(|(s, _)| s.len() > 1 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-+.".contains(c)))
 }
@@ -272,7 +303,9 @@ pub enum Src {
 /// and programs that start with it; history lines and known commands whose text or description contains it; the
 /// entries of a typed folder (`C:\Us` → `C:\Users\`). Empty text: the recent history, topped up with common commands.
 pub fn suggest(text: &str, history: &[String], programs: &[String]) -> Vec<(String, Src)> {
-    let t = text.trim();
+    let raw = text.trim();
+    let d = drive_folder(raw); // a typed D:Folder shows and runs as D:\Folder when that folder exists
+    let t = d.as_deref().unwrap_or(raw);
     let add = |s: &str, src: Src, out: &mut Vec<(String, Src)>| {
         if out.len() < 30 && !out.iter().any(|o| o.0.eq_ignore_ascii_case(s)) {
             out.push((s.to_string(), src));
@@ -373,6 +406,35 @@ mod tests {
         assert_eq!(c(r"C:\x\a.cpl", ""), (r"C:\x\a.cpl".into(), "".into())); // a full path opens as it is
         assert_eq!(c("notepad", "a.cpl"), ("notepad".into(), "a.cpl".into()));
         assert_eq!(c(".cpl", ""), (".cpl".into(), "".into()));
+    }
+
+    #[test]
+    fn shell_schemes_run_the_rest_in_that_shell() {
+        assert_eq!(shell_scheme("cmd:dir"), Some(("cmd.exe".into(), "/k dir".into())));
+        assert_eq!(shell_scheme(" CMD: ipconfig "), Some(("cmd.exe".into(), "/k ipconfig".into())));
+        assert_eq!(shell_scheme("powershell:Get-Date"), Some(("powershell.exe".into(), "-Command Get-Date".into())));
+        assert_eq!(shell_scheme("PowerShell:  "), Some(("powershell.exe".into(), String::new().into())));
+        assert_eq!(shell_scheme("cmd"), None);
+        assert_eq!(shell_scheme(r"C:\tools\cmd:x"), None);
+        assert_eq!(shell_scheme(r"D:Folder"), None);
+    }
+
+    #[test]
+    fn drive_letter_without_backslash_is_the_folder() {
+        let base = std::env::temp_dir().join("rs-run-drive-7f3b");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let d = base.display().to_string();
+        let letter = d.as_bytes()[0] as char;
+        let rest = &d[3..];
+        assert_eq!(drive_folder(&format!("{letter}:{rest}")), Some(d.clone()));
+        assert_eq!(drive_folder(&format!(" {letter}:{rest} ")), Some(d.clone())); // trimmed
+        assert_eq!(drive_folder(&format!("{letter}:\\{rest}")), None); // already complete
+        assert_eq!(drive_folder(&format!("{letter}:")), None);
+        assert_eq!(drive_folder(&format!("{letter}:{rest}-no-such")), None);
+        assert_eq!(drive_folder("regedit"), None);
+        assert_eq!(drive_folder("ms-settings:display"), None);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

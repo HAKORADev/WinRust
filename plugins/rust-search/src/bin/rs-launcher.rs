@@ -516,7 +516,18 @@ fn launch_row(mut p: String) -> bool {
 /// Run mode: starts the selected row (the typed text unless another row was picked), from the user's folder
 /// like the Windows Run box. Only what started goes into the history.
 unsafe fn run_selected(h: HWND, line: &str, admin: bool) {
-    let (file, args) = command_parts(line);
+    if let Some((file, args)) = run::shell_scheme(line) {
+        // cmd: / powershell: run the rest in that shell; started without a line, so a failure says the shell's name
+        AllowSetForegroundWindow(u32::MAX);
+        hide(h);
+        if start_cmd(file, args, admin, None) {
+            run::remember(line);
+        }
+        return;
+    }
+    let expanded = run::expand(line);
+    let (file, args) = run::drive_folder(&expanded).map(|p| (p, String::new()))
+        .unwrap_or_else(|| run::split_cmd(&expanded, |p| std::path::Path::new(p).exists()));
     if admin && !run::can_admin(&file) { return; }
     AllowSetForegroundWindow(u32::MAX);
     hide(h);
@@ -2168,7 +2179,13 @@ unsafe fn ensure_icons(h: HWND) {
                 fi.hIcon = run::alias_row(&path).map_or(0, |row| shell_item_icon(&row)) as _;
             }
             if fi.hIcon.is_null() {
-                let path = wide(&path);
+                // a folder row keeps its trailing "\" in the text, but the shell wants the bare path: with it
+                // the icon comes back empty or as the generic file placeholder instead of the folder (patch 2)
+                let mut shown = path.clone();
+                if shown.len() > 3 && shown.ends_with('\\') {
+                    shown.pop();
+                }
+                let path = wide(&shown);
                 SHGetFileInfoW(path.as_ptr(), 0, &mut fi, size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON);
                 if fi.hIcon.is_null() {
                     // no icon of its own (unregistered type, vanished file): the generic one for that extension
