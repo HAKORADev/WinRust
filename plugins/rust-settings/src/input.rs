@@ -129,6 +129,8 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
             if let Some(app) = std::env::var_os("APPDATA") {
                 let m = std::path::PathBuf::from(app).join(r"WinRust\desktop-pc-hidden.txt");
                 if m.is_file() { let _ = std::fs::remove_file(&m); } else { let _ = std::fs::write(&m, ""); }
+            }
+        }
         Op::WinRustNotifyOnly => {
             if let Some(on) = winrust_notify_only_on() {
                 set_winrust_notify_only(!on);
