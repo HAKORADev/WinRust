@@ -148,6 +148,9 @@ patch is listed.
   `manual_strip` rule), and the clipboard-history import drops its redundant `unsafe` wrappers and
   builds pins with `then_some` (clippy's `unused_unsafe` and `unnecessary_lazy_evaluations` rules).
   No behavior change.
+- Ship-step fix: the workflow's release step catches the "no release yet" 404 with try/catch now —
+  pwsh turns that 404 into a terminating error, so the first ever ship failed right after a green
+  build.
 - The zh-TW label checker's rule that guarded the bar menu's purge row is gone with the row (patch 1
   removed it; the remover stays in the installer, which has its own QA).
 - New **patch build workflow** (`.github/workflows/patch-build.yml`): every push to a `patch-*`
