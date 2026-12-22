@@ -29,6 +29,7 @@ mod handlers;
 use handlers::*;
 mod zipx; // our own ZIP engine (deflate, inflate, container)
 mod jobs; // our own copier, ZIP packer, ZIP/7z unpacker (background, progress in the status line)
+mod fastcopy; // the Tinkers "fast file transferring" switch: pastes go through the shell's copy engine when it is on
 mod in_use;
 mod progress; // the Windows 11 style file-operation dialog: percentage, speed, remaining time, Pause / Resume and Cancel
 mod shellwin; // registers the window as a shell window: "Show in folder" from other apps selects the file

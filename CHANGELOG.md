@@ -34,6 +34,32 @@ every change of this patch is listed as it lands.
   delete need a selection, paste needs files on the clipboard and a real folder, rename and delete
   also stay off inside a zip view. They keep their old shortcut-guarded handlers; the drawing and
   the click dispatch both honor the same `cmd_enabled` flags.
+- **"Fast file transferring" (the Tinkers switch) routes pastes through the shell's own copy engine**
+  (patch 2): when the switch is on, a paste goes to IFileOperation — the engine Windows Explorer uses —
+  with its own progress dialog, conflict boxes and undo; a same-drive cut stays the plain rename, and
+  WinRust's parallel copier remains the stock behavior while the switch is off. The switch is a marker
+  file the task manager writes (`C:\ProgramData\winrust-fastcopy.txt`), read once per paste
+  (`fastcopy.rs`).
+
+### rtaskmgr (the task manager, Tinkers page)
+
+- **"Clean temp files now"** (patch 2): a one-time action that empties `%TEMP%` and `C:\Windows\Temp`
+  without the Recycle Bin — files held by running programs are skipped and counted, and the result
+  names how much was freed. A confirmation warns that nothing goes to the bin; the page shows the
+  cached size of both folders (refreshed at most every 30 s, so the tick stays cheap).
+- **"Fast file transferring"** (patch 2): the switch that flips the explorer's pastes to the shell's
+  copy engine (see above). State reads from the same marker file, so the row tells the truth across
+  apps.
+- **"Pause updates until 2070"** (patch 2): writes the Windows Update policy `NoAutoUpdate=1` plus the
+  Settings app's own pause window (feature/quality/expiry at `UX\Settings`, end time 2070-01-01) so
+  nothing installs itself; turning it off deletes the policy values and restores the old behavior.
+- **"Turn off Defender protection"** (patch 2): writes the Defender policies and asks PowerShell's
+  `Set-MpPreference` to drop real-time protection; Tamper Protection may refuse or restore it, and
+  the row reports what actually happened. Turning it back on deletes the policies and re-enables
+  real-time protection. **It asks twice** — a warning about what stops being scanned, then a final
+  "are you absolutely sure?" — before anything is written.
+- The undo pass ("undo everything from here") now knows the new rows, so uninstalling the task
+  manager reverses the fast-copy switch, the Defender policies and the update pause as well.
 
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 

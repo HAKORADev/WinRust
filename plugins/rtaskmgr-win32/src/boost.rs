@@ -19,16 +19,20 @@ pub enum Id {
     Work,
     MemNow,
     MemAuto,
+    TempNow,
+    FastCopy,
     Shell,
     Updaters,
     Defender,
+    DefenderOff,
     Ntfs,
     Dns,
     Background,
     Vbs,
+    PauseUpd,
 }
 
-pub const ALL: [Id; 11] = [Id::Game, Id::Work, Id::MemNow, Id::MemAuto, Id::Shell, Id::Updaters, Id::Defender, Id::Ntfs, Id::Dns, Id::Background, Id::Vbs];
+pub const ALL: [Id; 15] = [Id::Game, Id::Work, Id::MemNow, Id::MemAuto, Id::TempNow, Id::FastCopy, Id::Shell, Id::Updaters, Id::Defender, Id::DefenderOff, Id::Ntfs, Id::Dns, Id::Background, Id::Vbs, Id::PauseUpd];
 
 impl Id {
     pub fn key(self) -> &'static str {
@@ -44,6 +48,10 @@ impl Id {
             Id::Dns => "dns",
             Id::Background => "background",
             Id::Vbs => "vbs",
+            Id::TempNow => "tempnow",
+            Id::FastCopy => "fastcopy",
+            Id::DefenderOff => "defenderoff",
+            Id::PauseUpd => "pauseupd",
         }
     }
     pub fn from_key(k: &str) -> Option<Id> {
@@ -62,6 +70,10 @@ impl Id {
             Id::Dns => t!("Блокировать рекламу (hosts)", "Block ads (hosts)", ja: "広告をブロック (hosts)", pt: "Bloquear anúncios (hosts)", zh: "拦截广告（hosts）", es: "Bloquear anuncios (hosts)", de: "Werbung blockieren (hosts)", fr: "Bloquer les publicités (fichier hosts)", tr: "Reklamları engelle (hosts)", tw: "封鎖廣告（hosts）", uk: "Блокувати рекламу (hosts)"),
             Id::Background => t!("Меньше фоновой работы", "Less background work", ja: "バックグラウンド処理を減らす", pt: "Menos trabalho em segundo plano", zh: "减少后台活动", es: "Menos trabajo en segundo plano", de: "Weniger Hintergrundarbeit", fr: "Réduire les tâches en arrière-plan", tr: "Arka planda daha az işlem", tw: "減少背景作業", uk: "Менше фонової роботи"),
             Id::Vbs => t!("Выключить VBS и целостность памяти", "Turn off VBS and memory integrity", ja: "VBS とメモリ整合性をオフ", pt: "Desligar VBS e integridade de memória", zh: "关闭 VBS 和内存完整性", es: "Desactivar VBS e integridad de memoria", de: "VBS und Speicherintegrität ausschalten", fr: "Désactiver VBS et l’intégrité de la mémoire", tr: "VBS ve bellek bütünlüğünü kapat", tw: "關閉 VBS 與記憶體完整性", uk: "Вимкнути VBS і цілісність пам'яті"),
+            Id::TempNow => t!("Очистить временные файлы сейчас", "Clean temp files now", ja: "テンポラリ ファイルを今すぐ整理", pt: "Limpar arquivos temporários agora", zh: "立即清理临时文件", es: "Limpiar archivos temporales ahora", de: "Temp-Dateien jetzt bereinigen", fr: "Nettoyer les fichiers temporaires maintenant", tr: "Geçici dosyaları şimdi temizle", tw: "立即清理暫存檔案", uk: "Очистити тимчасові файли зараз"),
+            Id::FastCopy => t!("Быстрая передача файлов", "Fast file transferring", ja: "高速ファイル転送", pt: "Transferência rápida de arquivos", zh: "快速文件传输", es: "Transferencia rápida de archivos", de: "Schnelle Dateiübertragung", fr: "Transfert rapide de fichiers", tr: "Hızlı dosya aktarımı", tw: "快速檔案傳輸", uk: "Швидке передавання файлів"),
+            Id::DefenderOff => t!("Выключить защиту Defender", "Turn off Defender protection", ja: "Defender 保護をオフ", pt: "Desativar a proteção do Defender", zh: "关闭 Defender 防护", es: "Desactivar la protección de Defender", de: "Defender-Schutz ausschalten", fr: "Désactiver la protection Defender", tr: "Defender korumasını kapat", tw: "關閉 Defender 防護", uk: "Вимкнути захист Defender"),
+            Id::PauseUpd => t!("Приостановить обновления до 2070", "Pause updates until 2070", ja: "2070 年まで更新を一時停止", pt: "Pausar atualizações até 2070", zh: "暂停更新至 2070 年", es: "Pausar las actualizaciones hasta 2070", de: "Updates bis 2070 pausieren", fr: "Suspendre les mises à jour jusqu’en 2070", tr: "Güncellemeleri 2070'e kadar duraklat", tw: "暫停更新至 2070 年", uk: "Призупинити оновлення до 2070"),
         }
     }
     pub fn desc(self) -> &'static str {
@@ -77,6 +89,10 @@ impl Id {
             Id::Dns => t!("Около 170 рекламных и следящих доменов ведут в никуда через файл hosts (домены Microsoft не трогаются).", "About 170 ad and tracker domains lead nowhere through the hosts file (Microsoft domains are left alone).", ja: "約 170 の広告・トラッカーのドメインを hosts ファイルで無効化します (Microsoft のドメインは対象外)。", pt: "Cerca de 170 domínios de anúncios e rastreadores não levam a lugar nenhum pelo arquivo hosts (domínios da Microsoft são preservados).", zh: "hosts 文件让约 170 个广告和跟踪域名无法访问（Microsoft 域名保持原样）。", es: "Unos 170 dominios de anuncios y rastreadores dejan de llevar a ninguna parte mediante el archivo hosts (los dominios de Microsoft no se tocan).", de: "Etwa 170 Werbe- und Tracker-Domains führen über die hosts-Datei ins Leere (Microsoft-Domains bleiben unberührt).", fr: "Environ 170 domaines publicitaires et de suivi sont redirigés vers nulle part via le fichier hosts (les domaines Microsoft ne sont pas concernés).", tr: "Yaklaşık 170 reklam/izleme alan adı hosts dosyasıyla engellenir (Microsoft alan adlarına dokunulmaz).", tw: "透過 hosts 檔案阻斷約 170 個廣告與追蹤網域（Microsoft 網域保留不動）。", uk: "Близько 170 рекламних і трекінгових доменів спрямовуються в нікуди через файл hosts (домени Microsoft не змінюються)."),
             Id::Background => t!("Приложения Store не работают в фоне (закрытые не присылают уведомлений), Windows не раздаёт обновления другим компьютерам через ваш интернет, программы автозагрузки стартуют без задержки ~10 с.", "Store apps stay out of the background (closed ones send no notifications), Windows does not share updates with other PCs over your connection, startup apps start without the ~10 s delay.", ja: "ストア アプリをバックグラウンドで実行せず (閉じたアプリは通知を送りません)、Windows は回線経由で他の PC と更新を共有せず、スタートアップ アプリは約 10 秒の遅延なしで起動します。", pt: "Apps da Store ficam fora do segundo plano (os fechados não enviam notificações), o Windows não compartilha atualizações com outros PCs pela sua conexão e os apps de inicialização abrem sem o atraso de ~10 s.", zh: "商店应用不在后台运行（已关闭的应用不发送通知），Windows 不通过你的网络向其他电脑分享更新，启动应用不再延迟约 10 秒。", es: "Las apps de la Store no quedan en segundo plano (las cerradas no envían notificaciones), Windows no comparte actualizaciones con otros PC a través de tu conexión y las apps de inicio arrancan sin la espera de ~10 s.", de: "Store-Apps bleiben aus dem Hintergrund heraus (geschlossene senden keine Benachrichtigungen), Windows gibt Updates nicht über Ihre Verbindung an andere PCs weiter, Autostart-Apps starten ohne die Verzögerung von ca. 10 s.", fr: "Les applications du Store restent hors arrière-plan (les applications fermées n’envoient plus de notifications), Windows ne partage pas les mises à jour avec d’autres PC via votre connexion et les applications de démarrage se lancent sans délai d’environ 10 s.", tr: "Store uygulamaları arka planda çalışmaz (kapalıyken bildirim göndermez), Windows bağlantını başka bilgisayarlara güncelleme dağıtmak için kullanmaz, başlangıç uygulamaları yaklaşık 10 saniye beklemeden açılır.", tw: "Microsoft Store 應用程式不在背景執行（關閉後不傳送通知）、Windows 不透過您的網路向其他電腦分享更新，且開機啟動應用程式不再延遲約 10 秒。", uk: "Програми Store не працюють у фоні (закриті не надсилають сповіщень), Windows не роздає оновлення іншим комп'ютерам через ваш інтернет, програми автозавантаження стартують без затримки ~10 с."),
             Id::Vbs => t!("Игры обычно на 5–10% быстрее, но защита ядра от вредоносных драйверов слабее (и Credential Guard, если он был). После перезагрузки. Не действует, если VBS закреплён в UEFI.", "Games are usually 5-10% faster, but the kernel is less protected from malicious drivers (and Credential Guard is off, if it was on). After a reboot. Has no effect when VBS is locked in UEFI.", ja: "ゲームは通常 5～10% 速くなりますが、悪意のあるドライバーからのカーネル保護は弱くなります (Credential Guard も無効)。再起動後に有効。UEFI で VBS がロックされている場合は効果がありません。", pt: "Jogos costumam ficar 5-10% mais rápidos, mas o kernel fica menos protegido contra drivers maliciosos (e o Credential Guard é desligado, se estava ativo). Após reiniciar. Sem efeito se o VBS estiver travado na UEFI.", zh: "游戏通常快 5-10%，但内核对恶意驱动的防护变弱（若启用了 Credential Guard 也会关闭）。重启后生效。若 VBS 在 UEFI 中锁定则无效。", es: "Los juegos suelen ir un 5-10 % más rápido, pero el kernel queda menos protegido frente a controladores maliciosos (y Credential Guard se desactiva, si estaba activo). Tras reiniciar. No tiene efecto si VBS está bloqueado en la UEFI.", de: "Spiele sind meist 5–10 % schneller, aber der Kernel ist weniger gegen schädliche Treiber geschützt (und Credential Guard ist aus, falls es an war). Nach einem Neustart. Ohne Wirkung, wenn VBS in UEFI gesperrt ist.", fr: "Les jeux sont généralement 5 à 10 % plus rapides, mais le noyau est moins protégé contre les pilotes malveillants (et Credential Guard est désactivé s’il était actif). Prend effet après redémarrage. Sans effet si VBS est verrouillé dans l’UEFI.", tr: "Oyunlar genelde %5-10 hızlanır; fakat çekirdek kötü amaçlı sürücülere karşı daha az korunur (açıksa Credential Guard da kapanır). Yeniden başlatınca uygulanır. VBS UEFI'de kilitliyse etkisi yoktur.", tw: "遊戲效能通常可提升 5–10%，但核心對惡意驅動程式的防護會降低（若原本有開啟 Credential Guard 也會一併關閉）。重新啟動後生效。若 UEFI 中已鎖定 VBS 則無效。", uk: "Ігри зазвичай на 5–10% швидші, але захист ядра від шкідливих драйверів слабший (і Credential Guard вимкнено, якщо він був увімкнений). Після перезавантаження. Не діє, якщо VBS закріплено в UEFI."),
+            Id::TempNow => t!("Удаляет всё из %TEMP% и C:\\Windows\\Temp без корзины; файлы, занятые запущенными программами, пропускаются. Разовое действие.", "Empties %TEMP% and C:\\Windows\\Temp without the Recycle Bin; files held by running programs are skipped. A one-time action.", ja: "%TEMP% と C:\\Windows\\Temp をごみ箱を経由せず空にします。実行中のプログラムが使用中のファイルはスキップされます。一度きりの操作です。", pt: "Esvazia %TEMP% e C:\\Windows\\Temp sem passar pela Lixeira; arquivos em uso por programas em execução são ignorados. Uma ação única.", zh: "不经过回收站直接清空 %TEMP% 和 C:\\Windows\\Temp；正在被运行中的程序占用的文件会跳过。一次性操作。", es: "Vacía %TEMP% y C:\\Windows\\Temp sin pasar por la Papelera; se omiten los archivos en uso por programas en ejecución. Una acción única.", de: "Leert %TEMP% und C:\\Windows\\Temp ohne den Papierkorb; von laufenden Programmen gehaltene Dateien werden übersprungen. Eine einmalige Aktion.", fr: "Vide %TEMP% et C:\\Windows\\Temp sans passer par la Corbeille ; les fichiers utilisés par des programmes en cours sont ignorés. Action ponctuelle.", tr: "%TEMP% ve C:\\Windows\\Temp'i Geri Dönüşüm Kutusu'na gitmeden boşaltır; çalışan programların kullandığı dosyalar atlanır. Tek seferlik işlem.", tw: "不經資源回收筒直接清空 %TEMP% 與 C:\\Windows\\Temp；執行中程式佔用的檔案會跳過。一次性動作。", uk: "Очищує %TEMP% і C:\\Windows\\Temp без кошика; файли, зайняті запущеними програмами, пропускаються. Одноразова дія."),
+            Id::FastCopy => t!("Копирование и вставка идут через движок копирования Windows (как у Проводника) вместо собственного копировщика WinRust. Выключено — как было.", "Copy and paste go through the Windows copy engine (the one Explorer uses) instead of WinRust's own copier. Off — as before.", ja: "コピーと貼り付けが、WinRust 独自のコピーツールではなく Windows のコピーエンジン (エクスプローラーと同じもの) を使うようになります。オフなら従来どおりです。", pt: "Copiar e colar passam a usar o motor de cópia do Windows (o mesmo do Explorador) em vez do copiador próprio do WinRust. Desligado — como antes.", zh: "复制和粘贴改用 Windows 的复制引擎（与文件资源管理器相同），而不是 WinRust 自己的复制器。关闭则保持原样。", es: "Copiar y pegar pasan por el motor de copia de Windows (el que usa el Explorador) en lugar del copiador propio de WinRust. Desactivado: como antes.", de: "Kopieren und Einfügen laufen über die Windows-Kopier-Engine (die des Explorers) statt über WinRusts eigenen Kopierer. Aus — wie bisher.", fr: "Copier et coller passent par le moteur de copie de Windows (celui de l’Explorateur) au lieu du copieur propre de WinRust. Désactivé : comme avant.", tr: "Kopyalama ve yapıştırma, WinRust'un kendi kopyalayıcısı yerine Windows'un kopyalama motorunu (Explorer'ın kullandığını) kullanır. Kapalıyken eskisi gibi.", tw: "複製與貼上改用 Windows 的複製引擎（與檔案總管相同），而非 WinRust 自己的複製器。關閉則維持原狀。", uk: "Копіювання та вставлення йдуть через рушій копіювання Windows (той, що у Проводнику), замість власного копіювальника WinRust. Вимкнено — як було."),
+            Id::DefenderOff => t!("Пишет политики и просит Defender отключить защиту в реальном времени. Требуется выключенная защита от подделки; Windows может вернуть защиту сама. Обратимо.", "Writes the policies and asks Defender to turn off real-time protection. Needs Tamper Protection off; Windows may restore it by itself. Reversible.", ja: "ポリシーを書き込み、Defender にリアルタイム保護のオフを求めます。改ざん防止を無効にする必要があります。Windows が自動的に戻すことがあります。元に戻せます。", pt: "Grava as políticas e pede ao Defender para desativar a proteção em tempo real. Requer a Proteção contra Adulteração desligada; o Windows pode restaurá-la sozinho. Reversível.", zh: "写入策略并请求 Defender 关闭实时保护。需要先关闭篡改防护；Windows 可能会自行恢复。可逆。", es: "Escribe las directivas y pide a Defender que desactive la protección en tiempo real. Requiere tener la Protección contra manipulaciones desactivada; Windows puede restaurarla por sí solo. Reversible.", de: "Schreibt die Richtlinien und bittet Defender, den Echtzeitschutz auszuschalten. Erfordert ausgeschalteten Manipulationsschutz; Windows kann ihn selbst wiederherstellen. Umkehrbar.", fr: "Écrit les stratégies et demande à Defender de désactiver la protection en temps réel. Nécessite une protection contre les manipulations désactivée ; Windows peut la rétablir de lui-même. Réversible.", tr: "İlkeleri yazar ve Defender'dan gerçek zamanlı korumayı kapatmasını ister. Kurcalama Koruması'nın kapalı olması gerekir; Windows kendi başına geri açabilir. Geri alınabilir.", tw: "寫入原則並要求 Defender 關閉即時防護。需要先關閉竄改防護；Windows 可能會自行恢復。可還原。", uk: "Пише політики та просить Defender вимкнути захист у реальному часі. Потрібна вимкнена захист від підроблення; Windows може повернути захист сама. Оборотно."),
+            Id::PauseUpd => t!("Пишет в политику Windows Update «не обновлять автоматически» и окно паузы до 2070 года: центр обновлений перестаёт качать и ставить всё сам. Выключение возвращает как было.", "Writes the Windows Update policy 'do not update automatically' with a pause window until 2070: the update center stops downloading and installing on its own. Turning it off restores everything.", ja: "Windows Update のポリシーに「自動更新しない」と 2070 年までの一時停止期間を書き込み、更新センターが勝手にダウンロードやインストールをしないようにします。オフにすると元に戻ります。", pt: "Grava na política do Windows Update 'não atualizar automaticamente' com uma janela de pausa até 2070: a central de atualizações para de baixar e instalar por conta própria. Desligar restaura tudo.", zh: "向 Windows Update 策略写入“不自动更新”并将暂停窗口设到 2070 年：更新中心不再自动下载和安装。关闭即恢复原状。", es: "Escribe en la directiva de Windows Update 'no actualizar automáticamente' con una ventana de pausa hasta 2070: el centro de actualizaciones deja de descargar e instalar por su cuenta. Desactivarlo lo restaura.", de: "Schreibt in die Windows Update-Richtlinie „nicht automatisch aktualisieren“ mit einem Pausenfenster bis 2070: Das Update-Center lädt und installiert nichts mehr von selbst. Ausschalten stellt alles wieder her.", fr: "Écrit dans la stratégie Windows Update « ne pas mettre à jour automatiquement » avec une fenêtre de pause jusqu’en 2070 : le centre de mise à jour cesse de télécharger et d’installer tout seul. La désactivation restaure tout.", tr: "Windows Update ilkesine 'otomatik güncelleme yazma' değerini ve 2070'e kadar duraklatma penceresini işler: güncelleme merkezi kendi kendine indirme ve kurma yapmaz. Kapatmak eski haline getirir.", tw: "在 Windows Update 原則寫入「不自動更新」並將暫停期間設至 2070 年：更新中心不會再自行下載與安裝。關閉即可還原。", uk: "Пише в політику Windows Update «не оновлювати автоматично» із вікном паузи до 2070 року: центр оновлень перестає сам завантажувати й установлювати. Вимкнення повертає все як було."),
         }
     }
     fn debloat_group(self) -> Option<&'static str> {
@@ -107,6 +123,129 @@ fn program_files() -> PathBuf {
 
 fn program_data() -> PathBuf {
     PathBuf::from(std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into()))
+}
+
+const WU_AU: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
+const WU_UX: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\UX\Settings";
+const DEFENDER_KEY: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows Defender";
+
+/// The marker the "Fast file transferring" switch writes: rust-explorer reads the same file.
+fn fastcopy_file() -> PathBuf {
+    program_data().join("winrust-fastcopy.txt")
+}
+
+fn temp_dirs() -> Vec<PathBuf> {
+    let mut v = vec![std::env::temp_dir()];
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    v.push(root.join("Temp"));
+    v
+}
+
+/// Total bytes in the temp folders, cached for 30 s: `state` runs every tick and a temp folder can
+/// hold tens of thousands of entries.
+fn temp_size() -> u64 {
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+    let mut c = CACHE.lock().unwrap();
+    if let Some((at, v)) = &*c {
+        if at.elapsed() < Duration::from_secs(30) { return *v; }
+    }
+    fn walk(p: &Path, total: &mut u64) {
+        for e in fs::read_dir(p).into_iter().flatten().flatten() {
+            let path = e.path();
+            let Ok(md) = e.metadata() else { continue };
+            if md.is_dir() { walk(&path, total); } else { *total += md.len(); }
+        }
+    }
+    let mut total = 0u64;
+    for d in temp_dirs() { walk(&d, &mut total); }
+    *c = Some((Instant::now(), total));
+    total
+}
+
+/// The temp cleaner: everything from %TEMP% and Windows\Temp, no Recycle Bin. Files held by running
+/// programs (and anything that refuses for another reason) stay; the result says how much went away.
+fn clean_temps() -> Result<String, String> {
+    fn dir_size(p: &Path) -> u64 {
+        fn walk(p: &Path, total: &mut u64) {
+            for e in fs::read_dir(p).into_iter().flatten().flatten() {
+                let path = e.path();
+                if let Ok(md) = e.metadata() {
+                    if md.is_dir() { walk(&path, total); } else { *total += md.len(); }
+                }
+            }
+        }
+        let mut total = 0u64;
+        walk(p, &mut total);
+        total
+    }
+    let (mut freed, mut left) = (0u64, 0u64);
+    for d in temp_dirs() {
+        for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+            let path = e.path();
+            let Ok(md) = e.metadata() else { left += 1; continue };
+            let size = if md.is_dir() { dir_size(&path) } else { md.len() };
+            let ok = if md.is_dir() { fs::remove_dir_all(&path).is_ok() } else { fs::remove_file(&path).is_ok() };
+            if ok { freed += size; } else { left += 1; }
+        }
+    }
+    Ok(if left > 0 {
+        tf!("освобождено {}, файлов занято и оставлено: {}", "{} freed, {} files were in use and stay", ja: "{} 解放、使用中で残ったファイル: {}", pt: "{} liberados, arquivos em uso que ficaram: {}", zh: "已释放 {}，被占用而保留的文件：{}", es: "{} liberados, archivos en uso que se quedan: {}", de: "{} freigegeben, im Zugriff und geblieben: {}", fr: "{} libérés, fichiers en cours d’utilisation et conservés : {}", tr: "{} boşaltıldı, kullanımda olup kalan dosya: {}", tw: "已釋放 {}，因使用中而保留的檔案：{}", uk: "звільнено {}, файлів зайнято й залишено: {}", crate::ui::fmt_mem(freed), left)
+    } else {
+        tf!("освобождено {}", "{} freed", ja: "{} 解放", pt: "{} liberados", zh: "已释放 {}", es: "{} liberados", de: "{} freigegeben", fr: "{} libérés", tr: "{} boşaltıldı", tw: "已釋放 {}", uk: "звільнено {}", crate::ui::fmt_mem(freed))
+    })
+}
+
+/// The pause-until-2070 switch: the Windows Update policy stops automatic updates, and the Settings
+/// app's own pause window runs to 2070, so nothing turns itself back on after a while.
+fn pause_updates(on: bool) -> Result<String, String> {
+    if on {
+        let starts = ["PauseFeatureUpdatesStartTime", "PauseQualityUpdatesStartTime", "PauseUpdatesStartTime"];
+        let ends = ["PauseFeatureUpdatesEndTime", "PauseQualityUpdatesEndTime", "PauseUpdatesExpiryTime"];
+        let ok = winrust_common::reg::set_dword(WU_AU, "NoAutoUpdate", 1)
+            && starts.iter().all(|n| winrust_common::reg::set_text(WU_UX, n, "2010-01-01T00:00:00Z"))
+            && ends.iter().all(|n| winrust_common::reg::set_text(WU_UX, n, "2070-01-01T00:00:00Z"));
+        if ok {
+            Ok(t!("включено: обновления не ставятся сами до 2070 года", "on: nothing installs itself until 2070", ja: "オン: 2070 年まで自動ではインストールされません", pt: "ligado: nada se instala sozinho até 2070", zh: "开：2070 年前不会自动安装更新", es: "activado: nada se instala por su cuenta hasta 2070", de: "an: bis 2070 installiert sich nichts von selbst", fr: "activé : rien ne s’installe tout seul jusqu’en 2070", tr: "açık: 2070'e kadar kendi kendine kurulum olmaz", tw: "開啟：2070 年前不會自動安裝更新", uk: "увімкнено: оновлення не встановлюються самі до 2070 року").into())
+        } else {
+            Err(t!("политика не записалась", "the policy was not written", ja: "ポリシーを書き込めませんでした", pt: "a política não foi gravada", zh: "策略未能写入", es: "no se pudo escribir la directiva", de: "die Richtlinie wurde nicht geschrieben", fr: "la stratégie n’a pas été écrite", tr: "ilke yazılamadı", tw: "原則未能寫入", uk: "політику не записано").into())
+        }
+    } else {
+        let _ = winrust_common::reg::delete_value(WU_AU, "NoAutoUpdate");
+        for n in ["PauseFeatureUpdatesStartTime", "PauseFeatureUpdatesEndTime", "PauseQualityUpdatesStartTime", "PauseQualityUpdatesEndTime", "PauseUpdatesStartTime", "PauseUpdatesExpiryTime"] {
+            let _ = winrust_common::reg::delete_value(WU_UX, n);
+        }
+        Ok(t!("возвращено как было", "restored", ja: "復元しました", pt: "restaurado", zh: "已恢复", es: "restaurado", de: "wiederhergestellt", fr: "restauré", tr: "geri yüklendi", tw: "已還原", uk: "повернуто як було").into())
+    }
+}
+
+/// Defender off: the policies first (they persist), then PowerShell for the real-time switch, which
+/// Tamper Protection may refuse — the error is reported as it is.
+fn defender_off(on: bool) -> Result<String, String> {
+    let ps = if on { "Set-MpPreference -DisableRealtimeMonitoring $true" } else { "Set-MpPreference -DisableRealtimeMonitoring $false" };
+    let out = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", ps]).creation_flags(0x0800_0000).output().map_err(|e| e.to_string())?;
+    let shell_ok = out.status.success();
+    if on {
+        let ok = winrust_common::reg::set_dword(DEFENDER_KEY, "DisableAntiSpyware", 1)
+            && winrust_common::reg::set_dword(DEFENDER_KEY, "DisableAntiVirus", 1);
+        if shell_ok && ok {
+            Ok(t!("выключено: защита в реальном времени не работает (Tamper Protection может вернуть её)", "off: real-time protection is down (Tamper Protection may restore it)", ja: "オフ: リアルタイム保護は停止しました (改ざん防止が戻すことがあります)", pt: "desativado: a proteção em tempo real está desligada (a Proteção contra Adulteração pode restaurá-la)", zh: "关：实时防护已关闭（篡改防护可能会恢复它）", es: "desactivado: la protección en tiempo real está fuera (la Protección contra manipulaciones puede restaurarla)", de: "aus: der Echtzeitschutz ist aus (der Manipulationsschutz kann ihn wiederherstellen)", fr: "désactivé : la protection en temps réel est hors service (la protection contre les manipulations peut la rétablir)", tr: "kapalı: gerçek zamanlı koruma devre dışı (Kurcalama Koruması geri açabilir)", tw: "關閉：即時防護已停用（竄改防護可能會恢復）", uk: "вимкнено: захист у реальному часі не працює (захист від підроблення може його повернути)").into())
+        } else if !shell_ok {
+            let err = String::from_utf8_lossy(&out.stderr);
+            Err(err.lines().last().unwrap_or("powershell").to_string())
+        } else {
+            Err(t!("политики не записались", "the policies were not written", ja: "ポリシーを書き込めませんでした", pt: "as políticas não foram gravadas", zh: "策略未能写入", es: "no se pudieron escribir las directivas", de: "die Richtlinien wurden nicht geschrieben", fr: "les stratégies n’ont pas été écrites", tr: "ilkeler yazılamadı", tw: "原則未能寫入", uk: "політики не записано").into())
+        }
+    } else {
+        let _ = winrust_common::reg::delete_value(DEFENDER_KEY, "DisableAntiSpyware");
+        let _ = winrust_common::reg::delete_value(DEFENDER_KEY, "DisableAntiVirus");
+        if shell_ok {
+            Ok(t!("защита включена обратно", "protection is back on", ja: "保護を再度有効にしました", pt: "a proteção voltou a ficar ativa", zh: "防护已重新开启", es: "la protección está activa de nuevo", de: "der Schutz ist wieder an", fr: "la protection est réactivée", tr: "koruma yeniden açık", tw: "防護已重新開啟", uk: "захист увімкнено назад").into())
+        } else {
+            let err = String::from_utf8_lossy(&out.stderr);
+            Err(err.lines().last().unwrap_or("powershell").to_string())
+        }
+    }
 }
 
 fn topbar_installed() -> bool {
@@ -182,6 +321,14 @@ pub fn state(id: Id, is_admin: bool) -> State {
         },
         Id::MemAuto if !topbar_installed() => State::Unavailable(t!("нужна панель topbar", "needs the topbar", ja: "topbar が必要です", pt: "requer a topbar", zh: "需要 topbar", es: "necesita la topbar", de: "erfordert topbar", fr: "nécessite la topbar", tr: "topbar gerekiyor", tw: "需要 topbar", uk: "потрібна панель topbar").into()),
         Id::MemAuto => on(winrust_common::mem::auto_on()),
+        Id::TempNow => State::Info(tf!("во временных папках {}", "temp folders hold {}", ja: "テンポラリに {}", pt: "as pastas temporárias têm {}", zh: "临时文件夹共 {}", es: "las carpetas temporales ocupan {}", de: "in den Temp-Ordnern liegen {}", fr: "les dossiers temporaires occupent {}", tr: "geçici klasörlerde {} var", tw: "暫存資料夾共 {}", uk: "у тимчасових теках {}", crate::ui::fmt_mem(temp_size()))),
+        Id::FastCopy => on(fastcopy_file().is_file()),
+        Id::DefenderOff => on(winrust_common::reg::get_dword(DEFENDER_KEY, "DisableAntiSpyware") == Some(1)),
+        Id::PauseUpd => on(winrust_common::reg::get_dword(WU_AU, "NoAutoUpdate") == Some(1)),
+        Id::TempNow => State::Info(tf!("во временных папках {}", "temp folders hold {}", ja: "テンポラリに {}", pt: "as pastas temporárias têm {}", zh: "临时文件夹共 {}", es: "las carpetas temporales ocupan {}", de: "in den Temp-Ordnern liegen {}", fr: "les dossiers temporaires occupent {}", tr: "geçici klasörlerde {} var", tw: "暫存資料夾共 {}", uk: "у тимчасових теках {}", crate::ui::fmt_mem(temp_size()))),
+        Id::FastCopy => on(fastcopy_file().is_file()),
+        Id::DefenderOff => on(winrust_common::reg::get_dword(DEFENDER_KEY, "DisableAntiSpyware") == Some(1)),
+        Id::PauseUpd => on(winrust_common::reg::get_dword(WU_AU, "NoAutoUpdate") == Some(1)),
         Id::Shell if !topbar_installed() => State::Unavailable(t!("нужна панель topbar (без неё не будет меню «Пуск»)", "needs the topbar (no Start menu without it)", ja: "topbar が必要です (なければスタート メニューがありません)", pt: "requer a topbar (sem ela não há menu Iniciar)", zh: "需要 topbar（没有它就没有开始菜单）", es: "necesita la topbar (sin ella no hay menú Inicio)", de: "erfordert topbar (ohne sie gibt es kein Startmenü)", fr: "nécessite la topbar (sans elle, le menu Démarrer est indisponible)", tr: "topbar gerekiyor (onsuz Başlat menüsü yok)", tw: "需要 topbar（否則將沒有開始功能表）", uk: "потрібна панель topbar (без неї не буде меню «Пуск»)").into()),
         Id::Shell => on(shell_blocked()),
         // still "on" while an undo file exists, so that it can be turned off
@@ -202,7 +349,7 @@ pub fn start(id: Id, on: bool, donors: Vec<u32>) -> Result<(), String> {
         State::AlreadySet => return Err(t!("уже настроено не здесь: менять и отменять нечего", "already set, but not from here: nothing to change or undo", ja: "ここ以外ですでに設定済みです: 変更や取り消しは不要です", pt: "já definido, mas não por aqui: nada a alterar ou desfazer", zh: "已在别处设置：没有可更改或撤销的内容", es: "ya establecido, pero no desde aquí: nada que cambiar ni deshacer", de: "bereits gesetzt, aber nicht von hier: nichts zu ändern oder rückgängig zu machen", fr: "déjà configuré, mais pas depuis ici : rien à modifier ni à annuler", tr: "zaten ayarlı, ancak buradan değil: değiştirilecek veya geri alınacak bir şey yok", tw: "已在別處設定：沒有可變更或還原的內容", uk: "уже налаштовано не тут: змінювати й скасовувати нічого").into()),
         _ => {}
     }
-    if id == Id::MemNow && !on {
+    if matches!(id, Id::MemNow | Id::TempNow) && !on {
         return Err(t!("это разовое действие: выключать нечего", "a one-time action: nothing to disable", ja: "一度きりの操作です: 無効にするものはありません", pt: "uma ação única: nada a desativar", zh: "一次性操作：没有可禁用的项目", es: "es una acción única: no hay nada que deshabilitar", de: "eine einmalige Aktion: nichts zu deaktivieren", fr: "action ponctuelle : rien à désactiver", tr: "tek seferlik işlem: devre dışı bırakılacak bir şey yok", tw: "一次性動作：無可停用的項目", uk: "це одноразова дія: вимикати нічого").into());
     }
     BUSY.lock().unwrap().push(id);
@@ -242,6 +389,19 @@ fn run(id: Id, on: bool, donors: &[u32]) -> Result<String, String> {
             }
         }
         Id::Shell => shell_set(on),
+        Id::TempNow => clean_temps(),
+        Id::FastCopy => {
+            let f = fastcopy_file();
+            if on {
+                fs::create_dir_all(f.parent().unwrap()).and_then(|_| fs::write(&f, "1")).map_err(|e| e.to_string())?;
+                Ok(t!("включено: вставки идут через движок копирования Windows", "on: pastes go through the Windows copy engine", ja: "オン: 貼り付けが Windows のコピーエンジンを使います", pt: "ligado: colagens usam o motor de cópia do Windows", zh: "开：粘贴走 Windows 复制引擎", es: "activado: los pegados usan el motor de copia de Windows", de: "an: Einfügen läuft über die Windows-Kopier-Engine", fr: "activé : les collages passent par le moteur de copie de Windows", tr: "açık: yapıştırmalar Windows kopyalama motorunu kullanır", tw: "開啟：貼上改用 Windows 複製引擎", uk: "увімкнено: вставлення йдуть через рушій копіювання Windows").into())
+            } else {
+                let _ = fs::remove_file(&f);
+                Ok(t!("выключено", "off", ja: "オフ", pt: "desligado", zh: "关", es: "desactivado", de: "aus", fr: "désactivé", tr: "kapalı", tw: "關閉", uk: "вимкнено").into())
+            }
+        }
+        Id::DefenderOff => defender_off(on),
+        Id::PauseUpd => pause_updates(on),
         _ => {
             let exe = debloat_exe().ok_or("debloat.exe")?;
             let g = id.debloat_group().unwrap();
@@ -262,8 +422,11 @@ pub fn undo_all() -> Vec<String> {
     for id in ALL {
         let applied = match id {
             Id::Game => active_profile().is_some(),
-            Id::Work | Id::MemNow => false, // один файл профиля на оба; очистка — разовое действие
+            Id::Work | Id::MemNow | Id::TempNow => false, // один файл профиля на оба; очистка — разовое действие
             Id::MemAuto => winrust_common::mem::auto_on(),
+            Id::FastCopy => fastcopy_file().is_file(),
+            Id::DefenderOff => winrust_common::reg::get_dword(DEFENDER_KEY, "DisableAntiSpyware") == Some(1),
+            Id::PauseUpd => winrust_common::reg::get_dword(WU_AU, "NoAutoUpdate") == Some(1),
             Id::Shell => SHELL_EXES.iter().any(|e| debugger(e).is_some_and(|d| ours(&d))),
             _ => id.debloat_group().is_some_and(debloat_applied),
         };

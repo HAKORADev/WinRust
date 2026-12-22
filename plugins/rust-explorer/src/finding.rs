@@ -213,8 +213,8 @@ pub(crate) fn next_scope(current: SearchScope, dir: &Path) -> SearchScope {
     }
     match current {
         SearchScope::Folder => SearchScope::Drive,
-        SearchScope::Drive => SearchScope::All,
         SearchScope::All => SearchScope::Folder,
+        _ => SearchScope::All, // Drive (a named disk folds to Drive above; the type still carries it)
     }
 }
 
