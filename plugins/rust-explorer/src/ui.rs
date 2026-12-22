@@ -3023,7 +3023,7 @@ unsafe fn nav_scroll(hwnd: HWND, by: i32) {
 fn nav_folded(it: &NavItem) -> bool {
     match it.grp {
         1 => NAV_QA_FOLD.get() && !it.path.as_os_str().is_empty(),
-        2 => NAV_PC_FOLD.get() && !(it.path.as_os_str().is_empty() || it.path.as_os_str() == THIS_PC.as_os_str()),
+        2 => NAV_PC_FOLD.get() && !(it.path.as_os_str().is_empty() || it.path.as_os_str() == THIS_PC),
         _ => false,
     }
 }
@@ -3164,7 +3164,7 @@ unsafe fn paint_nav(hwnd: HWND) {
             }
             SelectObject(dc, f_txt);
             text(dc, &it.title, rc(r.left + sc(48), line.top, r.right - sc(8), line.bottom), mix(pal().dim, pal().text, ta.max(th)), DT_LEFT);
-            if it.grp == 2 && it.path.as_os_str() == THIS_PC.as_os_str() {
+            if it.grp == 2 && it.path.as_os_str() == THIS_PC {
                 // the This PC row heads its group (patch 1): its chevron folds the drives away
                 let chev = if NAV_PC_FOLD.get() { "\u{E76C}" } else { "\u{E70D}" };
                 SelectObject(dc, f_glyph);
@@ -3324,7 +3324,7 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 SetCursor(LoadCursorW(ptr::null_mut(), IDC_SIZEWE));
                 InvalidateRect(h, ptr::null(), 0);
             } else if let Some(i) = nav_hit(y) {
-                let (heading, pc_head) = NAV.with_borrow(|n| n.get(i).map_or((false, false), |it| (it.path.as_os_str().is_empty(), it.path.as_os_str() == THIS_PC.as_os_str())));
+                let (heading, pc_head) = NAV.with_borrow(|n| n.get(i).map_or((false, false), |it| (it.path.as_os_str().is_empty(), it.path.as_os_str() == THIS_PC)));
                 if heading {
                     nav_toggle_fold(true); // the Quick access heading folds its group (patch 1)
                     return 0;
