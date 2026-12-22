@@ -144,6 +144,8 @@ patch is listed.
 
 ### Build and release
 
+- The zh-TW label checker's rule that guarded the bar menu's purge row is gone with the row (patch 1
+  removed it; the remover stays in the installer, which has its own QA).
 - New **patch build workflow** (`.github/workflows/patch-build.yml`): every push to a `patch-*`
   branch runs the full clippy-and-tests gate, builds everything (plugins, payload, installer), and
   ships `plugin-launcher.exe` as a release named after the branch (the tag moves with the branch
