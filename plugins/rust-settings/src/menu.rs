@@ -28,11 +28,12 @@ fn blocked(root: HKEY, clsid: &str) -> bool {
 /// The path inside a server value: the bare path, or the quoted one when arguments follow.
 fn server_path(v: &str) -> Option<&str> {
     let v = v.trim();
-    if v.starts_with('"') {
-        let end = v[1..].find('"')?; // the closing quote of the path
-        Some(&v[1..1 + end])
-    } else {
-        Some(v)
+    match v.strip_prefix('"') {
+        Some(stripped) => {
+            let end = stripped.find('"')?; // the closing quote of the path
+            Some(&stripped[..end])
+        }
+        None => Some(v),
     }
 }
 

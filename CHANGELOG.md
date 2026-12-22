@@ -144,6 +144,8 @@ patch is listed.
 
 ### Build and release
 
+- Build-gate fix: the right-click menu page's server-path parser uses `strip_prefix` now (clippy's
+  `manual_strip` rule; no behavior change).
 - The zh-TW label checker's rule that guarded the bar menu's purge row is gone with the row (patch 1
   removed it; the remover stays in the installer, which has its own QA).
 - New **patch build workflow** (`.github/workflows/patch-build.yml`): every push to a `patch-*`
