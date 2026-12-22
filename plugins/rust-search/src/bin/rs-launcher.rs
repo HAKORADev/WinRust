@@ -2181,9 +2181,9 @@ unsafe fn ensure_icons(h: HWND) {
             if fi.hIcon.is_null() {
                 // a folder row keeps its trailing "\" in the text, but the shell wants the bare path: with it
                 // the icon comes back empty or as the generic file placeholder instead of the folder (patch 2)
-                let mut shown = path.clone();
-                if shown.len() > 3 && shown.ends_with('\\') {
-                    shown.pop();
+                let mut shown = path;
+                if shown.as_bytes().last() == Some(&b'\\') && shown.len() > 3 {
+                    shown.pop(); // a drive root ("C:\") keeps its backslash
                 }
                 let path = wide(&shown);
                 SHGetFileInfoW(path.as_ptr(), 0, &mut fi, size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON);
