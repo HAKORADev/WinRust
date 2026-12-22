@@ -45,10 +45,10 @@ patch or a following one). The in-repo changelog (`CHANGELOG.md`) records the de
 
 | # | Request | State |
 |---|---------|-------|
-| E1 | Disk % shows 0 while the disk is clearly active | queued |
-| E2 | Update frequency control: refresh now, freeze, 0.25 / 0.5 / 1 / 2 s | queued |
-| E3 | Compressed memory shown next to "In use" like Task Manager | queued |
-| E4 | RAM slots misread (3 of 5 instead of 2 of 4) | queued |
+| E1 | Disk % shows 0 while the disk is clearly active | done (wave 2b: % Idle Time, % Disk Time as fallback) |
+| E2 | Update frequency control: refresh now, freeze, 0.25 / 0.5 / 1 / 2 s | done (wave 3: View section in the "…" menu on every page, 2 s step added) |
+| E3 | Compressed memory shown next to "In use" like Task Manager | done (wave 2b: Memory\Compressed Bytes counter) |
+| E4 | RAM slots misread (3 of 5 instead of 2 of 4) | done (wave 2b: phantom SMBIOS modules dropped when the sum cannot fit the installed total) |
 | E5 | The monitor's own CPU/disk appetite (it reached 37 MB/s) | queued |
 
 ## F. WinRust settings — queued
@@ -59,9 +59,9 @@ patch or a following one). The in-repo changelog (`CHANGELOG.md`) records the de
 | F2 | The same for notepad tabs | queued |
 | F3 | Settings must not replace the system Settings; installer toggle "make WinRust settings default", default off | queued |
 | F4 | Settings shortcut → Ctrl+Alt+I | queued |
-| F5 | About icon lost its "?" glyph | queued |
-| F6 | Apps tab search always on capturing keys → click to focus | queued |
-| F7 | Apps list hitbox: a click outside the list on the same line must not land on an item | queued |
+| F5 | About icon lost its "?" glyph | done (wave 3: the glyph draws a real "?") |
+| F6 | Apps tab search always on capturing keys → click to focus | done (wave 3: chip in the title, opens on click or Ctrl+F) |
+| F7 | Apps list hitbox: a click outside the list on the same line must not land on an item | audited (wave 3): hit test and drawn cards share the same geometry in the merged build; re-test, then a screenshot pins it if it still reproduces |
 | F8 | Settings animations stuttery (also sliders elsewhere, not CPU/GPU-bound) | queued (perf investigation) |
 | F9 | Taskbar settings entry inside rust-settings | queued |
 
