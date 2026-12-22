@@ -160,6 +160,8 @@ pub(super) fn ask(d: char, q: &str) -> Option<String> {
 pub(crate) enum SearchScope {
     Folder,
     Drive,
+    /// One named disk picked from the scope chip's drop-down, searched from anywhere (patch 2).
+    DriveOf(char),
     All,
 }
 
@@ -179,10 +181,13 @@ pub(crate) fn is_drive_root(dir: &Path) -> bool {
     drive_of(dir).is_some() && dir.parent().is_none()
 }
 
-/// Resolves the active scope for `dir`: This PC can only search all drives, a drive root promotes
-/// `Folder` to `Drive`, and paths without a drive letter fall back from `Drive` to `Folder`.
+/// Resolves the active scope for `dir`: This PC can only search all drives (or the one named disk the
+/// user picked), a drive root promotes `Folder` to `Drive`, and paths without a drive letter fall back
+/// from `Drive` to `Folder`.
 pub(crate) fn effective_scope(preferred: SearchScope, dir: &Path) -> SearchScope {
-    if this_pc(dir) { return SearchScope::All; }
+    if this_pc(dir) {
+        return match preferred { SearchScope::DriveOf(_) => preferred, _ => SearchScope::All };
+    }
     match preferred {
         SearchScope::Folder if is_drive_root(dir) => SearchScope::Drive,
         SearchScope::Drive if drive_of(dir).is_none() => SearchScope::Folder,
@@ -190,8 +195,9 @@ pub(crate) fn effective_scope(preferred: SearchScope, dir: &Path) -> SearchScope
     }
 }
 
-/// Cycles to the next usable scope for `dir`.
+/// Cycles to the next usable scope for `dir` (the chip click still cycles; the drop-down picks exactly).
 pub(crate) fn next_scope(current: SearchScope, dir: &Path) -> SearchScope {
+    let current = match current { SearchScope::DriveOf(_) => SearchScope::Drive, c => c };
     if this_pc(dir) { return SearchScope::All; }
     if is_drive_root(dir) {
         return match current {
@@ -227,6 +233,7 @@ pub(crate) fn search_hint(scope: SearchScope, dir: &Path) -> String {
             None => t!("Поиск на этом диске", "Search on this drive", ja: "このドライブを検索", pt: "Pesquisar nesta unidade", zh: "在此驱动器中搜索", es: "Buscar en esta unidad", de: "Auf diesem Laufwerk suchen", fr: "Rechercher sur ce lecteur", tr: "Bu sürücüde ara", tw: "在此磁碟機中搜尋", ko: "이 드라이브에서 검색", uk: "Пошук на цьому диску").into(),
         },
         SearchScope::All => t!("Поиск файлов на всех дисках", "Search files on every drive", ja: "すべてのドライブのファイルを検索", pt: "Pesquisar arquivos em todas as unidades", zh: "在所有驱动器中搜索文件", es: "Buscar archivos en todas las unidades", de: "Dateien auf allen Laufwerken suchen", fr: "Rechercher des fichiers sur tous les lecteurs", tr: "Tüm sürücülerde dosya ara", tw: "在所有磁碟機中搜尋檔案", ko: "모든 드라이브에서 파일 검색", uk: "Пошук файлів на всіх дисках").into(),
+        SearchScope::DriveOf(d) => tf!("Поиск на диске {}:", "Search on {}:", ja: "{}: を検索", pt: "Pesquisar em {}:", zh: "在 {}: 中搜索", es: "Buscar en {}:", de: "Auf {}: suchen", fr: "Rechercher sur {} :", tr: "{}: üzerinde ara", tw: "在 {}: 中搜尋", ko: "{}:에서 검색", uk: "Пошук на диску {}:", d),
     }
 }
 
@@ -238,6 +245,58 @@ pub(crate) fn scope_chip_label(scope: SearchScope, dir: &Path) -> String {
             None => t!("Этот диск", "This drive", ja: "このドライブ", pt: "Esta unidade", zh: "当前驱动器", es: "Esta unidad", de: "Dieses Laufwerk", fr: "Ce lecteur", tr: "Bu sürücü", tw: "目前磁碟機", ko: "이 드라이브", uk: "Цей диск").into(),
         },
         SearchScope::All => t!("Все диски", "All drives", ja: "全ドライブ", pt: "Todas as unidades", zh: "所有驱动器", es: "Todas las unidades", de: "Alle Laufwerke", fr: "Tous les lecteurs", tr: "Tüm sürücüler", tw: "所有磁碟機", ko: "모든 드라이브", uk: "Усі диски").into(),
+        SearchScope::DriveOf(d) => tf!("Диск {}:", "{}: drive", ja: "{}: ドライブ", pt: "Unidade {}:", zh: "{}: 驱动器", es: "Unidad {}:", de: "Laufwerk {}:", fr: "Lecteur {} :", tr: "{}: sürücüsü", tw: "{}: 磁碟機", ko: "{}: 드라이브", uk: "Диск {}:", d),
+    }
+}
+
+/// The lettered local drives: fixed and removable, network shares left out.
+fn lettered_drives() -> Vec<char> {
+    let mask = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
+    (0..26).filter(|i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char).collect()
+}
+
+/// After the scope changed: retell the hint, rerun the active search, repaint the pill.
+pub(super) fn scope_after_change(h: HWND) {
+    let tab = ST.with_borrow(|st| st.tab);
+    if ui::asking() {
+        crate::edits::update_search_hint();
+        let edit = ST.with_borrow(|st| st.edit);
+        unsafe { SetFocus(edit); }
+    } else if let Some(q) = ui::search_query() {
+        search(h, &q);
+        ui::place_edit(tab);
+    }
+    unsafe { InvalidateRect(tab, std::ptr::null(), 0); }
+}
+
+/// The scope chip's drop-down (patch 2): this folder, this disk, every lettered disk, all disks —
+/// instead of cycling through the three scopes on repeated clicks.
+pub(super) fn scope_drop_down(h: HWND) {
+    let dir = cur_dir();
+    let now = effective_scope(ui::search_scope(), &dir);
+    let mut items: Vec<(SearchScope, String)> = Vec::new();
+    items.push((SearchScope::Folder, scope_chip_label(SearchScope::Folder, &dir)));
+    let cur = drive_of(&dir);
+    if cur.is_some() { items.push((SearchScope::Drive, scope_chip_label(SearchScope::Drive, &dir))); }
+    for d in lettered_drives() {
+        if cur == Some(d) { continue; } // already the contextual "this disk" item above
+        items.push((SearchScope::DriveOf(d), scope_chip_label(SearchScope::DriveOf(d), &dir)));
+    }
+    items.push((SearchScope::All, scope_chip_label(SearchScope::All, &dir)));
+    const FIRST: usize = 4900;
+    let picked = unsafe {
+        let m = CreatePopupMenu();
+        for (i, (_, label)) in items.iter().enumerate() {
+            menu::item(m, FIRST + i, "", label, effective_scope(items[i].0, &dir) == now);
+        }
+        menu::track_at(h, m, ui::scope_menu_anchor())
+    };
+    if picked > 0 {
+        let i = picked as usize - FIRST;
+        if let Some((s, _)) = items.get(i) {
+            ui::set_search_scope(*s);
+            scope_after_change(h);
+        }
     }
 }
 
@@ -422,19 +481,22 @@ pub(super) fn search(h: HWND, q: &str) {
                 start_local_search(h, dir, q.to_string(), folder_where());
             }
         }
-        SearchScope::Drive => match drive_of(&dir) {
-            Some(d) => {
-                let where_ = tf!(" на диске {}:", " on {}:", ja: "（{}: 内）", pt: " em {}:", zh: "（{}: 中）", es: " en {}:", de: " auf {}:", fr: " sur {} :", tr: " ({}:)", tw: "（{}: 中）", ko: " ({}:)", uk: " на диску {}:", d);
-                let (rows, more, indexed) = query_pipes([d], q);
-                if indexed {
-                    let title = search_title(q, rows.len(), &where_, &more, false);
-                    prepare_search_list(h, q, rows, &title, false);
-                } else {
-                    start_local_search(h, PathBuf::from(format!("{d}:\\")), q.to_string(), where_);
+        SearchScope::Drive | SearchScope::DriveOf(_) => {
+            let d = match scope { SearchScope::DriveOf(d) => Some(d), _ => drive_of(&dir) };
+            match d {
+                Some(d) => {
+                    let where_ = tf!(" на диске {}:", " on {}:", ja: "（{}: 内）", pt: " em {}:", zh: "（{}: 中）", es: " en {}:", de: " auf {}:", fr: " sur {} :", tr: " ({}:)", tw: "（{}: 中）", ko: " ({}:)", uk: " на диску {}:", d);
+                    let (rows, more, indexed) = query_pipes([d], q);
+                    if indexed {
+                        let title = search_title(q, rows.len(), &where_, &more, false);
+                        prepare_search_list(h, q, rows, &title, false);
+                    } else {
+                        start_local_search(h, PathBuf::from(format!("{d}:\\")), q.to_string(), where_);
+                    }
                 }
+                None => start_local_search(h, dir, q.to_string(), folder_where()),
             }
-            None => start_local_search(h, dir, q.to_string(), folder_where()),
-        },
+        }
         SearchScope::Folder => start_local_search(h, dir, q.to_string(), folder_where()),
     }
 }

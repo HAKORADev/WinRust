@@ -4,6 +4,37 @@ WinRust moves in patches, not versions: every fix lands as a patch, and every ch
 written down here while it is made, so the record and the code cannot drift apart. The newest patch
 is on top.
 
+## Patch 2 — started 2026-12-23 (branch `patch-2`)
+
+Focus: the explorer's search bar and toolbar states first, then the Tinkers tools, the task
+manager's numbers and controls, and the settings fixes from the test report. One line per change;
+every change of this patch is listed as it lands.
+
+### rust-explorer
+
+- **The magnifier button closes search as well as opening it** (patch 2): pressed while the address
+  box takes a search, it returns to the address bar and puts the focus back on the list; pressed
+  while the list shows hits, it clears them and brings the folder listing back. It was a one-way
+  door before — the only way out was clicking elsewhere.
+- **The scope chip is a drop-down now, not a cycle** (patch 2): clicking it opens a menu with
+  "This folder", "This disk", every lettered disk separately and "All drives", so a search can be
+  pointed at one specific disk from anywhere. The old behavior cycled through three scopes and
+  could not name a disk that was not the current one.
+- **`SearchScope::DriveOf(char)`** joins the scope enum for that named disk: it survives everywhere
+  (This PC included), searches that drive's index or walks it directly, and the cycling falls back
+  to treating it as the current drive's scope.
+- **Search mode ends itself on navigation** (patch 2): switching tabs, opening a tab from a folder,
+  or loading any folder clears the query mode, so a tab you come back to shows its own path as an
+  address and never as search text.
+- **A new tab never opens on a search result** (patch 2): `tab_new` brings the pre-search folder
+  back first when the listing shows hits.
+- **The pill's magnifier is clickable** (patch 2): in search mode it runs the search typed in the
+  box (the same as Enter); otherwise it focuses the address bar like the rest of the pill.
+- **The command buttons gray out until a click would do anything** (patch 2): cut, copy, rename and
+  delete need a selection, paste needs files on the clipboard and a real folder, rename and delete
+  also stay off inside a zip view. They keep their old shortcut-guarded handlers; the drawing and
+  the click dispatch both honor the same `cmd_enabled` flags.
+
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 
 Focus: the rough edges of daily use — clipboard, task manager numbers, keyboard handling, context

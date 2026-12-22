@@ -608,6 +608,7 @@ pub(super) fn load(h: HWND, dir: PathBuf) {
     if !desk() {
         clear_search_live();
         ui::set_search(None); // a folder again: the pill shows its path, and rows group again
+        ui::set_asking(false); // any navigation ends the search mode (patch 2): no stale query text on a tab you come back to
         ui::place_edit(ST.with_borrow(|st| st.tab));
         // a folder opens with the sort it was left in, or with the global default (patch 1)
         let mut eff = fs::read_to_string(places::sort_file()).ok().as_deref().and_then(places::parse_sort);

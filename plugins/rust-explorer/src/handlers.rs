@@ -135,13 +135,28 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match wp {
             1 => { let n = ST.with_borrow(|st| st.tabs.len()); if (lp as usize) < n { tab_select(h, lp as usize); } }
             2 => tab_close_at(h, lp as usize),
-            3 => tab_new(),
+            3 => tab_new(h),
             4 => nav(h, true),
             5 => nav(h, false),
             6 => { if let Some(p) = up_target(&cur_dir()) { load(h, p) } }
             7 => { clear_shares(); ui::nav_refresh(); reload(h) }
             8 => viewmode::drop_down(h),
-            9 => search_focus(),
+            9 => {
+                // the magnifier pressed again: back to the address bar (patch 2), not a one-way door
+                if ui::searching() {
+                    ui::set_search(None);
+                    reload(h); // the folder listing back; a load also ends the search mode
+                } else if ui::asking() {
+                    ui::set_asking(false);
+                    let (edit, list) = ST.with_borrow(|st| (st.edit, st.list));
+                    unsafe {
+                        SetWindowTextW(edit, w(&address_text(&cur_dir())).as_ptr());
+                        SetFocus(list);
+                    }
+                } else {
+                    search_focus();
+                }
+            }
             10..=14 => {
                 let (list, dir, paths) = selected();
                 match wp {
@@ -166,21 +181,7 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
             20 => { if let Some(p) = ui::nav_path(lp as usize) { if is_bin(&p) { activate(h, p, true); } else { open_path(h, p); } } } // a folder in the left pane
             23 => bg_menu(h, None), // the folder menu: a long list leaves no empty spot to right-click (#320)
             24 => new_menu(h, ui::new_menu_anchor()), // the New button's drop-down
-            25 => {
-                let dir = cur_dir();
-                let next = next_scope(effective_scope(ui::search_scope(), &dir), &dir);
-                ui::set_search_scope(next);
-                let tab = ST.with_borrow(|st| st.tab);
-                if ui::asking() {
-                    update_search_hint();
-                    let edit = ST.with_borrow(|st| st.edit);
-                    unsafe { SetFocus(edit); }
-                } else if let Some(q) = ui::search_query() {
-                    search(h, &q);
-                    ui::place_edit(tab);
-                }
-                unsafe { InvalidateRect(tab, ptr::null(), 0); }
-            }
+            25 => crate::finding::scope_drop_down(h), // the scope chip's drop-down (patch 2): folder, this disk, every disk, all
             26 => details::toggle(h), // the toolbar's details pane button
             27 => tab_move((lp as usize) & 0xffff, ((lp as usize) >> 16) & 0xffff), // a tab was dragged to a new place on the bar
             28 => tab_detach(h, lp as usize), // a tab was dragged out of the bar: open it in a new window
@@ -612,7 +613,7 @@ pub(super) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
             Action::ExplorerSearch => search_focus(),
             Action::ExplorerAddress => address_focus(),
             Action::ExplorerToggleView => toggle_view(h),
-            Action::ExplorerNewTab => { tab_new(); reload(h); }
+            Action::ExplorerNewTab => tab_new(h),
             Action::ExplorerCloseTab => tab_close(h),
             Action::ExplorerNextTab => {
                 let next = ST.with_borrow(|st| (st.active + 1) % st.tabs.len());

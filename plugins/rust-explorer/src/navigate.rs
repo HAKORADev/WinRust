@@ -313,8 +313,9 @@ fn load_tab(h: HWND, i: usize) -> bool {
     true
 }
 
-/// Opens a new tab on the current folder.
-pub(super) fn tab_new() {
+/// Opens a new tab on the current folder. A tab never opens on a search result (patch 2): if the
+/// listing shows hits, the folder comes back first.
+pub(super) fn tab_new(h: HWND) {
     wm::NETWORK_NAV.bump();
     let scroll = tab_scroll();
     let tab = ST.with_borrow_mut(|st| {
@@ -324,6 +325,10 @@ pub(super) fn tab_new() {
         st.tab
     });
     tab_text(tab, 0, "", true);
+    if ui::searching() {
+        ui::set_search(None);
+        reload(h); // load ends the search mode and restores the address text
+    }
 }
 
 /// Opens `dir` in a new tab, staying on the current one (middle click on a folder row).

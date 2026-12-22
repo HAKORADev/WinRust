@@ -63,6 +63,29 @@ pub fn search_query() -> Option<String> { SEARCHING.with_borrow(|q| q.clone()) }
 pub(crate) fn search_scope() -> crate::finding::SearchScope { SEARCH_SCOPE.get() }
 pub(crate) fn set_search_scope(s: crate::finding::SearchScope) { SEARCH_SCOPE.set(s); }
 
+/// Where the scope chip stands now, for its drop-down's anchor (patch 2).
+pub(crate) fn scope_menu_anchor() -> Option<POINT> {
+    let chrome = ST.with_borrow(|st| st.tab);
+    let sr = SCOPE_RECT.get();
+    if chrome.is_null() || sr.right <= sr.left { return None; }
+    unsafe {
+        let mut p = POINT { x: sr.left, y: sr.bottom };
+        ClientToScreen(chrome, &mut p);
+        Some(p)
+    }
+}
+
+/// Which command buttons have something to act on right now (cut, copy, paste, rename, delete):
+/// grayed out until a click would do anything (patch 2).
+pub(crate) fn cmd_enabled() -> [bool; 5] {
+    let (list, dir) = ST.with_borrow(|st| (st.list, st.dir.clone()));
+    if list.is_null() { return [false; 5]; }
+    let sel = put(list, LVM_GETSELECTEDCOUNT, 0, 0) > 0;
+    let clip = unsafe { windows_sys::Win32::System::DataExchange::IsClipboardFormatAvailable(15 /* CF_HDROP */) != 0 };
+    let zip = crate::actions::in_zip();
+    [sel, sel, clip && !this_pc(&dir), sel && !this_pc(&dir) && !zip, sel && !zip]
+}
+
 unsafe fn scope_chip_metrics(chrome: HWND, dir: &Path) -> Option<(String, i32)> {
     if !(asking() || searching()) { return None; }
     let label = crate::finding::scope_chip_label(search_scope(), dir);
@@ -2007,9 +2030,10 @@ unsafe fn paint_chrome(hwnd: HWND) {
         SelectObject(dc, f_glyph);
     }
 
+    let cmd_on = cmd_enabled();
     for (i, r) in l.cmds.iter().enumerate() {
-        glow(dc, CMD + i as i32, *r, pal().bg, pal().hover, sc(8), hot == CMD + i as i32);
-        text(dc, CMD_GLYPHS[i], *r, pal().text, DT_CENTER);
+        if cmd_on[i] { glow(dc, CMD + i as i32, *r, pal().bg, pal().hover, sc(8), hot == CMD + i as i32); }
+        text(dc, CMD_GLYPHS[i], *r, if cmd_on[i] { pal().text } else { off() }, DT_CENTER);
     }
 
     // address pill: accent outline while it is being edited
@@ -2423,6 +2447,15 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 if let Some(i) = crumb_at(x, y) {
                     PRESS.set((CRUMB + i as i32, now()));
                     PostMessageW(GetParent(h), WM_UI, 21, i as isize); // a path part: go there
+                } else if inside(&rc(l.pill.left + sc(10), l.pill.top, l.pill.left + sc(38), l.pill.bottom), x, y) {
+                    // the pill's magnifier: run the search typed in the box (patch 2); otherwise it is the path glyph: focus the bar
+                    if asking() || searching() {
+                        PostMessageW(GetParent(h), crate::wm::WM_GO, 13, 0);
+                    } else {
+                        let edit = ST.with(|c| c.try_borrow().map_or(ptr::null_mut(), |s| s.edit));
+                        SetFocus(edit);
+                        SendMessageW(edit, EM_SETSEL, 0, -1);
+                    }
                 } else if inside(&l.pill, x, y) {
                     // the rest of the pill: type a path (or refine the active search)
                     if searching() {
@@ -2445,7 +2478,10 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 SetCapture(h);
             }
             let (act, idx) = match k {
-                k if (CMD..CMD + 5).contains(&k) => (k as usize - CMD as usize + 10, 0), NEW => (24, 0), BACK => (4, 0), FWD => (5, 0), UP => (6, 0), RELOAD => (7, 0), SEARCH => (9, 0), VIEW => (8, 0), MORE => (23, 0), SCOPE => (25, 0), SIDE => (26, 0), PLUS => (3, 0),
+                k if (CMD..CMD + 5).contains(&k) => {
+                    if cmd_enabled()[k as usize - CMD as usize] { (k as usize - CMD as usize + 10, 0) } else { (0, 0) } // grayed: the click does nothing
+                }
+                NEW => (24, 0), BACK => (4, 0), FWD => (5, 0), UP => (6, 0), RELOAD => (7, 0), SEARCH => (9, 0), VIEW => (8, 0), MORE => (23, 0), SCOPE => (25, 0), SIDE => (26, 0), PLUS => (3, 0),
                 k if k >= CLOSE => (2, (k - CLOSE) as isize),
                 k => (if m == WM_MBUTTONDOWN { 2 } else { 1 }, (k - TAB) as isize), // middle click on a tab closes it
             };
