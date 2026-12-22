@@ -148,11 +148,15 @@ patch is listed.
   being built (the v0.8.8 line, the explorer message refactor, the native settings scrollbar, the
   Ukrainian language, the Windows 7 style). The patch keeps its full feature set on top of it.
 - Upstream's Ukrainian translations now stand on every string this patch touches, and the renamed
-  strings carry their own: "Tinkers" → «Твікери", "System menu" → «Системне меню», and the memory
+  strings carry their own: "Tinkers" → «Твікери», "System menu" → «Системне меню», and the memory
   hint's Ukrainian text points at the Tinkers page.
 - The two duplicate features the merge would have shipped twice are resolved: the settings page's
   scrollbar stays upstream's native one (patch 1's copy withdrawn), and the bar menu keeps its
   patch-1 shape (no junk row, no close row) against upstream's additions.
+- Merge fixes the build surfaced: the settings' `Op::DeskPc` arm had lost its closing braces to the
+  merge (upstream's `Op::WinRustNotifyOnly` arm follows it), upstream's new Argus monitor file
+  referenced the `CLOSING` static that patch 1 removed with the close-bar machinery (the guard
+  loses that term), and the memory hint's Ukrainian text carried a doubled comma.
 
 ### Build and release
 
