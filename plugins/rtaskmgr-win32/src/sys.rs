@@ -162,6 +162,70 @@ pub fn set_affinity(pid: u32, half: bool) -> bool {
     .unwrap_or(false)
 }
 
+/// The process's current affinity mask (None when it cannot be opened).
+pub fn process_affinity(pid: u32) -> Option<usize> {
+    with_proc(pid, PROCESS_QUERY_LIMITED_INFORMATION, |h| unsafe {
+        let (mut pm, mut sm) = (0usize, 0usize);
+        (GetProcessAffinityMask(h, &mut pm, &mut sm) != 0).then_some(pm)
+    })
+    .unwrap_or(None)
+}
+
+/// Toggles the logical processors whose bits are set in `mask`: all present — removes them, otherwise adds them.
+/// The result never becomes empty (an empty pick would hang the process), and bits the process is not allowed
+/// to use stay off (patch 2: the per-core picker).
+pub fn toggle_affinity_cores(pid: u32, mask: usize) -> bool {
+    with_proc(pid, PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, |h| unsafe {
+        let (mut pm, mut sm) = (0usize, 0usize);
+        if GetProcessAffinityMask(h, &mut pm, &mut sm) == 0 {
+            return false;
+        }
+        let mask = mask & sm;
+        let next = if pm & mask == mask && mask != 0 { pm & !mask } else { pm | mask };
+        next != 0 && SetProcessAffinityMask64(h, next) != 0
+    })
+    .unwrap_or(false)
+}
+
+/// Logical processor → physical core: `(logical index, core number)` in logical order. Each entry of
+/// `GetLogicalProcessorInformation` with `RelationProcessorCore` is one physical core whose mask lists its
+/// logical processors; a core with several is SMT (hyperthreading). Empty on failure — the picker then shows
+/// each logical processor on its own. Above 64 logical processors the old API reports only group 0, the same
+/// limit as the affinity mask itself.
+pub fn core_map() -> Vec<(usize, usize)> {
+    use windows_sys::Win32::System::SystemInformation::{GetLogicalProcessorInformation, RelationProcessorCore, SYSTEM_LOGICAL_PROCESSOR_INFORMATION};
+    unsafe {
+        use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+        let mut need = 0u32;
+        if GetLogicalProcessorInformation(std::ptr::null_mut(), &mut need) == 0 && GetLastError() != ERROR_INSUFFICIENT_BUFFER {
+            return vec![];
+        }
+        let n = need as usize / size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION>();
+        if n == 0 {
+            return vec![];
+        }
+        let mut buf: Vec<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> = vec![std::mem::zeroed(); n];
+        if GetLogicalProcessorInformation(buf.as_mut_ptr(), &mut need) == 0 {
+            return vec![];
+        }
+        let mut out: Vec<(usize, usize)> = vec![];
+        for it in &buf[..n] {
+            if it.Relationship != RelationProcessorCore {
+                continue;
+            }
+            let core = out.iter().map(|(_, c)| *c + 1).max().unwrap_or(0);
+            for b in 0..usize::BITS {
+                if it.ProcessorMask >> b & 1 == 1 {
+                    out.push((b as usize, core));
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
 /// Первые n установленных бит маски.
 fn first_n_bits(mask: usize, n: u32) -> usize {
     let (mut out, mut left) = (0usize, n);

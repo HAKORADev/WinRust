@@ -41,6 +41,20 @@ every change of this patch is listed as it lands.
   file the task manager writes (`C:\ProgramData\winrust-fastcopy.txt`), read once per paste
   (`fastcopy.rs`).
 
+### rs-launcher (the Run box, Win+R)
+
+- **A folder row keeps its folder icon** (patch 2): the icon lookup now strips the trailing `\` a
+  folder suggestion carries (`C:\Users\`), which the shell answers with nothing or the generic file
+  placeholder; the bare path returns the real folder icon. Drive roots (`C:\`) stay untouched.
+- **`D:Folder` is the folder `D:\Folder`** (patch 2): a drive letter with a name but no backslash is
+  joined and offered when the folder exists — the typed row, its icon and what Enter runs all show
+  the joined path. Windows read the line as a drive-relative path, which is almost never what was
+  meant. `D:` alone and `D:\Folder` stay as they are.
+- **`cmd:` and `powershell:` run the rest in that shell** (patch 2): `cmd:ipconfig` starts Command
+  Prompt with `/k ipconfig` (the window stays so the output can be read), `powershell:Get-Date`
+  starts Windows PowerShell with `-Command`, and a bare `cmd:` / `powershell:` just opens the shell.
+  Ctrl+Shift+Enter elevates it the same way, and the typed line still goes into the history.
+
 ### rtaskmgr (the task manager, numbers)
 
 - **Disk activity is honest now** (patch 2): the `% Disk Time` counter lies on many NVMe drives — a
@@ -76,9 +90,34 @@ every change of this patch is listed as it lands.
   existed before, but only on the Performance page's right-click, so every other page looked like it
   had none. The "View" section now carries "Refresh now" and the update speed everywhere, and the
   speed list gained the "once every 2 seconds" step (0.5/s) the report asked for, between the
-  once-a-second and the once-every-4-seconds steps.
+  once-a-second and the once-every-4-seconds steps. The Performance page's own right-click now uses
+  the same View section (it kept an older four-item speed list without the 2 s step).
 - The undo pass ("undo everything from here") now knows the new rows, so uninstalling the task
   manager reverses the fast-copy switch, the Defender policies and the update pause as well.
+
+### rtaskmgr (the task manager, names and menus)
+
+- **WinRust's own processes wear real names** (patch 2): every plugin exe now carries a version
+  description, so the process list reads "Task Manager (WinRust)", "File Explorer (WinRust)",
+  "Taskbar (WinRust)", "Desktop Shell (WinRust)", "Search and Run (WinRust)", "Disk Usage (WinRust)"
+  and so on instead of raw image names like "rust-explorer", "topbar" or "rs-shell" — the file's
+  description is what the task manager and Explorer's details column show. `rs-wallpaper` had no
+  version resource at all and gained one; `oxid-settings` reads "Oxid Dock (WinRust)" now.
+- **"CPU cores" gained "Select cores…"** (patch 2): the third item opens a pop-up with one checkbox
+  per physical core — "Core 0 (CPU 0, CPU 1)" on a hyperthreaded CPU, so whole physical cores are
+  picked with one click — plus, for SMT machines, a "Logical processors" sub-list with every single
+  CPU. Picking a checked entry takes its cores away from the process; a pick can never leave the
+  process with no cores at all. "All cores" resets, exactly like the system Task Manager's own
+  affinity picker, which this pop-up was modeled on.
+- **The row hover follows the pointer, not the index it used to be** (patch 2): rows change under a
+  still mouse (a process exits and the list shifts up), and the old index lit a row the pointer had
+  left long ago. After every list refresh the hover is recomputed from where the pointer actually is.
+
+### rust-settings
+
+- **Pick lists clear their hover when the pointer leaves an item's vertical area** (patch 2): an
+  open drop-down used to keep the last item it crossed lit (`it.or(old)`), so a row glowed from far
+  away; now only the item under the pointer is lit, everywhere a list opens.
 
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 

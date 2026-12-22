@@ -35,9 +35,11 @@ pub(super) unsafe fn on_mousemove(hwnd: HWND, lp: LPARAM) -> LRESULT {
         let over = APP.with_borrow_mut(|a| {
             let it = pick_item(a, rc.right, rc.bottom, x, y);
             let pk = a.pick.as_mut()?;
-            let old = pk.hover;
-            pk.hover = it.or(old);
-            Some(old != pk.hover)
+            // patch 2: the pointer leaving an item's vertical area clears the hover — it used to stay on the
+            // last item it crossed (`it.or(old)`), so a row kept glowing from far away
+            let changed = pk.hover != it;
+            pk.hover = it;
+            Some(changed)
         });
         if over.is_some() {
             if over == Some(true) {

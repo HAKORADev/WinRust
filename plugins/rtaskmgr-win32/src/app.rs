@@ -124,6 +124,10 @@ pub enum Act {
     Suspend(bool),
     Prio(u32),
     Affinity(bool),
+    /// Patch 2: the per-core picker ("Select cores…"): open the pop-up with one checkbox per core.
+    AffinityPick,
+    /// Patch 2: toggle the logical processors whose bits are set (a physical core or a single CPU).
+    AffinityCores(usize),
     OpenDir,
     CopyCmd,
     RuleLower,
@@ -163,6 +167,8 @@ const PERF_GRAPH: &str = "\0perf-graph";
 pub enum MI {
     Item(&'static str, Act),
     Check(&'static str, Act, bool),
+    /// Patch 2: a row whose label is computed at runtime (the per-core picker: "Core 0 (CPU 0, CPU 1)").
+    Owned(String, Act, bool),
     /// Переключатель из набора: помечается точкой, а не галочкой («Изменить график на»).
     Radio(&'static str, Act, bool),
     /// Недоступный (серый) пункт, как «Узлы NUMA».
@@ -1045,6 +1051,13 @@ impl App {
             }
         }
         ui.rows = rows;
+        // The hover must follow the pointer, not the index it used to be: rows change under a still mouse
+        // (a process exits and the list shifts up), and the old index lit a row the pointer had left long
+        // ago — the same stuck hover the pick lists in rust-settings had (patch 2).
+        if matches!(ui.hit, Hit::Row(_) | Hit::Chevron(_)) {
+            let (mx, my) = ui.mouse;
+            ui.hit = self.hit_test(&ui, mx, my);
+        }
     }
 
     fn toggle_expand(&self, key: &str) {
@@ -1197,7 +1210,7 @@ impl App {
                     MI::Item(t!("Возобновить", "Resume", ja: "再開", pt: "Retomar", zh: "继续", es: "Reanudar", de: "Fortsetzen", fr: "Reprendre", tr: "Devam ettir", tw: "繼續", uk: "Продовжити"), Act::Suspend(false)),
                     MI::Sep,
                     MI::Sub(t!("Приоритет", "Priority", ja: "優先度", pt: "Prioridade", zh: "优先级", es: "Prioridad", de: "Priorität", fr: "Priorité", tr: "Öncelik", tw: "優先順序", uk: "Пріоритет"), sys::PRIORITIES.iter().map(|p| MI::Item(p.0, Act::Prio(p.1))).collect()),
-                    MI::Sub(t!("Ядра процессора", "CPU cores", ja: "CPU コア", pt: "Núcleos da CPU", zh: "CPU 核心", es: "Núcleos de CPU", de: "CPU-Kerne", fr: "Cœurs du processeur", tr: "CPU çekirdekleri", tw: "CPU 核心", uk: "Ядра процесора"), vec![MI::Item(t!("Все ядра", "All cores", ja: "すべてのコア", pt: "Todos os núcleos", zh: "所有核心", es: "Todos los núcleos", de: "Alle Kerne", fr: "Tous les cœurs", tr: "Tüm çekirdekler", tw: "所有核心", uk: "Усі ядра"), Act::Affinity(false)), MI::Item(t!("Только половина ядер", "Half of the cores only", ja: "コアの半分のみ", pt: "Apenas metade dos núcleos", zh: "仅一半核心", es: "Solo la mitad de los núcleos", de: "Nur die Hälfte der Kerne", fr: "La moitié des cœurs uniquement", tr: "Çekirdeklerin yalnızca yarısı", tw: "僅使用一半核心", uk: "Лише половина ядер"), Act::Affinity(true))]),
+                    MI::Sub(t!("Ядра процессора", "CPU cores", ja: "CPU コア", pt: "Núcleos da CPU", zh: "CPU 核心", es: "Núcleos de CPU", de: "CPU-Kerne", fr: "Cœurs du processeur", tr: "CPU çekirdekleri", tw: "CPU 核心", uk: "Ядра процесора"), vec![MI::Item(t!("Все ядра", "All cores", ja: "すべてのコア", pt: "Todos os núcleos", zh: "所有核心", es: "Todos los núcleos", de: "Alle Kerne", fr: "Tous les cœurs", tr: "Tüm çekirdekler", tw: "所有核心", uk: "Усі ядра"), Act::Affinity(false)), MI::Item(t!("Только половина ядер", "Half of the cores only", ja: "コアの半分のみ", pt: "Apenas metade dos núcleos", zh: "仅一半核心", es: "Solo la mitad de los núcleos", de: "Nur die Hälfte der Kerne", fr: "La moitié des cœurs uniquement", tr: "Çekirdeklerin yalnızca yarısı", tw: "僅使用一半核心", uk: "Лише половина ядер"), Act::Affinity(true)), MI::Item(t!("Выбрать ядра…", "Select cores…", ja: "コアの選択…", pt: "Selecionar núcleos…", zh: "选择核心…", es: "Elegir núcleos…", de: "Kerne auswählen…", fr: "Sélectionner les cœurs…", tr: "Çekirdekleri seç…", tw: "選擇核心…", ko: "코어 선택…", uk: "Вибрати ядра…"), Act::AffinityPick)]),
                     MI::Sep,
                     MI::Item(t!("Открыть расположение файла", "Open file location", ja: "ファイルの場所を開く", pt: "Abrir local do arquivo", zh: "打开文件所在位置", es: "Abrir ubicación del archivo", de: "Dateispeicherort öffnen", fr: "Ouvrir l’emplacement du fichier", tr: "Dosya konumunu aç", tw: "開啟檔案位置", uk: "Відкрити розташування файлу"), Act::OpenDir),
                     MI::Item(t!("Копировать командную строку", "Copy command line", ja: "コマンド ラインをコピー", pt: "Copiar linha de comando", zh: "复制命令行", es: "Copiar línea de comandos", de: "Befehlszeile kopieren", fr: "Copier la ligne de commande", tr: "Komut satırını kopyala", tw: "複製命令列", uk: "Копіювати командний рядок"), Act::CopyCmd),
@@ -1227,6 +1240,47 @@ impl App {
             }
             Page::Boost => vec![MI::Item(t!("Включить", "Enable", ja: "有効にする", pt: "Ativar", zh: "启用", es: "Habilitar", de: "Aktivieren", fr: "Activer", tr: "Etkinleştir", tw: "啟用", uk: "Увімкнути"), Act::BoostOn), MI::Item(t!("Выключить", "Disable", ja: "無効にする", pt: "Desativar", zh: "禁用", es: "Deshabilitar", de: "Deaktivieren", fr: "Désactiver", tr: "Devre dışı bırak", tw: "停用", uk: "Вимкнути"), Act::BoostOff)],
             _ => vec![],
+        }
+    }
+
+    /// The per-core affinity picker (patch 2): a pop-up with one checkbox per physical core — checking or clearing
+    /// one moves all of its logical processors together (on a hyperthreaded CPU: «Core 0 (CPU 0, CPU 1)») — and,
+    /// for SMT machines, a nested list of the single logical processors, the way Windows Task Manager's
+    /// affinity dialog works.
+    fn pick_affinity(&self, row: &Row) {
+        let Some(hwnd) = self.win.handle.hwnd() else { return };
+        let cur = row.pids.iter().copied().find(|&p| p != 0).and_then(sys::process_affinity);
+        // group the logical processors by physical core; the map is sorted, so the groups come out in core order
+        let mut by_core: Vec<(usize, Vec<usize>)> = vec![];
+        for (l, c) in sys::core_map() {
+            match by_core.last_mut() {
+                Some((c2, v)) if *c2 == c => v.push(l),
+                _ => by_core.push((c, vec![l])),
+            }
+        }
+        let smt = by_core.iter().any(|(_, v)| v.len() > 1);
+        let mut items: Vec<MI> = vec![
+            MI::Item(t!("Все ядра", "All cores", ja: "すべてのコア", pt: "Todos os núcleos", zh: "所有核心", es: "Todos los núcleos", de: "Alle Kerne", fr: "Tous les cœurs", tr: "Tüm çekirdekler", tw: "所有核心", uk: "Усі ядра"), Act::Affinity(false)),
+            MI::Sep,
+        ];
+        for (c, v) in &by_core {
+            let mask = v.iter().fold(0usize, |m, &l| m | 1 << l);
+            let on = cur.is_some_and(|cm| cm & mask == mask);
+            let label = if v.len() > 1 {
+                let cpus = v.iter().map(|l| format!("CPU {l}")).collect::<Vec<_>>().join(", ");
+                format!("{} {} ({cpus})", t!("Ядро", "Core", ja: "コア", pt: "Núcleo", zh: "核心", es: "Núcleo", de: "Kern", fr: "Cœur", tr: "Çekirdek", tw: "核心", ko: "코어", uk: "Ядро"), c)
+            } else {
+                format!("CPU {}", v[0])
+            };
+            items.push(MI::Owned(label, Act::AffinityCores(mask), on));
+        }
+        if smt {
+            items.push(MI::Sub(t!("Логические процессоры", "Logical processors", ja: "論理プロセッサ", pt: "Processadores lógicos", zh: "逻辑处理器", es: "Procesadores lógicos", de: "Logische Prozessoren", fr: "Processeurs logiques", tr: "Mantıksal işlemciler", tw: "邏輯處理器", uk: "Логічні процесори"), by_core.iter().flat_map(|(_, v)| v.iter()).map(|&l| MI::Owned(format!("CPU {l}"), Act::AffinityCores(1 << l), cur.is_some_and(|cm| cm >> l & 1 == 1))).collect()));
+        }
+        let mut pt = winapi::shared::windef::POINT { x: 0, y: 0 };
+        unsafe { GetCursorPos(&mut pt) };
+        if let Some(a) = self.show_menu(hwnd, &items, pt.x, pt.y) {
+            self.do_act(a);
         }
     }
 
@@ -1264,15 +1318,9 @@ impl App {
             v.push(MI::Sep);
         }
         v.push(MI::Check(t!("Сводка графиков", "Graph summary view", ja: "グラフ概要ビュー", pt: "Exibição de resumo do gráfico", zh: "图表摘要视图", es: "Vista de resumen de gráficos", de: "Diagrammzusammenfassung", fr: "Vue résumée du graphique", tr: "Grafik özeti görünümü", tw: "圖表摘要檢視", uk: "Зведений перегляд графіків"), Act::ToggleSummary, d.cfg.summary));
-        v.push(MI::Sub(t!("Вид", "View", ja: "表示", pt: "Exibir", zh: "查看", es: "Ver", de: "Ansicht", fr: "Affichage", tr: "Görünüm", tw: "檢視", uk: "Вигляд"), vec![
-            MI::Item(t!("Обновить сейчас", "Refresh now", ja: "今すぐ更新", pt: "Atualizar agora", zh: "立即刷新", es: "Actualizar ahora", de: "Jetzt aktualisieren", fr: "Actualiser maintenant", tr: "Şimdi yenile", tw: "立即重新整理", uk: "Оновити зараз"), Act::RefreshNow),
-            MI::Sub(t!("Частота обновления", "Update speed", ja: "更新頻度", pt: "Velocidade de atualização", zh: "更新速度", es: "Velocidad de actualización", de: "Aktualisierungsgeschwindigkeit", fr: "Vitesse de mise à jour", tr: "Güncelleme hızı", tw: "更新速度", uk: "Частота оновлення"), vec![
-                MI::Radio(t!("Высокая", "High", ja: "高", pt: "Alta", zh: "高", es: "Alta", de: "Hoch", fr: "Élevée", tr: "Yüksek", tw: "高", uk: "Висока"), Act::SetSpeed(0), d.cfg.speed == 0),
-                MI::Radio(t!("Обычная", "Normal", ja: "標準", pt: "Normal", zh: "正常", es: "Normal", de: "Normal", fr: "Normale", tr: "Normal", tw: "一般", uk: "Звичайна"), Act::SetSpeed(1), d.cfg.speed == 1),
-                MI::Radio(t!("Низкая", "Low", ja: "低", pt: "Baixa", zh: "低", es: "Baja", de: "Niedrig", fr: "Faible", tr: "Düşük", tw: "低", uk: "Низька"), Act::SetSpeed(2), d.cfg.speed == 2),
-                MI::Radio(t!("Приостановлено", "Paused", ja: "一時停止", pt: "Pausado", zh: "已暂停", es: "En pausa", de: "Angehalten", fr: "Suspendu", tr: "Duraklatıldı", tw: "已暫停", uk: "Призупинено"), Act::SetSpeed(3), d.cfg.speed == 3),
-            ]),
-        ]));
+        // patch 2: the same View section the "…" menu carries, so the speed list (with its 2 s step)
+        // is identical everywhere instead of an older four-item copy that only this page had
+        v.push(MI::Sub(t!("Вид", "View", ja: "表示", pt: "Exibir", zh: "查看", es: "Ver", de: "Ansicht", fr: "Affichage", tr: "Görünüm", tw: "檢視", uk: "Вигляд"), self.speed_menu(&d)));
         v.push(MI::Sep);
         v.push(MI::Item(t!("Копировать\tCtrl+C", "Copy\tCtrl+C", ja: "コピー\tCtrl+C", pt: "Copiar\tCtrl+C", zh: "复制\tCtrl+C", es: "Copiar\tCtrl+C", de: "Kopieren\tStrg+C", fr: "Copier\tCtrl+C", tr: "Kopyala\tCtrl+C", tw: "複製\tCtrl+C", uk: "Копіювати\tCtrl+C"), Act::CopyPerf));
         v
@@ -1550,6 +1598,8 @@ impl App {
                 report(if on { t!("Режим эффективности включён", "Efficiency mode on", ja: "効率モードをオンにしました", pt: "Modo de eficiência ligado", zh: "能效模式已开启", es: "Modo de eficiencia activado", de: "Effizienzmodus an", fr: "Mode d’efficacité activé", tr: "Verimlilik modu açık", tw: "已開啟效率模式", uk: "Режим ефективності увімкнено") } else { t!("Режим эффективности выключен", "Efficiency mode off", ja: "効率モードをオフにしました", pt: "Modo de eficiência desligado", zh: "能效模式已关闭", es: "Modo de eficiencia desactivado", de: "Effizienzmodus aus", fr: "Mode d’efficacité désactivé", tr: "Verimlilik modu kapalı", tw: "已關閉效率模式", uk: "Режим ефективності вимкнено") }, ok.len());
             }
             Act::Affinity(half) => report(t!("Привязка к ядрам", "Core affinity", ja: "コア アフィニティ", pt: "Afinidade de núcleos", zh: "CPU 相关性", es: "Afinidad de núcleos", de: "Kernaffinität", fr: "Affinité des cœurs", tr: "Çekirdek ataması", tw: "核心親和性", uk: "Прив'язка до ядер"), pids.iter().filter(|&&p| sys::set_affinity(p, half)).count()),
+            Act::AffinityCores(mask) => report(t!("Привязка к ядрам", "Core affinity", ja: "コア アフィニティ", pt: "Afinidade de núcleos", zh: "CPU 相关性", es: "Afinidad de núcleos", de: "Kernaffinität", fr: "Affinité des cœurs", tr: "Çekirdek ataması", tw: "核心親和性", uk: "Прив'язка до ядер"), pids.iter().filter(|&&p| sys::toggle_affinity_cores(p, mask)).count()),
+            Act::AffinityPick => return self.pick_affinity(row),
             Act::OpenDir => {
                 let d = self.data.borrow();
                 let path = pids.iter().find_map(|&p| d.procs.iter().find(|x| x.pid == p).and_then(|x| x.exe.clone()));
@@ -1881,6 +1931,10 @@ fn build_menu(items: &[MI], acts: &mut Vec<Act>) -> HMENU {
                     AppendMenuW(m, MF_STRING, acts.len(), wide(t).as_ptr());
                 }
                 MI::Check(t, a, on) => {
+                    acts.push(*a);
+                    AppendMenuW(m, MF_STRING | if *on { MF_CHECKED } else { 0 }, acts.len(), wide(t).as_ptr());
+                }
+                MI::Owned(t, a, on) => {
                     acts.push(*a);
                     AppendMenuW(m, MF_STRING | if *on { MF_CHECKED } else { 0 }, acts.len(), wide(t).as_ptr());
                 }
