@@ -413,7 +413,7 @@ mod tests {
         assert_eq!(shell_scheme("cmd:dir"), Some(("cmd.exe".into(), "/k dir".into())));
         assert_eq!(shell_scheme(" CMD: ipconfig "), Some(("cmd.exe".into(), "/k ipconfig".into())));
         assert_eq!(shell_scheme("powershell:Get-Date"), Some(("powershell.exe".into(), "-Command Get-Date".into())));
-        assert_eq!(shell_scheme("PowerShell:  "), Some(("powershell.exe".into(), String::new().into())));
+        assert_eq!(shell_scheme("PowerShell:  "), Some(("powershell.exe".into(), String::new())));
         assert_eq!(shell_scheme("cmd"), None);
         assert_eq!(shell_scheme(r"C:\tools\cmd:x"), None);
         assert_eq!(shell_scheme(r"D:Folder"), None);
