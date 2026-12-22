@@ -364,16 +364,17 @@ pub unsafe fn read_done() {
 /// the shell keeps them as streams we would have to decode a second time. Runs off the bar's thread, and
 /// the results arrive the way a copy does (`READ`). A no-op when the shell's history is switched off.
 unsafe fn import_system_history(bar: usize) {
-    use windows::{ApplicationModel::DataTransfer::Clipboard, Foundation::AsyncStatus};
+    use windows::ApplicationModel::DataTransfer::Clipboard;
     let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
     let items = unsafe {
         let Ok(op) = Clipboard::GetHistoryItemsAsync() else { return };
-        // wait the blocking way without `get()`: poll the operation's status on this worker thread
-        for _ in 0..50 {
-            if op.Status() == Ok(AsyncStatus::Completed) { break; }
-            std::thread::sleep(std::time::Duration::from_millis(40));
+        // the shell answers fast: wait by polling the results themselves (no async-status types needed)
+        let mut res = None;
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            if let Ok(r) = op.GetResults() { res = Some(r); break; }
         }
-        let Ok(res) = op.GetResults() else { return };
+        let Some(res) = res else { return };
         res.Items()
     };
     let Ok(items) = items else { return };
@@ -383,7 +384,12 @@ unsafe fn import_system_history(bar: usize) {
         let (Ok(view), Ok(when)) = (item.Content(), item.Timestamp()) else { continue };
         let Ok(true) = view.Contains(&windows::core::HSTRING::from("Text")) else { continue };
         let Ok(top) = view.GetTextAsync() else { continue };
-        let Ok(text) = (|| { for _ in 0..50 { if top.Status() == Ok(AsyncStatus::Completed) { break; } std::thread::sleep(std::time::Duration::from_millis(40)); } top.GetResults() })() else { continue };
+        let mut got = None;
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            if let Ok(t) = top.GetResults() { got = Some(t); break; }
+        }
+        let Some(text) = got else { continue };
         let s = text.to_string_lossy().to_string();
         if s.trim().is_empty() {
             continue;
