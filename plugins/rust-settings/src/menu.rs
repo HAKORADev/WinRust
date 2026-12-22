@@ -41,8 +41,8 @@ fn server_path(v: &str) -> Option<&str> {
 fn server_alive(clsid: &str) -> bool {
     ["InprocServer32", "LocalServer32"].iter().any(|server| {
         sys::string(HKEY_CLASSES_ROOT, &format!(r"CLSID\{clsid}\{server}"), "")
-            .and_then(|v| server_path(&v).map(Path::new).and_then(|p| p.is_file().then_some(p)))
-            .is_some()
+            .and_then(|v| server_path(&v).map(|p| Path::new(p).is_file()))
+            .unwrap_or(false)
     })
 }
 
