@@ -30,7 +30,7 @@ pub static NAV: std::sync::LazyLock<[(Page, char, &'static str); 11]> = std::syn
     (Page::Rules, '\u{E7BA}', t!("Правила", "Rules", ja: "ルール", pt: "Regras", zh: "规则", es: "Reglas", de: "Regeln", fr: "Règles", tr: "Kurallar", tw: "規則")),
     (Page::Settings, '\u{E713}', t!("Параметры", "Settings", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定")),
     // последней: настройки хранят номер открытой страницы, вставка в середину сдвинула бы его
-    (Page::Boost, '\u{E945}', t!("Ускорение", "Speed", ja: "速度", pt: "Velocidade", zh: "速度", es: "Velocidad", de: "Beschleunigung", fr: "Vitesse", tr: "Hız", tw: "速度")),
+    (Page::Boost, '\u{E945}', t!("Твикеры", "Tinkers", ja: "チューニング", pt: "Ajustes", zh: "调整", es: "Ajustes", de: "Feintuning", fr: "Réglages", tr: "Ayarlar", tw: "調整")),
 ]);
 
 pub fn page_title(p: Page) -> &'static str {

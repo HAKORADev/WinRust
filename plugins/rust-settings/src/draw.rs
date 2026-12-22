@@ -87,9 +87,14 @@ pub(super) fn track(cw: i32, dpi: i32) -> (i32, i32) {
     (r - p(18 + 220), r - p(18))
 }
 
-/// The volume (0..=1) a click or drag at `x` means.
-pub(super) fn slider_value(x: i32, l: i32, r: i32) -> f32 {
-    (((x - l) as f32 / (r - l).max(1) as f32).clamp(0.0, 1.0) * 100.0).round() / 100.0
+/// The radius of the volume slider's knob, in device px.
+pub(super) fn knob_inset(dpi: i32) -> i32 { 11 * dpi / 96 }
+
+/// The volume (0..=1) a click or drag at `x` means. The knob's centre travels a radius inside the track
+/// (patch 1), so at 0 and 100 % the knob stays on the bar instead of hanging half off its end.
+pub(super) fn slider_value(x: i32, l: i32, r: i32, dpi: i32) -> f32 {
+    let kn = knob_inset(dpi);
+    (((x - (l + kn)) as f32 / ((r - kn) - (l + kn)).max(1) as f32).clamp(0.0, 1.0) * 100.0).round() / 100.0
 }
 
 /// Fits the displays into `bx`, with room around them to drag a display to the other side.
@@ -607,7 +612,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         let v = audio::volume(*src);
                         let (cy, h) = ((r.top + r.bottom) / 2, p(4));
                         shape(mem, RECT { left: l, top: cy - h / 2, right: rt, bottom: cy + h / 2 }, t.off, rd(h));
-                        let x = l + ((rt - l) as f32 * v.unwrap_or(0.0)) as i32;
+                        let kn = knob_inset(a.dpi);
+                        let x = l + kn + ((rt - l - 2 * kn) as f32 * v.unwrap_or(0.0)) as i32; // the knob stays on the track (patch 1)
                         shape(mem, RECT { left: l, top: cy - h / 2, right: x, bottom: cy + h / 2 }, t.accent, rd(h));
                         if v.is_some() {
                             shape(mem, RECT { left: x - p(11), top: cy - p(11), right: x + p(11), bottom: cy + p(11) }, t.sep, rd(22));

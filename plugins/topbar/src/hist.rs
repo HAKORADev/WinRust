@@ -359,6 +359,40 @@ pub unsafe fn read_done() {
     }
 }
 
+/// Windows' own clipboard history joins the panel the first time it opens (patch 1): the shell's recent
+/// texts merge in, and a copy already here keeps its place and pin (`push` dedupes). Images stay ours:
+/// the shell keeps them as streams we would have to decode a second time. Runs off the bar's thread, and
+/// the results arrive the way a copy does (`READ`). A no-op when the shell's history is switched off.
+unsafe fn import_system_history(bar: usize) {
+    use windows::ApplicationModel::DataTransfer::{Clipboard, ClipboardHistoryStatus};
+    let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+    let items = unsafe {
+        let Ok(res) = Clipboard::GetHistoryItemsAsync().and_then(|op| op.get()) else { return };
+        if res.Status() != ClipboardHistoryStatus::Succeeded {
+            return;
+        }
+        res.Items()
+    };
+    let Ok(items) = items else { return };
+    let mut fresh: Vec<(i64, Content)> = vec![];
+    for i in 0..items.Size().unwrap_or(0) {
+        let Ok(item) = items.GetAt(i) else { break };
+        let (Ok(view), Ok(when)) = (item.Content(), item.Timestamp()) else { continue };
+        let Ok(true) = view.Contains(&windows::core::HSTRING::from("Text")) else { continue };
+        let Ok(text) = view.GetTextAsync().and_then(|op| op.get()) else { continue };
+        let s = text.to_string_lossy().to_string();
+        if s.trim().is_empty() {
+            continue;
+        }
+        fresh.push((when.UniversalTime, Content::Text(s)));
+    }
+    fresh.sort_by_key(|(t, _)| *t);
+    for (_, c) in fresh.into_iter().rev() {
+        READ_OUT.lock().unwrap_or_else(|e| e.into_inner()).push(c);
+    }
+    unsafe { PostMessageW(bar as HWND, READ, 0, 0) };
+}
+
 /// The new text or image, unless the copying app asked clipboard history not to keep it.
 unsafe fn read() -> Option<Content> {
     let excluded = ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"].iter().any(|f| IsClipboardFormatAvailable(format(f)) != 0);
@@ -772,6 +806,9 @@ pub unsafe fn show(bar: HWND, _cx: i32) {
     ShowWindow(hw, SW_SHOW);
     crate::force_fg(hw);
     InvalidateRect(hw, null(), 0);
+    // the shell's own history joins once per open: a slow query never holds the panel back (patch 1)
+    let bar_id = bar as usize;
+    let _ = std::thread::Builder::new().name("clipboard-history".into()).spawn(move || unsafe { import_system_history(bar_id) });
 }
 
 unsafe fn draw_card_border(dc: HDC, r: RECT, fill_c: u32, border_c: u32, border_px: i32, rad: i32) {

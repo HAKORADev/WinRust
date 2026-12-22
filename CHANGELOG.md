@@ -30,6 +30,15 @@ patch is listed.
   change, unpin, remove and delete, and are read back when the bar starts. Unpinned history and
   images stay in memory only, and copies a password manager marks private never reach the file (they
   never reached the history). Round-trip tests included.
+- **Clipboard panel takes Windows' own history in**: the first time the panel opens, the shell's
+  clipboard history (WinRT `Clipboard::GetHistoryItemsAsync`, on a worker thread) is merged into the
+  panel — its recent texts appear next to WinRust's own, a copy already in the panel keeps its place
+  and its pin, and the shell's history being switched off means a silent no-op. The shell's images
+  are not imported: they are streams WinRust would have to decode a second time, and the panel
+  already keeps its own. Copies the shell excludes (password managers) never reach the panel.
+- The **bar settings window maximizes again**: it was created with `WS_MAXIMIZEBOX` stripped, so its
+  title bar had no maximize button and double-clicking the title did nothing; it already re-laid
+  itself out on every `WM_SIZE`, so only the style was in the way.
 
 ### wintools (Event Viewer)
 
@@ -47,11 +56,57 @@ patch is listed.
   or not) instead of summing the type 16 device counts, which some boards overstate — the row
   matched the real slot count again (the type 16 sum stays as the fallback for tables without any
   type 17, as on some VMs).
-- The Speed page no longer lies after a reinstall: groups whose undo files are gone but whose
+- The page once called **"Speed" is "Tinkers" now** — the rows on it are not all speed hacks, and
+  the old name said nothing. The page title and the memory hint that points at the page were
+  renamed with it (the CPU's own "Speed" readout on the Performance page is untouched).
+- The Tinkers page no longer lies after a reinstall: groups whose undo files are gone but whose
   artifacts are still on the system show **"already set, not from here"** instead of a blind Off.
   Detection reads the real state per group — the hosts block marker, the known updater services
   sitting disabled, the Defender exclusion paths in the registry (registry groups were covered by
   `tweaks::already_set` before; these three were not). The markers search has a host test.
+
+### rust-explorer (file manager, Recycle Bin, desktop)
+
+- **Sorting remembers each folder** (patch 1): a column click or a "Sort by" pick stores the folder's
+  own column and direction in `%APPDATA%\rust-explorer\folder-sorts.txt` (newest 400 folders kept),
+  and a folder opens with the sort it was left in, like Explorer's per-folder views. A folder without
+  a line opens with the global default (`sort.txt`).
+- **"Set as default sort"** stands in the Sort by menu: the current sort becomes what folders without
+  their own remember use, and the per-folder remembers give way to it — the explorer-wide place to
+  set defaults the patch list asked for.
+- **Sorting by date, type or size interleaves folders and files** the way Explorer does: folders
+  first is now only the name sort's rule. The "Folders first" switch takes the rule off the name
+  sort as well (unchanged meaning: off = everything mixed). The folders-first tests were rewritten
+  for the new rule.
+- **"This PC" is back on the desktop**: the desktop keeps it next to the Recycle Bin, named by its
+  shell address like the bin's row, with its own icon and localized label, and it opens This PC in
+  WinRust's own window. View → "Show This PC" on the desktop switches it off, and Settings →
+  Personalization has the same switch ("This PC on the desktop") — the file manager's desktop shows
+  it unless the marker stands, which is the other way around from before: the shortcut is kept, not
+  removed. This PC rows are not picked up by select-all, copy or drag, like the bin's.
+- **The view button works on This PC**: This PC opens as a **grid now** (like Windows' This PC) and
+  the toolbar View button, the View menu and Ctrl+Shift+1..6 all switch it — between the grid and
+  the details table with the free/total columns. The choice is This PC's own (a marker file of its
+  own; folder windows keep their one shared view), and navigation between This PC and folders moves
+  the window between the two views cleanly.
+- **The sidebar groups fold**: the Quick access heading folds its group (Home, pins, OneDrive, Recycle
+  Bin) from its own row, and the This PC row folds its group (drives, "Map network drive", WSL, phones)
+  from a chevron on its right; both remember the fold across restarts. The heading and the This PC
+  chevron answer the pointer.
+- **The sidebar can go away entirely**: the folder menu's new "Navigation pane" switch hides the left
+  pane (the saved width comes back with it), and a second switch ("'Map network drive' row") removes
+  that row from the pane without touching the rest.
+- **The selection highlight spans the whole file bar**: the details row highlight used to be a card
+  inset by margins on all sides, so it visibly ended short of the row's own line; it now covers the
+  full row band edge to edge, and the hover hit area matches what is drawn.
+- **"Show more options" is "System menu" now**, in every language.
+- **The system menu no longer fails on machines with slow shell extensions**: it waited at most 4
+  seconds for the shell to build it and silently cancelled the whole menu when NVIDIA Control Panel,
+  Lock Hunter or an antivirus overlay took longer — exactly the machines whose entries never showed.
+  It waits up to 30 seconds now, and Esc still closes the wait at once.
+- **The explorer window stays alive while the system menu is up**: the wait pumps mouse-move, cursor
+  and key-release messages as well, so the window keeps painting its hovers and keeps the right
+  pointer instead of sitting under the menu with a stalled look and a loading cursor.
 
 ### rust-settings (Settings)
 
@@ -62,6 +117,18 @@ patch is listed.
   thumb the mouse can use — grab the thumb to drag, click the track to page half a view. It shares
   the same scroll position as the wheel and the arrows; it hides while everything fits and while a
   dialog, a list or a confirmation holds the page.
+- **The tile hover is one motion now**: the press effect used to snap to 0 the frame the button came
+  up — an instant jump tacked onto the end of the smooth hover — and the tile's hit area did not
+  match its drawn (lifted and grown) rectangle, so the hover flickered on and off at the tile's edge.
+  The press tweens back out now and the hit area follows the drawn tile.
+- **The volume slider's knob stays on its track**: its centre travels a radius inside the bar, so at
+  0 and 100 % it no longer hangs half off the end, and the drag mapping uses the same inset (test
+  updated).
+- **The right-click menu page lists what the system really has**: a handler whose COM server (DLL or
+  exe under its CLSID) is not on disk any more — registration left behind by an uninstalled program —
+  is left out, instead of showing "every possible thing" the registry ever saw.
+- **Personalization has a "This PC on the desktop" switch**: it flips the same marker the file
+  manager's View menu writes. The desktop picks it up at its next reload.
 
 ### topbar (the bar), continued
 
@@ -75,21 +142,30 @@ patch is listed.
   seconds) and `stamp_display` (a stored history stamp shown in the user's time format, date left
   ISO, junk passes through unchanged). Used by the Event Viewer and the App history page.
 
-### Still to do in this patch
+### Build and release
 
-The rest of the patch 1 list, not started yet (the changelog grows with every change, in place):
+- New **patch build workflow** (`.github/workflows/patch-build.yml`): every push to a `patch-*`
+  branch runs the full clippy-and-tests gate, builds everything (plugins, payload, installer), and
+  ships `plugin-launcher.exe` as a release named after the branch (the tag moves with the branch
+  head, so the download link stays) plus a run artifact. Upstream `build.yml` keeps covering main
+  and pull requests.
+- **Win+I opens main settings** (verified, no change needed): the shortcut chain opens bare
+  `ms-settings:`, which maps to the home grid both in WinRust's own settings and in the Windows
+  fallback; a Display page can only come from the desktop menu's explicit "Display settings" row.
+  The installed build the report came from predates this.
 
-- **Explorer**: the context menu does not show the system-registered entries (NVIDIA Control Panel,
-  Lock Hunter and friends) and has no option for them; per-folder sort defaults instead of an
-  explorer-wide one; sorting by date must stop pinning folders to the top; the selection highlight
-  should end with the file's visible text, not run the whole row; the grid/details button of the
-  This PC disk area does nothing and has to support both views; the Quick access and This PC sidebar
-  groups should collapse; the sidebar itself and the "Map network drive..." button should be
-  switchable; "Show more options" becomes "System menu"; the system menu must not stall the
-  explorer while it opens.
-- **All WinRust windows**: the slider behaviour fix and resizable/maximizable windows instead of
-  fixed resolutions.
+### Still open in this patch (deliberately)
+
+- The This PC drives' context menu stays the two rows it has (open, properties) — the report calls
+  it good for now.
+- Images from the shell's clipboard history are not imported (streams we would decode twice); texts
+  and pins are.
+- This PC's grid view is the plain icon grid of the list (name and icon); the per-drive free-space
+  text of the details table stays a details-view feature.
+- A handler switched off on the right-click menu page stays hidden until menus are built again; the
+  page's own "takes effect" row says so.
 
 Cross-check status: `winrust-common`, `rtaskmgr-win32`, `rust-settings` and `wintools` compile clean
-for `x86_64-pc-windows-msvc` (this sandbox's cross-check); `topbar` cannot be checked here — its
-`windows` crate needs more memory than the machine has, so its changes wait for a Windows build.
+for `x86_64-pc-windows-msvc` (this sandbox's cross-check); `topbar` and `rust-explorer` cannot be
+checked here — the giant `windows` crate needs more memory than this machine has, so their changes
+wait for the Windows build, which the patch build workflow runs on every push.

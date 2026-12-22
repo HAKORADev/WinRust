@@ -28,7 +28,7 @@ pub(super) unsafe fn on_mousemove(hwnd: HWND, lp: LPARAM) -> LRESULT {
             let (mut rc, dpi) = (std::mem::zeroed::<RECT>(), APP.with_borrow(|a| a.dpi));
             GetClientRect(hwnd, &mut rc);
             let (l, r) = track(rc.right, dpi);
-            audio::set_volume(src, slider_value((lp & 0xFFFF) as i16 as i32, l, r));
+            audio::set_volume(src, slider_value((lp & 0xFFFF) as i16 as i32, l, r, dpi));
             InvalidateRect(hwnd, null(), 0);
         }
         if APP.with_borrow(|a| a.arr.is_some()) {

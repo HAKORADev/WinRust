@@ -107,6 +107,13 @@ pub(super) fn icon_of(p: &PathBuf, dir: bool) -> i32 {
         unsafe { SHGetStockIconInfo(id, SHGSI_SYSICONINDEX, &mut si) };
         return si.iSysImageIndex;
     }
+    if p.as_os_str() == PC {
+        use windows_sys::Win32::UI::Shell::{SHGSI_SYSICONINDEX, SHSTOCKICONINFO, SIID_DESKTOPPC, SHGetStockIconInfo};
+        let mut si: SHSTOCKICONINFO = unsafe { std::mem::zeroed() };
+        si.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
+        unsafe { SHGetStockIconInfo(SIID_DESKTOPPC, SHGSI_SYSICONINDEX, &mut si) };
+        return si.iSysImageIndex;
+    }
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     // a folder customized by desktop.ini is marked read-only or system: only those need the disk (#629)
     let custom = dir && {
@@ -177,6 +184,7 @@ fn strip_link_ext(name: &str) -> &str {
 pub(super) fn shown_name(name: &str, desktop: bool) -> String {
     if !desktop { return strip_link_ext(name).to_string(); }
     if name == BIN { return t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통").to_string(); }
+    if name == PC { return pc_label().to_string(); }
     let file = std::path::Path::new(name).file_name().map_or_else(|| name.to_string(), |n| n.to_string_lossy().into_owned());
     strip_link_ext(&file).to_string()
 }
@@ -544,8 +552,24 @@ fn icon_view_restores_vertical_origin() {
     }
 }
 
+/// This PC keeps its own view (patch 1): the grid, like Windows' This PC, until this marker stands for details.
+pub(super) fn pc_details_marker() -> PathBuf { thumbs_marker().with_file_name("this-pc-details") }
+
 pub(super) fn toggle_view(h: HWND) {
-    if this_pc(&cur_dir()) && !ui::searching() { return; }
+    if this_pc(&cur_dir()) && !ui::searching() {
+        // This PC flips between its own grid (the default) and details; the folder default stays untouched
+        let details = !pc_details_marker().exists();
+        let m = pc_details_marker();
+        if details {
+            if let Some(d) = m.parent() { let _ = fs::create_dir_all(d); }
+            let _ = fs::write(&m, "");
+        } else {
+            let _ = fs::remove_file(&m);
+        }
+        ST.with_borrow_mut(|st| st.thumbs = !details);
+        reload(h); // picks the view's list (details, plain icons or the date-grouped icon list) and lays it out
+        return;
+    }
     let on = ST.with_borrow_mut(|st| { st.thumbs = !st.thumbs; st.thumbs });
     THUMBS.store(on, Relaxed);
     let f = thumbs_marker();
