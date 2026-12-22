@@ -122,39 +122,6 @@ pub(super) fn max_scroll(rows: usize, ch: i32) -> i32 {
     (ROWS_TOP + ROW_H * rows as i32 + 24 - ch).max(0)
 }
 
-/// The scrollbar of the open page in a client `cw × ch` (device px): the track and the thumb on the
-/// right edge, and the scroll maximum (logical px) behind them. None while everything fits, on the
-/// home grid, or while a dialog holds the page — the thumb rides the same `scroll` the wheel and the
-/// arrows drive (patch 1).
-pub(super) fn scrollbar(a: &App, cw: i32, ch: i32) -> Option<(RECT, RECT, i32)> {
-    if a.home || (a.page == SECURITY_PAGE && security::is_home()) || a.pick.is_some() || a.prompt.is_some() || a.pending > 0 {
-        return None;
-    }
-    let pg = a.pages.get(a.page)?;
-    let dpi = a.dpi.max(1);
-    let p = |v: i32| v * dpi / 96;
-    let max = max_scroll(pg.rows.len(), ch * 96 / dpi);
-    if max <= 0 {
-        return None;
-    }
-    let top = p(ROWS_TOP - 8);
-    let track_h = ch - top - p(12);
-    if track_h < p(40) {
-        return None;
-    }
-    let (l, r) = (cw - p(11), cw - p(5));
-    let track = RECT { left: l, top, right: r, bottom: top + track_h };
-    // the thumb keeps the share of the track the visible rows keep of the whole page
-    let view = (ch - top) as i64;
-    let total = view + p(max) as i64;
-    let th = ((view * track_h as i64 / total) as i32).max(p(24));
-    let run = (track_h - th).max(1) as i64;
-    let thumb_top = top + (run * a.scroll.min(max) as i64 / max as i64) as i32;
-    let thumb = RECT { left: l, top: thumb_top, right: r, bottom: thumb_top + th };
-    Some((track, thumb, max))
-}
-
-/// Paints the title bar and border in the style's colours (Windows 11; older Windows ignores the calls and keeps its own).
 pub(super) unsafe fn frame(hwnd: HWND) {
     let t = theme();
     let set = |attr: u32, v: u32| unsafe { windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(hwnd, attr, &v as *const u32 as _, 4) };
@@ -302,6 +269,8 @@ unsafe fn picture(dc: HDC, r: RECT, d: i32, source: (Option<std::path::PathBuf>,
 pub(super) unsafe fn paint(hwnd: HWND) {
     unsafe {
         refresh_fonts();
+        // before BeginPaint: showing or hiding the bar resizes the client area, and the picture is drawn at the new size
+        scrollbar::sync(hwnd);
         let mut ps: PAINTSTRUCT = std::mem::zeroed();
         let dc = BeginPaint(hwnd, &mut ps);
         let mut rc: RECT = std::mem::zeroed();
@@ -370,7 +339,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 winrust_common::style::backdrop(mem, rc, a.dpi as f32 / 96.0);
             }
             if a.home {
-                paint_home(mem, a, &t, cw);
+                paint_home(mem, a, &t, cw, ch);
             } else if sec_home {
                 security::paint_home(mem, a, &t, cw, ch);
             } else if let Some(pg) = a.pages.get(a.page) {
@@ -383,7 +352,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 shape(mem, box_r, t.card, rd(12));
                 text(mem, icon, "\u{E721}", RECT { right: box_r.left + p(36), ..box_r }, t.dim, DT_CENTER);
                 if ed.left - box_r.left > p(40) {
-                    let label = t!("Поиск", "Search", ja: "検索", pt: "Buscar", zh: "搜索", es: "Buscar", de: "Suche", fr: "Rechercher", tr: "Ara", tw: "搜尋", ko: "검색");
+                    let label = t!("Поиск", "Search", ja: "検索", pt: "Buscar", zh: "搜索", es: "Buscar", de: "Suche", fr: "Rechercher", tr: "Ara", tw: "搜尋", ko: "검색", uk: "Пошук");
                     text(mem, small, label, RECT { left: box_r.left + p(34), right: ed.left - p(3), ..box_r }, t.dim, DT_LEFT);
                 }
                 shape(mem, RECT { left: box_r.left + p(6), top: box_r.bottom - p(2), right: box_r.right - p(6), ..box_r }, t.accent, 0);
@@ -406,7 +375,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             let top_row = (target / ROW_H) as usize;
             let n = pg.rows.len();
             let is_head = |i: usize| matches!(pg.rows.get(i), Some(Row::Header(_)));
-            let playing = winrust_common::live_wallpaper::Live::load();
+            let mut playing: Option<winrust_common::live_wallpaper::Live> = None;
             for (i, row) in pg.rows.iter().enumerate().skip(((scroll - p(8)) / p(ROW_H).max(1)).max(0) as usize) {
                 let y = p(ROWS_TOP + ROW_H * i as i32) - scroll;
                 if y > band.1 {
@@ -469,6 +438,33 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         text(mem, body, label, RECT { right: inner.left + lw, ..inner }, t.fg, DT_LEFT);
                         text(mem, body, value, RECT { left: inner.left + lw + p(16), ..inner }, t.dim, DT_RIGHT);
                     }
+                    Row::State(label, value, tone) => {
+                        let (ink, check) = match tone {
+                            Tone::Good => (winrust_common::style::GOOD, true),
+                            Tone::Todo => (t.accent, false),
+                            Tone::Off => (t.dim, false),
+                        };
+                        let lw = text_width(mem, body, label).min((inner.right - inner.left) / 2);
+                        text(mem, body, label, RECT { right: inner.left + lw, ..inner }, t.fg, DT_LEFT);
+                        text(mem, body, value, RECT { left: inner.left + lw + p(16), right: inner.right - if check { p(22) } else { 0 }, ..inner }, ink, DT_RIGHT);
+                        if check {
+                            text(mem, icon_s, "\u{E73E}", inner, ink, DT_RIGHT);
+                        }
+                    }
+                    Row::Progress(label, pct) => {
+                        let pct_s = format!("{pct}%");
+                        let pw = text_width(mem, body, &pct_s);
+                        let top_r = RECT { top: r.top + p(6), bottom: r.top + p(28), ..inner };
+                        text(mem, body, label, RECT { right: top_r.right - pw - p(12), ..top_r }, t.fg, DT_LEFT);
+                        text(mem, body, &pct_s, top_r, t.accent, DT_RIGHT);
+                        let bar = RECT { left: inner.left, top: r.bottom - p(14), right: inner.right, bottom: r.bottom - p(8) };
+                        shape(mem, bar, mix(t.card, t.fg, 0.14), rd(6));
+                        if *pct > 0 {
+                            let w = (((bar.right - bar.left) as u32 * (*pct).min(100) as u32) / 100) as i32;
+                            let fill = RECT { right: (bar.left + w.max(p(6))).min(bar.right), ..bar };
+                            shape(mem, fill, t.accent, rd(6));
+                        }
+                    }
                     Row::Cycle(label, value, op) => {
                         text(mem, body, label, inner, if matches!(op, Op::Hidden) { t.accent } else { t.fg }, DT_LEFT);
                         let chev = !matches!(op, Op::Nop | Op::Hidden) && (listed(*op) || !matches!(op, Op::Topology));
@@ -518,7 +514,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         }
                         let tl = inner.left + p(34);
                         text(mem, body, &nw.ssid, RECT { left: tl, top: r.top + p(7), right: inner.right - p(52), bottom: r.top + p(29) }, t.fg, DT_LEFT);
-                        let sub = if busy { t!("Подключение…", "Connecting…", ja: "接続中…", pt: "Conectando…", zh: "正在连接…", es: "Conectando…", de: "Verbindung wird hergestellt …", fr: "Connexion…", tr: "Bağlanıyor…", tw: "正在連線…").into() } else { note.clone() };
+                        let sub = if busy { t!("Подключение…", "Connecting…", ja: "接続中…", pt: "Conectando…", zh: "正在连接…", es: "Conectando…", de: "Verbindung wird hergestellt …", fr: "Connexion…", tr: "Bağlanıyor…", tw: "正在連線…", uk: "Підключення…").into() } else { note.clone() };
                         text(mem, small, &sub, RECT { left: tl, top: r.top + p(27), right: inner.right - p(52), bottom: r.bottom - p(7) }, if busy || nw.connected { t.accent } else { t.dim }, DT_LEFT);
                         if nw.connected {
                             text(mem, icon_s, "\u{E73E}", inner, t.accent, DT_RIGHT);
@@ -539,7 +535,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                             let (w, h) = (p(64), p(36));
                             let top = (inner.top + inner.bottom - h) / 2;
                             picture(mem, RECT { left: inner.left, top, right: inner.left + w, bottom: top + h }, rd(8), (v.preview.clone(), None));
-                            let chosen = live::chosen(&playing, &v.path);
+                            let playing = playing.get_or_insert_with(winrust_common::live_wallpaper::Live::load);
+                            let chosen = live::chosen(playing, &v.path);
                             text(mem, body, label, RECT { left: inner.left + w + p(14), right: inner.right - p(30), ..inner }, if chosen { t.accent } else { t.fg }, DT_LEFT);
                             if chosen {
                                 text(mem, icon_s, "\u{E73E}", inner, t.accent, DT_RIGHT);
@@ -548,10 +545,20 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         let armed = a.armed.as_deref() == Some(label.as_str());
                         let lw = text_width(mem, body, label).min((inner.right - inner.left) * 3 / 5);
                         text(mem, body, label, RECT { right: inner.left + lw, ..inner }, if armed { winrust_common::style::BAD } else { t.fg }, DT_LEFT);
-                        let value = if armed { t!("Нажмите ещё раз", "Click again", ja: "もう一度クリック", pt: "Clique de novo", zh: "再次点击", es: "Haz clic de nuevo", de: "Erneut klicken", fr: "Cliquez à nouveau", tr: "Tekrar tıkla", tw: "再按一下").to_string() } else { value.clone() };
-                        let ink = if armed { winrust_common::style::BAD } else if matches!(cmd, Cmd::Vpn(v) if v.on) || value == t!("Подключено", "Connected", ja: "接続済み", pt: "Conectado", zh: "已连接", es: "Conectado", de: "Verbunden", fr: "Connecté", tr: "Bağlı", tw: "已連線") { t.accent } else { t.dim };
+                        let value = if armed { t!("Нажмите ещё раз", "Click again", ja: "もう一度クリック", pt: "Clique de novo", zh: "再次点击", es: "Haz clic de nuevo", de: "Erneut klicken", fr: "Cliquez à nouveau", tr: "Tekrar tıkla", tw: "再按一下", uk: "Натисніть ще раз").to_string() } else { value.clone() };
+                        let default = match cmd {
+                            Cmd::DefaultApps(_, done) => Some(*done),
+                            _ => None,
+                        };
+                        let ink = if armed { winrust_common::style::BAD } else if default == Some(true) { winrust_common::style::GOOD } else if default == Some(false) || matches!(cmd, Cmd::Vpn(v) if v.on) || value == t!("Подключено", "Connected", ja: "接続済み", pt: "Conectado", zh: "已连接", es: "Conectado", de: "Verbunden", fr: "Connecté", tr: "Bağlı", tw: "已連線", uk: "Підключено") { t.accent } else { t.dim };
                         text(mem, body, &value, RECT { left: inner.left + lw + p(16), right: inner.right - p(22), ..inner }, ink, DT_RIGHT);
-                        text(mem, icon_s, "\u{E76C}", inner, t.dim, DT_RIGHT);
+                        // a finished default shows a check; a row that still needs setup keeps the arrow
+                        let (glyph, icon_ink) = match default {
+                            Some(true) => ("\u{E73E}", ink),
+                            Some(false) => ("\u{E76C}", ink),
+                            None => ("\u{E76C}", t.dim),
+                        };
+                        text(mem, icon_s, glyph, inner, icon_ink, DT_RIGHT);
                         }
                     }
                     Row::Preview(k) => {
@@ -560,7 +567,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         let w = (h * GetSystemMetrics(SM_CXSCREEN) / GetSystemMetrics(SM_CYSCREEN).max(1)).min(r.right - r.left - p(32));
                         let sv = SaveDC(mem);
                         IntersectClipRect(mem, r.left, r.top, r.right, r.bottom);
-                        picture(mem, RECT { left: mid - w / 2, top: top + p(10), right: mid - w / 2 + w, bottom: top + p(10) + h }, rd(12), live::shown(&playing).unwrap_or_else(winrust_common::wallpaper::stamp));
+                        let playing = playing.get_or_insert_with(winrust_common::live_wallpaper::Live::load);
+                        picture(mem, RECT { left: mid - w / 2, top: top + p(10), right: mid - w / 2 + w, bottom: top + p(10) + h }, rd(12), live::shown(playing).unwrap_or_else(winrust_common::wallpaper::stamp));
                         RestoreDC(mem, sv);
                     }
                     Row::Styles(k) | Row::Swatches(k) => {
@@ -632,7 +640,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             let rad = rd(14) * 2;
             if a.pending > 0 {
                 shape(mem, r, t.accent, rad);
-                let msg = tf!("Оставить этот режим? Enter: оставить, Esc или {} с: вернуть", "Keep this mode? Enter keeps it, Esc or {} s goes back", ja: "このモードを維持しますか? Enter で維持、Esc または {} 秒後に元に戻ります", pt: "Manter este modo? Enter mantém, Esc ou {} s volta ao anterior", zh: "保留此模式？按 Enter 保留，按 Esc 或 {} s 后还原", es: "¿Mantener este modo? Enter lo mantiene; Esc o {} s lo revierten", de: "Diesen Modus beibehalten? Enter behält ihn, Esc oder {} s kehrt zurück", fr: "Conserver ce mode ? Entrée pour le garder, Échap ou {} s pour revenir en arrière", tr: "Bu mod kalsın mı? Enter ile onayla; Esc veya {} sn sonra geri döner", tw: "要保留此模式嗎？按 Enter 保留，按 Esc 或等待 {} 秒後還原", a.pending);
+                let msg = tf!("Оставить этот режим? Enter: оставить, Esc или {} с: вернуть", "Keep this mode? Enter keeps it, Esc or {} s goes back", ja: "このモードを維持しますか? Enter で維持、Esc または {} 秒後に元に戻ります", pt: "Manter este modo? Enter mantém, Esc ou {} s volta ao anterior", zh: "保留此模式？按 Enter 保留，按 Esc 或 {} s 后还原", es: "¿Mantener este modo? Enter lo mantiene; Esc o {} s lo revierten", de: "Diesen Modus beibehalten? Enter behält ihn, Esc oder {} s kehrt zurück", fr: "Conserver ce mode ? Entrée pour le garder, Échap ou {} s pour revenir en arrière", tr: "Bu mod kalsın mı? Enter ile onayla; Esc veya {} sn sonra geri döner", tw: "要保留此模式嗎？按 Enter 保留，按 Esc 或等待 {} 秒後還原", uk: "Залишити цей режим? Enter: залишити, Esc або {} с: повернути", a.pending);
                 text(mem, body, &msg, RECT { left: r.left + p(18), right: r.right - p(18), ..r }, rgb(255, 255, 255), DT_LEFT);
             } else if let Some(pr) = &a.prompt {
                 shape(mem, r, t.sep, rad);
@@ -640,15 +648,15 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 shape(mem, inset(e, -p(2)), t.accent, rd(8) * 2);
                 shape(mem, e, t.bg, rd(6) * 2);
                 let ask = match pr {
-                    Prompt::HotName => t!("Имя сети точки доступа (до 32 байт)", "Hotspot network name (up to 32 bytes)", ja: "ホットスポットのネットワーク名 (32 バイトまで)", pt: "Nome da rede do hotspot (até 32 bytes)", zh: "热点网络名称（最多 32 字节）", es: "Nombre de red del punto de acceso (hasta 32 bytes)", de: "Netzwerkname des Hotspots (bis zu 32 Byte)", fr: "Nom du réseau du point d’accès (32 octets maximum)", tr: "Erişim noktası ağ adı (en fazla 32 bayt)", tw: "熱點網路名稱（最多 32 位元組）").into(),
-                    Prompt::HotPass => t!("Новый пароль точки доступа (8–63 символа, латиница)", "New hotspot password (8–63 ASCII characters)", ja: "ホットスポットの新しいパスワード (ASCII 8 ～ 63 文字)", pt: "Nova senha do hotspot (8–63 caracteres ASCII)", zh: "新的热点密码（8–63 个 ASCII 字符）", es: "Nueva contraseña del punto de acceso (8–63 caracteres ASCII)", de: "Neues Hotspot-Kennwort (8–63 ASCII-Zeichen)", fr: "Nouveau mot de passe du point d’accès (8 à 63 caractères ASCII)", tr: "Yeni erişim noktası parolası (8-63 ASCII karakter)", tw: "新熱點密碼（8–63 個 ASCII 字元）").into(),
-                    Prompt::Ssid => t!("Имя скрытой сети", "Hidden network name", ja: "非表示のネットワーク名", pt: "Nome da rede oculta", zh: "隐藏网络名称", es: "Nombre de la red oculta", de: "Name des ausgeblendeten Netzwerks", fr: "Nom du réseau masqué", tr: "Gizli ağ adı", tw: "隱藏網路名稱").into(),
-                    Prompt::Proxy(false) => t!("Прокси: адрес:порт (пусто: убрать)", "Proxy: host:port (empty: remove)", ja: "プロキシ: ホスト:ポート (空欄で削除)", pt: "Proxy: host:porta (vazio: remover)", zh: "代理：主机:端口（留空：移除）", es: "Proxy: host:puerto (vacío: quitar)", de: "Proxy: Host:Port (leer: entfernen)", fr: "Proxy : hôte :port (vide : supprimer)", tr: "Proxy: sunucu:port (boş bırak: kaldır)", tw: "Proxy：主機:連接埠（留空：移除）").into(),
-                    Prompt::Proxy(true) => t!("Адрес скрипта PAC (пусто: убрать)", "PAC script address (empty: remove)", ja: "PAC スクリプトのアドレス (空欄で削除)", pt: "Endereço do script PAC (vazio: remover)", zh: "PAC 脚本地址（留空：移除）", es: "Dirección del script PAC (vacío: quitar)", de: "Adresse des PAC-Skripts (leer: entfernen)", fr: "Adresse du script PAC (vide : supprimer)", tr: "PAC betiği adresi (boş bırak: kaldır)", tw: "PAC 指令碼位址（留空：移除）").into(),
-                    Prompt::EapUser(n) => tf!("Имя пользователя для «{}» (домен\\имя)", "User name for \"{}\" (domain\\name)", ja: "「{}」のユーザー名 (ドメイン\\名前)", pt: "Nome de usuário para \"{}\" (domínio\\nome)", zh: "“{}”的用户名（域\\用户名）", es: "Nombre de usuario para «{}» (dominio\\nombre)", de: "Benutzername für „{}“ (Domäne\\Name)", fr: "Nom d’utilisateur pour « {} » (domain\\name)", tr: "\"{}\" için kullanıcı adı (etki alanı\\ad)", tw: "「{}」的使用者名稱（網域\\名稱）", n.ssid),
-                    Prompt::EapPass(n, _) => tf!("Пароль «{}»", "Password for \"{}\"", ja: "「{}」のパスワード", pt: "Senha de \"{}\"", zh: "“{}”的密码", es: "Contraseña para «{}»", de: "Kennwort für „{}“", fr: "Mot de passe pour « {} »", tr: "\"{}\" için parola", tw: "「{}」的密碼", n.ssid),
-                    Prompt::Key(n, true) => tf!("Пароль «{}» (пусто: открытая)", "Password for \"{}\" (empty: open)", ja: "「{}」のパスワード (空欄: オープン)", pt: "Senha de \"{}\" (vazio: aberta)", zh: "“{}”的密码（留空：开放网络）", es: "Contraseña para «{}» (vacía: red abierta)", de: "Kennwort für „{}“ (leer: offen)", fr: "Mot de passe pour « {} » (vide : réseau ouvert)", tr: "\"{}\" için parola (boş bırak: açık ağ)", tw: "「{}」的密碼（留空：開放式網路）", n.ssid),
-                    Prompt::Key(n, false) => tf!("Пароль «{}»", "Password for \"{}\"", ja: "「{}」のパスワード", pt: "Senha de \"{}\"", zh: "“{}”的密码", es: "Contraseña para «{}»", de: "Kennwort für „{}“", fr: "Mot de passe pour « {} »", tr: "\"{}\" için parola", tw: "「{}」的密碼", n.ssid),
+                    Prompt::HotName => t!("Имя сети точки доступа (до 32 байт)", "Hotspot network name (up to 32 bytes)", ja: "ホットスポットのネットワーク名 (32 バイトまで)", pt: "Nome da rede do hotspot (até 32 bytes)", zh: "热点网络名称（最多 32 字节）", es: "Nombre de red del punto de acceso (hasta 32 bytes)", de: "Netzwerkname des Hotspots (bis zu 32 Byte)", fr: "Nom du réseau du point d’accès (32 octets maximum)", tr: "Erişim noktası ağ adı (en fazla 32 bayt)", tw: "熱點網路名稱（最多 32 位元組）", uk: "Назва мережі точки доступу (до 32 байтів)").into(),
+                    Prompt::HotPass => t!("Новый пароль точки доступа (8–63 символа, латиница)", "New hotspot password (8–63 ASCII characters)", ja: "ホットスポットの新しいパスワード (ASCII 8 ～ 63 文字)", pt: "Nova senha do hotspot (8–63 caracteres ASCII)", zh: "新的热点密码（8–63 个 ASCII 字符）", es: "Nueva contraseña del punto de acceso (8–63 caracteres ASCII)", de: "Neues Hotspot-Kennwort (8–63 ASCII-Zeichen)", fr: "Nouveau mot de passe du point d’accès (8 à 63 caractères ASCII)", tr: "Yeni erişim noktası parolası (8-63 ASCII karakter)", tw: "新熱點密碼（8–63 個 ASCII 字元）", uk: "Новий пароль точки доступу (8–63 символи, латиниця)").into(),
+                    Prompt::Ssid => t!("Имя скрытой сети", "Hidden network name", ja: "非表示のネットワーク名", pt: "Nome da rede oculta", zh: "隐藏网络名称", es: "Nombre de la red oculta", de: "Name des ausgeblendeten Netzwerks", fr: "Nom du réseau masqué", tr: "Gizli ağ adı", tw: "隱藏網路名稱", uk: "Назва прихованої мережі").into(),
+                    Prompt::Proxy(false) => t!("Прокси: адрес:порт (пусто: убрать)", "Proxy: host:port (empty: remove)", ja: "プロキシ: ホスト:ポート (空欄で削除)", pt: "Proxy: host:porta (vazio: remover)", zh: "代理：主机:端口（留空：移除）", es: "Proxy: host:puerto (vacío: quitar)", de: "Proxy: Host:Port (leer: entfernen)", fr: "Proxy : hôte :port (vide : supprimer)", tr: "Proxy: sunucu:port (boş bırak: kaldır)", tw: "Proxy：主機:連接埠（留空：移除）", uk: "Проксі: адреса:порт (порожньо: прибрати)").into(),
+                    Prompt::Proxy(true) => t!("Адрес скрипта PAC (пусто: убрать)", "PAC script address (empty: remove)", ja: "PAC スクリプトのアドレス (空欄で削除)", pt: "Endereço do script PAC (vazio: remover)", zh: "PAC 脚本地址（留空：移除）", es: "Dirección del script PAC (vacío: quitar)", de: "Adresse des PAC-Skripts (leer: entfernen)", fr: "Adresse du script PAC (vide : supprimer)", tr: "PAC betiği adresi (boş bırak: kaldır)", tw: "PAC 指令碼位址（留空：移除）", uk: "Адреса скрипту PAC (порожньо: прибрати)").into(),
+                    Prompt::EapUser(n) => tf!("Имя пользователя для «{}» (домен\\имя)", "User name for \"{}\" (domain\\name)", ja: "「{}」のユーザー名 (ドメイン\\名前)", pt: "Nome de usuário para \"{}\" (domínio\\nome)", zh: "“{}”的用户名（域\\用户名）", es: "Nombre de usuario para «{}» (dominio\\nombre)", de: "Benutzername für „{}“ (Domäne\\Name)", fr: "Nom d’utilisateur pour « {} » (domain\\name)", tr: "\"{}\" için kullanıcı adı (etki alanı\\ad)", tw: "「{}」的使用者名稱（網域\\名稱）", uk: "Ім'я користувача для «{}» (домен\\ім'я)", n.ssid),
+                    Prompt::EapPass(n, _) => tf!("Пароль «{}»", "Password for \"{}\"", ja: "「{}」のパスワード", pt: "Senha de \"{}\"", zh: "“{}”的密码", es: "Contraseña para «{}»", de: "Kennwort für „{}“", fr: "Mot de passe pour « {} »", tr: "\"{}\" için parola", tw: "「{}」的密碼", uk: "Пароль «{}»", n.ssid),
+                    Prompt::Key(n, true) => tf!("Пароль «{}» (пусто: открытая)", "Password for \"{}\" (empty: open)", ja: "「{}」のパスワード (空欄: オープン)", pt: "Senha de \"{}\" (vazio: aberta)", zh: "“{}”的密码（留空：开放网络）", es: "Contraseña para «{}» (vacía: red abierta)", de: "Kennwort für „{}“ (leer: offen)", fr: "Mot de passe pour « {} » (vide : réseau ouvert)", tr: "\"{}\" için parola (boş bırak: açık ağ)", tw: "「{}」的密碼（留空：開放式網路）", uk: "Пароль «{}» (порожньо: відкрита)", n.ssid),
+                    Prompt::Key(n, false) => tf!("Пароль «{}»", "Password for \"{}\"", ja: "「{}」のパスワード", pt: "Senha de \"{}\"", zh: "“{}”的密码", es: "Contraseña para «{}»", de: "Kennwort für „{}“", fr: "Mot de passe pour « {} »", tr: "\"{}\" için parola", tw: "「{}」的密碼", uk: "Пароль «{}»", n.ssid),
                 };
                 let label = a.msg.clone().unwrap_or(ask);
                 text(mem, body, &label, RECT { left: r.left + p(18), right: e.left - p(14), ..r }, if a.msg.is_some() { winrust_common::style::BAD } else { t.fg }, DT_LEFT);
@@ -700,11 +708,6 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 }
                 RestoreDC(mem, saved);
             }
-            // the page's scrollbar: a thin thumb on the right edge, for the mouse (patch 1)
-            if let Some((track, thumb, _)) = scrollbar(a, cw, ch) {
-                shape(mem, track, mix(t.bg, t.fg, 0.08), rd(4));
-                shape(mem, thumb, mix(t.bg, t.fg, 0.30), rd(4));
-            }
             // the cube of the tile breaks apart over its page, or flies back together on the grid
             if let Some((i, k, opening)) = home::FX.with_borrow_mut(|f| f.morph()) {
                 if let Some(&from) = home::tiles(a.pages.len(), cw, a.dpi).get(i) {
@@ -741,7 +744,7 @@ pub(super) fn title_icon(cw: i32, dpi: i32) -> (f32, f32, f32) {
 }
 
 /// The grid of pages: tiles rise in one after another, lift under the pointer and sink when pressed.
-unsafe fn paint_home(mem: HDC, a: &App, t: &Theme, cw: i32) {
+unsafe fn paint_home(mem: HDC, a: &App, t: &Theme, cw: i32, ch: i32) {
     unsafe {
         let p = |v: i32| (v as f64 * (a.dpi as f64 / 96.0)) as i32;
         let [body, title, ..] = a.fonts;
@@ -751,32 +754,57 @@ unsafe fn paint_home(mem: HDC, a: &App, t: &Theme, cw: i32) {
         let glued = home::FX.with_borrow_mut(|f| f.morph()).filter(|m| !m.2).map(|m| m.0);
         let head = home::FX.with_borrow_mut(|f| f.appear(0, 0.4));
         let top = p(22) - scroll - ((1.0 - home::ease_out(head)) * p(16) as f32) as i32;
-        let name = t!("Параметры", "Settings", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定");
+        let name = t!("Параметры", "Settings", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定", uk: "Параметри");
         let hr = RECT { left: 0, top, right: cw, bottom: top + p(56) };
         text(mem, title, name, hr, mix(t.bg, t.fg, head), DT_CENTER);
+        let d = rd(18) * 2;
+        let mut items = Vec::with_capacity(a.pages.len());
         for (i, (pg, r)) in a.pages.iter().zip(home::tiles(a.pages.len(), cw, a.dpi)).enumerate() {
             let (ap, (lit, press)) = home::FX.with_borrow_mut(|f| (f.appear(i, 0.42), f.tile(i, a.hover == Some(i) || a.focus == Some(i))));
             let e = home::ease_out(ap);
             let dy = -scroll + ((1.0 - e) * p(40) as f32 - lit * p(6) as f32 + press * p(4) as f32) as i32;
             let grow = (lit * p(3) as f32 - press * p(7) as f32 - (1.0 - e) * p(12) as f32) as i32;
             let c = RECT { left: r.left - grow, top: r.top + dy - grow, right: r.right + grow, bottom: r.bottom + dy + grow };
-            let d = rd(18) * 2;
-            // the shadow deepens as the tile lifts
-            for k in [3, 2, 1] {
-                let s = p(4 * k);
-                home::veil(mem, RECT { left: c.left - s / 3, top: c.top + s, right: c.right + s / 3, bottom: c.bottom + s }, 0, 0.09 * lit, d + s);
-            }
-            if a.focus == Some(i) {
-                shape(mem, RECT { left: c.left - p(2), top: c.top - p(2), right: c.right + p(2), bottom: c.bottom + p(2) }, t.accent, d + p(4));
-            }
-            shape(mem, c, mix(t.card, t.fg, 0.055 * lit), d);
             let size = p(54) as f32 * (1.0 + 0.13 * lit) * (0.6 + 0.4 * home::ease_back(ap));
-            let mx = (c.left + c.right) as f32 / 2.0;
-            if glued != Some(i) {
-                home::icon(mem, i, mx, (c.top + p(48)) as f32 - lit * p(2) as f32, size, 1.0, press, t.square.then_some(mix(t.dim, t.accent, lit)));
+            items.push((i, pg.title.as_str(), c, lit, press, e, size));
+        }
+        home::with_canvas(mem, |g| {
+            for &(i, _, c, lit, press, _, size) in &items {
+                if lit > 0.0 {
+                    // the shadow deepens as the tile lifts
+                    for k in [3, 2, 1] {
+                        let s = p(4 * k);
+                        home::fill_rounded_on(g, RECT { left: c.left - s / 3, top: c.top + s, right: c.right + s / 3, bottom: c.bottom + s }, 0, 0.09 * lit, d + s);
+                    }
+                }
+                if a.focus == Some(i) {
+                    home::fill_rounded_on(g, RECT { left: c.left - p(2), top: c.top - p(2), right: c.right + p(2), bottom: c.bottom + p(2) }, t.accent, 1.0, d + p(4));
+                }
+                home::fill_rounded_on(g, c, mix(t.card, t.fg, 0.055 * lit), 1.0, d);
+                if glued != Some(i) {
+                    let mx = (c.left + c.right) as f32 / 2.0;
+                    home::icon_on(g, i, mx, (c.top + p(48)) as f32 - lit * p(2) as f32, size, 1.0, press, t.square.then_some(mix(t.dim, t.accent, lit)));
+                }
             }
-            text(mem, body, &pg.title, RECT { left: c.left + p(8), top: c.bottom - p(40), right: c.right - p(8), bottom: c.bottom - p(12) }, mix(mix(t.dim, t.fg, 0.75), t.fg, lit), DT_CENTER);
-            home::veil(mem, c, t.bg, 1.0 - e, d);
+        });
+        let body_px = (14.5 * a.dpi as f32 / 96.0).round() as i32;
+        let labels: Vec<(&str, RECT, i32, u32)> = items
+            .iter()
+            .map(|&(_, title_s, c, lit, ..)| (title_s, RECT { left: c.left + p(8), top: c.bottom - p(40), right: c.right - p(8), bottom: c.bottom - p(12) }, body_px, mix(mix(t.dim, t.fg, 0.75), t.fg, lit)))
+            .collect();
+        let bounds = RECT { left: 0, top: 0, right: cw, bottom: ch };
+        let flags = DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
+        if !winrust_common::dwrite::draw_text_batch(mem, bounds, winrust_common::style::ui_face(), 400, flags, &labels) {
+            for &(s, r, _, col) in &labels {
+                text(mem, body, s, r, col, DT_CENTER);
+            }
+        }
+        if items.iter().any(|&(_, _, _, _, _, e, _)| 1.0 - e > 0.0) {
+            home::with_canvas(mem, |g| {
+                for &(_, _, c, _, _, e, _) in &items {
+                    home::fill_rounded_on(g, c, t.bg, 1.0 - e, d);
+                }
+            });
         }
     }
 }

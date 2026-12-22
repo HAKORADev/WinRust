@@ -5,10 +5,10 @@
 <p align="center"><b>Windows без лишнего.</b><br>Панель задач, Проводник, поиск файлов и диспетчер задач, переписанные на Rust: нативно, компактно и быстро.</p>
 
 <p align="center">
-  <a href="https://winrust.dev"><img src="https://img.shields.io/badge/website-winrust.dev-B7410E?style=for-the-badge" alt="Официальный сайт: winrust.dev"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/The-Rustceeans/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/releases"><img src="https://img.shields.io/github/downloads/The-Rustceeans/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Rustceeans/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
+  <a href="https://github.com/HuhDept/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/HuhDept/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
+  <a href="https://github.com/HuhDept/WinRust/releases"><img src="https://img.shields.io/github/downloads/HuhDept/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
+  <a href="https://trendshift.io/repositories/364300?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-364300"><picture><source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/364300/daily?language=Rust&amp;theme=dark"><img src="https://trendshift.io/api/badge/trendshift/repositories/364300/daily?language=Rust" alt="WinRust | Trendshift" width="127" height="28"></picture></a>
+  <a href="https://github.com/HuhDept/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HuhDept/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
   <a href="https://discord.gg/5H4r7kBsxP"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 <p align="center">
@@ -16,30 +16,27 @@
   <img src="https://img.shields.io/badge/made%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/no-.NET%20%C2%B7%20Electron-6E5494?style=flat-square" alt="No .NET, no Electron">
   <img src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-555?style=flat-square" alt="License">
-  <a href="https://github.com/The-Rustceeans/WinRust/stargazers"><img src="https://img.shields.io/github/stars/The-Rustceeans/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
+  <a href="https://github.com/HuhDept/WinRust/stargazers"><img src="https://img.shields.io/github/stars/HuhDept/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
 </p>
 
 <p align="center">
-  <a href="https://winrust.dev"><b>Сайт</b></a> ·
-  <a href="https://github.com/The-Rustceeans/WinRust/releases/latest"><b>Скачать WinRust.exe</b></a> ·
+  <a href="https://github.com/HuhDept/WinRust/releases/latest"><b>Скачать WinRust.exe</b></a> ·
   <a href="#установка">Установка</a> ·
   <a href="#что-ставится">Что ставится</a> ·
   <a href="#бенчмарк">Бенчмарк</a> ·
   <a href="#сообщество">Сообщество</a> ·
-  <a href="https://discord.gg/5H4r7kBsxP">Discord</a>
+  <a href="https://discord.gg/5H4r7kBsxP">Discord</a> ·
+  <a href="CODE_SIGNING.md">Code signing policy</a>
 </p>
 
-<p align="center"><a href="README.md">English</a> · <b>Русский</b> · <a href="README.ja.md">日本語</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.zh.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a></p>
+<p align="center"><a href="README.md">English</a> · <b>Русский</b> · <a href="README.uk.md">Українська</a> · <a href="README.ja.md">日本語</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.zh.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a></p>
 
 <p align="center"><img src="docs/screenshots/taskbar.webp" alt="Рабочий стол WinRust в стиле «Обычный»: тёмная панель сверху со значками приложений, виджетами ЦП и памяти и чистыми обоями Windows 11" width="100%"></p>
 
 > [!WARNING]
 > **Сначала прочитайте.** WinRust отключает поиск Windows, прячет панель задач и может отключить Проводник как оболочку. Exe не подписан, поэтому SmartScreen покажет предупреждение. Перед установкой установщик пытается создать точку восстановления (Windows делает её только при включённой защите системы и не чаще раза в сутки), поэтому сначала попробуйте на запасной машине или в виртуалке.
 >
-> **Официальный сайт: [winrust.dev](https://winrust.dev).** Скачивайте только из [GitHub Releases](https://github.com/The-Rustceeans/WinRust/releases); `winrust.com` не наш.
-
-> [!NOTE]
-> [winrust.dev](https://winrust.dev) уже доступен; мы добавляем последние штрихи.
+> Скачивайте только из [GitHub Releases](https://github.com/HuhDept/WinRust/releases); `winrust.com` не наш.
 
 <details>
 <summary><b>Содержание</b></summary>
@@ -62,7 +59,7 @@
 
 ## Почему WinRust
 
-<p align="center"><b>185×</b> быстрее поиск · <b>46 МБ</b> оболочка · <b>9</b> стилей · <b>12</b> языков</p>
+<p align="center"><b>185×</b> быстрее поиск · <b>46 МБ</b> оболочка · <b>9</b> стилей · <b>13</b> языков</p>
 
 <table>
 <tr>
@@ -72,7 +69,7 @@
 </tr>
 <tr>
 <td width="33%" valign="top"><b>Обратимо</b><br>Каждое значение сохраняется до изменения и возвращается при удалении. Одна кнопка убирает всё.</td>
-<td width="33%" valign="top"><b>Под себя</b><br>Девять стилей и сохранённые образы, включая док Liquid Glass Oxid (BETA), любой цвет, панель у любого края, 12 языков.</td>
+<td width="33%" valign="top"><b>Под себя</b><br>Девять стилей и сохранённые образы, включая док Liquid Glass Oxid (BETA), любой цвет, панель у любого края, 13 языков.</td>
 <td width="33%" valign="top"><b>Вместе</b><br>Помощь, идеи и сетапы на русском и английском в <a href="https://discord.gg/5H4r7kBsxP">Discord</a>.</td>
 </tr>
 </table>
@@ -93,7 +90,7 @@
 
 ## Установка
 
-1. Скачайте `WinRust.exe` из [последнего релиза](https://github.com/The-Rustceeans/WinRust/releases/latest) (Windows 10/11, x64).
+1. Скачайте `WinRust.exe` из [последнего релиза](https://github.com/HuhDept/WinRust/releases/latest) (Windows 10/11, x64).
 2. Запустите от имени администратора.
 3. Выберите **Рекомендуемая** и нажмите **Установить**: анализ диска, просмотр фото и параметры; ничего в Windows не заменяется и не удаляется. Или **Выбрать самому** для остального. Там четыре раздела: **Оболочка** (панель задач и замена Проводника), **Замены программ Windows** (поиск, диспетчер задач, Блокнот, Калькулятор и др.), **Программы, которые ничего не меняют в Windows** и **Очистка Windows**. Галочки сначала стоят так, как сейчас в системе: отметьте нужное, снимите галочку с установленного, чтобы удалить его. Компоненты ставятся в правильном порядке; упавший или пропущенный не останавливает остальные, а последняя страница показывает результат по каждому.
 
@@ -110,7 +107,7 @@
 
 **Ручное обновление:** скачайте новый `WinRust.exe` со страницы релизов, запустите от имени администратора и нажмите **Обновить…** на первой странице: все установленные компоненты уже отмечены, снимите галочку с того, что обновлять не нужно, и нажмите **Обновить**. Ваши настройки и сохранённые исходные значения Windows остаются.
 
-Установщик открывается на английском. В его углу — список языков: English, Русский, 日本語, Português (Brasil), 简体中文, Čeština, Español, Deutsch, Français, Türkçe, 繁體中文, 한국어 (тексты без перевода показываются по-английски); тот же список открывается шестерёнкой на панели (**Настройки панели → Язык**), и он же есть на странице «Персонализация» в rust-settings (**Язык интерфейса**). Выбор хранится в `%ProgramData%\WinRust\lang.txt` (`en`, `ru`, `ja`, `pt`, `zh`, `cs`, `es`, `de`, `fr`, `tr`, `zh-TW`, `ko`); все запущенные программы WinRust переключаются в течение секунды, перезапуск не нужен (окно, которое собирает часть текстов при открытии, например меню или заголовки столбцов, покажет их на новом языке при следующем открытии).
+Установщик открывается на английском. В его углу — список языков: English, Русский, 日本語, Português (Brasil), 简体中文, Čeština, Español, Deutsch, Français, Türkçe, 繁體中文, 한국어, Українська (тексты без перевода показываются по-английски); тот же список открывается шестерёнкой на панели (**Настройки панели → Язык**), и он же есть на странице «Персонализация» в rust-settings (**Язык интерфейса**). Выбор хранится в `%ProgramData%\WinRust\lang.txt` (`en`, `ru`, `ja`, `pt`, `zh`, `cs`, `es`, `de`, `fr`, `tr`, `zh-TW`, `ko`, `uk`); все запущенные программы WinRust переключаются в течение секунды, перезапуск не нужен (окно, которое собирает часть текстов при открытии, например меню или заголовки столбцов, покажет их на новом языке при следующем открытии).
 
 </details>
 
@@ -212,8 +209,6 @@
 
 Коротко: **быстрее или меньше на 61–99% в тестах размера и скорости; на уровне с Explorer по простою CPU и копированию одного большого файла.**
 
-Полная страница производительности: [winrust.dev/performance](https://winrust.dev/performance).
-
 <details>
 <summary><b>Все строки бенчмарка, оговорки и фоновая нагрузка</b></summary>
 
@@ -255,18 +250,18 @@
 </p>
 <p align="center">Вопросы, помощь, идеи и ваши сетапы: общайтесь с другими пользователями и разработчиком на русском и английском.</p>
 
-- **Нашли баг или хотите фичу?** [Откройте issue](https://github.com/The-Rustceeans/WinRust/issues/new). Укажите версию Windows и какие плагины стоят; если дело в установщике, приложите конец `%ProgramData%\plugin-launcher\install.log`. Писать можно по-русски.
+- **Нашли баг или хотите фичу?** [Откройте issue](https://github.com/HuhDept/WinRust/issues/new). Укажите версию Windows и какие плагины стоят; если дело в установщике, приложите конец `%ProgramData%\plugin-launcher\install.log`. Писать можно по-русски.
 - **Pull request'ы приветствуются.** Один PR: одно исправление или одна фича, собранные и проверенные (`cargo test --workspace`). Большие PR, где смешано много всего, сложно проверить, их закрывают.
 - **Переводы** живут в коде: макросы `t!` / `tf!` в `common/`. Новый язык добавляется туда и в каждый текст.
 
 ## История звёзд
 
 <p align="center">
-  <a href="https://star-history.com/#The-Rustceeans/WinRust&amp;Date">
+  <a href="https://star-history.com/#HuhDept/WinRust&amp;Date">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date&amp;theme=dark">
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date">
-      <img alt="График истории звёзд The-Rustceeans/WinRust" src="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date" width="100%">
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date&amp;theme=dark">
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date">
+      <img alt="График истории звёзд HuhDept/WinRust" src="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date" width="100%">
     </picture>
   </a>
 </p>
@@ -275,8 +270,8 @@
 
 <p align="center">Спасибо всем, кто помогает делать WinRust.</p>
 <p align="center">
-  <a href="https://github.com/The-Rustceeans/WinRust/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=The-Rustceeans/WinRust" alt="Участники WinRust">
+  <a href="https://github.com/HuhDept/WinRust/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=HuhDept/WinRust" alt="Участники WinRust">
   </a>
 </p>
 
@@ -329,7 +324,7 @@ src/            установщик (plugin-launcher.exe)
   main.rs         таблица плагинов PLUGINS: имя, тексты, пара install/uninstall, значок
   install/        что каждый плагин меняет в системе и как это откатывается (файл на плагин)
   cli.rs, ui.rs   командная строка и окно; оба вызывают одни и те же функции установки
-common/         winrust-common: переключатель языка (t!/tf!: 12 языков), стили и палитры, разбор вывода reg.exe, чтение MFT
+common/         winrust-common: переключатель языка (t!/tf!: 13 языков), стили и палитры, разбор вывода reg.exe, чтение MFT
 plugins/        исходники всех плагинов, каждый отдельный crate
 ReShell/        reshell (хоткеи рабочих столов, страховка topbar), ставится вместе с topbar
 payload.txt     какие exe вшиваются в установщик и где их кладёт сборка
@@ -340,7 +335,7 @@ scripts/        сборка, обновление, релиз
 
 ### Добавить язык
 
-`t!("русский", "english", ja: "日本語", pt: "português", zh: "中文", ko: "한국어")` и `tf!(…)` возвращают текст на текущем языке. Русский и английский обязательны, остальные по желанию (`ja:`, `pt:`, `zh:`, `cs:`, `es:`, `de:`, `fr:`, `tr:`, `tw:`, `ko:`): без них показывается английский. Языки: перечисление `Lang` в `common/src/lib.rs`.
+`t!("русский", "english", ja: "日本語", pt: "português", zh: "中文", ko: "한국어", uk: "українська")` и `tf!(…)` возвращают текст на текущем языке. Русский и английский обязательны, остальные по желанию (`ja:`, `pt:`, `zh:`, `cs:`, `es:`, `de:`, `fr:`, `tr:`, `tw:`, `ko:`, `uk:`): без них показывается английский. Языки: перечисление `Lang` в `common/src/lib.rs`.
 
 ### Сборка
 
@@ -366,7 +361,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
 ```
 plugin-launcher list
 plugin-launcher install <плагин>... --yes (одно или несколько имён, либо `all` для компонентов по умолчанию; без --yes только покажет предупреждения)
-plugin-launcher update <плагин>|all        (переустановить из payload\ рядом с exe)
+plugin-launcher update <плагин>|all        (переустановить из payload\ в сборке cargo target\release)
 plugin-launcher uninstall <плагин>
 plugin-launcher rollback --yes           (удалить всё)
 plugin-launcher try [минут]              (панель на 15 мин из временной папки, потом всё как было)
@@ -397,5 +392,5 @@ plugin-launcher autoupdate               (проверить обновлени�
 
 <p align="center">
   <img src="assets/logo.svg" alt="" width="42"><br>
-  <sub>Сделано на Rust · <a href="https://winrust.dev">winrust.dev</a> · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/The-Rustceeans/WinRust/issues/new">Сообщить об ошибке</a> · Поставьте звезду, если WinRust полезен</sub>
+  <sub>Сделано на Rust · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/HuhDept/WinRust/issues/new">Сообщить об ошибке</a> · Поставьте звезду, если WinRust полезен</sub>
 </p>

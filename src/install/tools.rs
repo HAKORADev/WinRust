@@ -1,6 +1,7 @@
 //! wiztree, photoview, rust-settings, debloat, purge: small stand-alone tools, one exe each in its own Program Files folder.
 use crate::*;
 use super::wintools_links::{self, WT_LINKS};
+use winrust_common::assoc::{PV_APP, PV_EXTS, PV_PROG, WT_REPLACES, WT_TYPES};
 
 // ---------- wiztree, photoview, debloat: small stand-alone tools, one exe each in its own Program Files folder ----------
 
@@ -89,7 +90,7 @@ pub(crate) fn tool_install(exe: &str, dir: &Path, lnk: Option<&str>) -> Result<(
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         put(&d.join(exe), &dst)?;
         if let Some(n) = lnk {
-            soft(&tf!("ярлык «{n}» в меню Пуск не создан, поиск его не увидит", "Start menu shortcut '{n}' was not created, search will not find it", ja: "スタート メニューのショートカット '{n}' を作成できませんでした。検索で見つかりません", pt: "O atalho '{n}' do menu Iniciar não foi criado; a pesquisa não o encontrará", zh: "开始菜单快捷方式「{n}」未创建，搜索将找不到它", es: "no se creó el acceso directo «{n}» del menú Inicio; la búsqueda no lo encontrará", de: "Die Startmenü-Verknüpfung „{n}“ wurde nicht erstellt, die Suche findet sie nicht", fr: "le raccourci « {n} » du menu Démarrer n’a pas été créé ; il ne sera pas trouvé par la recherche", tr: "Başlat menüsünde '{n}' kısayolu oluşturulamadı; aramada görünmeyecek", tw: "未建立「開始」功能表捷徑「{n}」，搜尋將找不到它"), shortcut(&start_lnk(n), &dst, ""));
+            soft(&tf!("ярлык «{n}» в меню Пуск не создан, поиск его не увидит", "Start menu shortcut '{n}' was not created, search will not find it", ja: "スタート メニューのショートカット '{n}' を作成できませんでした。検索で見つかりません", pt: "O atalho '{n}' do menu Iniciar não foi criado; a pesquisa não o encontrará", zh: "开始菜单快捷方式「{n}」未创建，搜索将找不到它", es: "no se creó el acceso directo «{n}» del menú Inicio; la búsqueda no lo encontrará", de: "Die Startmenü-Verknüpfung „{n}“ wurde nicht erstellt, die Suche findet sie nicht", fr: "le raccourci « {n} » du menu Démarrer n’a pas été créé ; il ne sera pas trouvé par la recherche", tr: "Başlat menüsünde '{n}' kısayolu oluşturulamadı; aramada görünmeyecek", tw: "未建立「開始」功能表捷徑「{n}」，搜尋將找不到它", uk: "ярлик «{n}» у меню «Пуск» не створено, пошук його не побачить"), shortcut(&start_lnk(n), &dst, ""));
         }
         Ok(())
     })
@@ -109,9 +110,6 @@ pub(crate) fn wt_dir() -> PathBuf {
     program_files().join("wintools")
 }
 
-/// Windows' programs that wintools stands in for. mmc.exe: only eventvwr/devmgmt/diskmgmt.msc, the rest passes through.
-const WT_REPLACES: [&str; 5] = ["notepad.exe", "calc.exe", "regedit.exe", "mmc.exe", "wmplayer.exe"];
-
 fn ifeo(exe: &str) -> String {
     format!(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{exe}")
 }
@@ -126,7 +124,7 @@ fn wt_redirect() -> Result<(), String> {
     for name in WT_REPLACES {
         let key = ifeo(name);
         if reg_str(&key, "Debugger").is_some() && !wt_redirected(&key) {
-            soft(name, Err(tf!("уже заменён другой программой, не трогаю", "already replaced by another program, left alone", tw: "已由其他程式取代，保持不變")));
+            soft(name, Err(tf!("уже заменён другой программой, не трогаю", "already replaced by another program, left alone", tw: "已由其他程式取代，保持不變", uk: "уже замінено іншою програмою, не чіпаю")));
             continue;
         }
         // Windows 11 filters notepad.exe to its Store app, which skips the Debugger above
@@ -172,12 +170,6 @@ pub(crate) fn wt_install() -> Result<(), String> {
     soft("Open with", wt_open_with());
     wt_redirect()
 }
-
-/// (ProgID, name in "Open with", tool, what it is, extensions).
-const WT_TYPES: [(&str, &str, &str, &str, &[&str]); 2] = [
-    ("WinRustText", "WinRust Notepad", "notepad", "Text file", &["txt", "log", "ini", "cfg", "md", "env"]),
-    ("WinRustMedia", "WinRust Player", "player", "Media file", &["mp3", "wav", "wma", "m4a", "aac", "flac", "ogg", "opus", "mp4", "m4v", "mkv", "avi", "wmv", "mov", "webm", "3gp"]),
-];
 
 /// "Open with" and Default apps entries; Windows lets only the user pick the default.
 fn wt_open_with() -> Result<(), String> {
@@ -303,10 +295,6 @@ pub(crate) fn wz_uninstall() -> Result<(), String> {
     wz_drop_old();
     Ok(())
 }
-
-pub(crate) const PV_EXTS: [&str; 11] = ["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff", "webp", "heic", "avif"]; // keep in step with photoview's EXTS
-pub(crate) const PV_PROG: &str = "WinRustPhoto";
-pub(crate) const PV_APP: &str = "WinRust Photo Viewer";
 
 /// "Open with" entry and a Default apps entry; the default itself stays the user's choice (Windows does not allow setting it from code).
 pub(crate) fn pv_install() -> Result<(), String> {

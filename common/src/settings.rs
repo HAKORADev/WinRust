@@ -322,7 +322,7 @@ fn run(uri: &str) {
         }
         kill_stale();
         proc::kill_shell_explorers();
-        let rx = std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join(r"rust-explorer\rust-explorer.exe");
+        let rx = rust_explorer_exe();
         if rx.is_file() && !proc::pids("rust-explorer.exe").into_iter().any(has_desktop) {
             // with the user's normal token: the bar runs elevated and calls this from its own process, and an elevated desktop
             // shuts out wallpaper apps (Wallpaper Engine, Lively): Windows refuses their 0x052C request for the window behind
@@ -333,6 +333,10 @@ fn run(uri: &str) {
     if !lent.is_null() {
         unsafe { windows_sys::Win32::Foundation::CloseHandle(lent) };
     }
+}
+
+pub(crate) fn rust_explorer_exe() -> std::path::PathBuf {
+    std::path::PathBuf::from(crate::launch::program_files_dir()).join(r"rust-explorer\rust-explorer.exe")
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -362,8 +366,8 @@ fn own_page(uri: &str) -> Option<Own> {
 
 /// rust-settings.exe where the installer puts it: Program Files is writable by administrators only (a user-writable
 /// folder would let any program swap the exe that Win+I starts).
-fn own_exe() -> Option<std::path::PathBuf> {
-    let exe = std::path::PathBuf::from(std::env::var_os("ProgramFiles")?).join("rust-settings").join("rust-settings.exe");
+pub(crate) fn own_exe() -> Option<std::path::PathBuf> {
+    let exe = std::path::PathBuf::from(crate::launch::program_files_dir()).join("rust-settings").join("rust-settings.exe");
     exe.is_file().then_some(exe)
 }
 
@@ -436,9 +440,32 @@ pub fn open_and_wait(uri: &str) {
     run(uri);
 }
 
+/// Windows Settings > Default apps > this app: where the user picks the app as the default for its file types.
+/// `app` is the value name under HKLM\SOFTWARE\RegisteredApplications (a per-machine install). Windows lets only the
+/// user change the default, so a program can only open this page. The name is escaped for the query string.
+pub fn default_apps_uri(app: &str) -> String {
+    let mut s = String::from("ms-settings:defaultapps?registeredAppMachine=");
+    for b in app.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            s.push(b as char);
+        } else {
+            s.push_str(&format!("%{b:02X}"));
+        }
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Own, own_page, should_wait_for_explorer};
+
+    #[test]
+    fn default_apps_page_escapes_the_registered_name() {
+        assert_eq!(super::default_apps_uri("WinRust Notepad"), "ms-settings:defaultapps?registeredAppMachine=WinRust%20Notepad");
+        assert_eq!(super::default_apps_uri("WinRust-1.0_x~"), "ms-settings:defaultapps?registeredAppMachine=WinRust-1.0_x~");
+        assert_eq!(super::default_apps_uri("Блокнот"), "ms-settings:defaultapps?registeredAppMachine=%D0%91%D0%BB%D0%BE%D0%BA%D0%BD%D0%BE%D1%82");
+        assert_eq!(super::default_apps_uri("A&B=C"), "ms-settings:defaultapps?registeredAppMachine=A%26B%3DC");
+    }
 
     #[test]
     fn wait_for_explorer_honors_native_desktop_override() {

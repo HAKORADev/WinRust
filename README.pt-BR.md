@@ -5,10 +5,10 @@
 <p align="center"><b>Seu Windows, sem o excesso.</b><br>Barra de tarefas, Explorador de Arquivos, pesquisa de arquivos e Gerenciador de Tarefas reescritos em Rust: nativos, leves e rápidos.</p>
 
 <p align="center">
-  <a href="https://winrust.dev"><img src="https://img.shields.io/badge/website-winrust.dev-B7410E?style=for-the-badge" alt="Site oficial: winrust.dev"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/The-Rustceeans/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/releases"><img src="https://img.shields.io/github/downloads/The-Rustceeans/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Rustceeans/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
+  <a href="https://github.com/HuhDept/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/HuhDept/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
+  <a href="https://github.com/HuhDept/WinRust/releases"><img src="https://img.shields.io/github/downloads/HuhDept/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
+  <a href="https://trendshift.io/repositories/364300?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-364300"><picture><source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/364300/daily?language=Rust&amp;theme=dark"><img src="https://trendshift.io/api/badge/trendshift/repositories/364300/daily?language=Rust" alt="WinRust | Trendshift" width="127" height="28"></picture></a>
+  <a href="https://github.com/HuhDept/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HuhDept/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
   <a href="https://discord.gg/5H4r7kBsxP"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 <p align="center">
@@ -16,30 +16,27 @@
   <img src="https://img.shields.io/badge/made%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/no-.NET%20%C2%B7%20Electron-6E5494?style=flat-square" alt="No .NET, no Electron">
   <img src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-555?style=flat-square" alt="License">
-  <a href="https://github.com/The-Rustceeans/WinRust/stargazers"><img src="https://img.shields.io/github/stars/The-Rustceeans/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
+  <a href="https://github.com/HuhDept/WinRust/stargazers"><img src="https://img.shields.io/github/stars/HuhDept/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
 </p>
 
 <p align="center">
-  <a href="https://winrust.dev"><b>Site</b></a> ·
-  <a href="https://github.com/The-Rustceeans/WinRust/releases/latest"><b>Baixar WinRust.exe</b></a> ·
+  <a href="https://github.com/HuhDept/WinRust/releases/latest"><b>Baixar WinRust.exe</b></a> ·
   <a href="#instalação">Instalação</a> ·
   <a href="#o-que-é-instalado">O que é instalado</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="#comunidade">Comunidade</a> ·
-  <a href="https://discord.gg/5H4r7kBsxP">Discord</a>
+  <a href="https://discord.gg/5H4r7kBsxP">Discord</a> ·
+  <a href="CODE_SIGNING.md">Code signing policy</a>
 </p>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.ja.md">日本語</a> · <b>Português (Brasil)</b> · <a href="README.zh.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a></p>
+<p align="center"><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.uk.md">Українська</a> · <a href="README.ja.md">日本語</a> · <b>Português (Brasil)</b> · <a href="README.zh.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a></p>
 
 <p align="center"><img src="docs/screenshots/taskbar.webp" alt="Área de trabalho do WinRust no tema Normal: barra escura no topo com ícones de apps, widgets de CPU e memória e um papel de parede limpo do Windows 11" width="100%"></p>
 
 > [!WARNING]
 > **Leia isto primeiro.** O WinRust desativa a Pesquisa do Windows, oculta a barra de tarefas e pode desativar o Explorer como shell. O exe não tem assinatura de código, então o SmartScreen vai avisar. O instalador tenta criar antes um ponto de restauração (o Windows só o cria com a Proteção do Sistema ativada, no máximo um a cada 24 horas), então teste primeiro em uma máquina reserva ou em uma VM.
 >
-> **Site oficial: [winrust.dev](https://winrust.dev).** Baixe somente pelo [GitHub Releases](https://github.com/The-Rustceeans/WinRust/releases); `winrust.com` não é nosso.
-
-> [!NOTE]
-> O [winrust.dev](https://winrust.dev) já está no ar e recebendo os últimos retoques.
+> Baixe somente pelo [GitHub Releases](https://github.com/HuhDept/WinRust/releases); `winrust.com` não é nosso.
 
 <details>
 <summary><b>Índice</b></summary>
@@ -62,7 +59,7 @@
 
 ## Por que WinRust
 
-<p align="center"><b>185×</b> busca mais rápida · <b>46 MB</b> de shell · <b>9</b> estilos · <b>12</b> idiomas</p>
+<p align="center"><b>185×</b> busca mais rápida · <b>46 MB</b> de shell · <b>9</b> estilos · <b>13</b> idiomas</p>
 
 <table>
 <tr>
@@ -72,7 +69,7 @@
 </tr>
 <tr>
 <td width="33%" valign="top"><b>Reversível</b><br>Cada valor é salvo antes de ser alterado e restaurado na desinstalação. Um botão remove tudo.</td>
-<td width="33%" valign="top"><b>Do seu jeito</b><br>Nove estilos e visuais salvos, incluindo o dock Liquid Glass Oxid (BETA), qualquer cor, barra em qualquer borda, 12 idiomas.</td>
+<td width="33%" valign="top"><b>Do seu jeito</b><br>Nove estilos e visuais salvos, incluindo o dock Liquid Glass Oxid (BETA), qualquer cor, barra em qualquer borda, 13 idiomas.</td>
 <td width="33%" valign="top"><b>Juntos</b><br>Ajuda, ideias e configurações em inglês e russo no <a href="https://discord.gg/5H4r7kBsxP">Discord</a>.</td>
 </tr>
 </table>
@@ -93,7 +90,7 @@
 
 ## Instalação
 
-1. Baixe o `WinRust.exe` da [última versão](https://github.com/The-Rustceeans/WinRust/releases/latest) (Windows 10/11, x64).
+1. Baixe o `WinRust.exe` da [última versão](https://github.com/HuhDept/WinRust/releases/latest) (Windows 10/11, x64).
 2. Execute-o como administrador.
 3. Escolha **Recomendada** e clique em **Instalar**: análise de disco, visualizador de fotos e Configurações; nada no Windows é substituído ou removido. Ou escolha **Escolher você mesmo** para o resto. A lista tem quatro seções: **Shell** (a barra de tarefas e a substituição do Explorer), **Substitutos de programas do Windows** (pesquisa, Gerenciador de Tarefas, Bloco de Notas, Calculadora e mais), **Apps que não mudam nada no Windows** e **Limpeza do Windows**. Ela começa como o sistema está: marque o que quiser e desmarque um componente instalado para removê-lo. Eles são instalados na ordem certa; um que falhe ou seja ignorado não impede os outros, e a última página mostra o resultado de cada um.
 
@@ -110,7 +107,7 @@ Se o UAC pedir a senha de **outro administrador**, as configurações por usuár
 
 **Atualização manual:** baixe o novo `WinRust.exe` na página de versões, execute-o como administrador e selecione os componentes que quer atualizar ou instalar. Um `rust-explorer` existente continua selecionado por padrão nas atualizações. Suas configurações e os valores originais do Windows salvos permanecem.
 
-O instalador abre em inglês. A lista de idiomas fica no canto dele — English, Русский, 日本語, Português (Brasil), 简体中文, Čeština, Español, Deutsch, Français, Türkçe, 繁體中文, 한국어 (textos sem tradução aparecem em inglês) —, na engrenagem da barra (**Configurações da barra → Idioma**) e na página Personalização do rust-settings (**Idioma da interface**). A escolha fica em `%ProgramData%\WinRust\lang.txt` (`en`, `ru`, `ja`, `pt`, `zh`, `cs`, `es`, `de`, `fr`, `tr`, `zh-TW`, `ko`); todos os programas da WinRust em execução trocam em até um segundo, sem reiniciar (uma janela que monta alguns textos ao abrir, como menus ou cabeçalhos de coluna, os mostra no novo idioma na próxima vez que abrir).
+O instalador abre em inglês. A lista de idiomas fica no canto dele — English, Русский, 日本語, Português (Brasil), 简体中文, Čeština, Español, Deutsch, Français, Türkçe, 繁體中文, 한국어, Українська (textos sem tradução aparecem em inglês) —, na engrenagem da barra (**Configurações da barra → Idioma**) e na página Personalização do rust-settings (**Idioma da interface**). A escolha fica em `%ProgramData%\WinRust\lang.txt` (`en`, `ru`, `ja`, `pt`, `zh`, `cs`, `es`, `de`, `fr`, `tr`, `zh-TW`, `ko`, `uk`); todos os programas da WinRust em execução trocam em até um segundo, sem reiniciar (uma janela que monta alguns textos ao abrir, como menus ou cabeçalhos de coluna, os mostra no novo idioma na próxima vez que abrir).
 
 </details>
 
@@ -212,8 +209,6 @@ Medições pontuais em uma máquina (Windows 11 IoT Enterprise 10.0.26300, RTX 4
 
 Em resumo: **61–99% mais rápido ou menor nos testes de tamanho/velocidade, igual em CPU ociosa e ao copiar um arquivo grande.**
 
-Página completa de desempenho: [winrust.dev/performance](https://winrust.dev/performance).
-
 <details>
 <summary><b>Todas as linhas do benchmark, ressalvas e carga em segundo plano</b></summary>
 
@@ -258,11 +253,11 @@ O que mudou: a barra segue os eventos das janelas em vez de listar todas as jane
 ## Histórico de estrelas
 
 <p align="center">
-  <a href="https://star-history.com/#The-Rustceeans/WinRust&amp;Date">
+  <a href="https://star-history.com/#HuhDept/WinRust&amp;Date">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date&amp;theme=dark">
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date">
-      <img alt="Gráfico do histórico de estrelas de The-Rustceeans/WinRust" src="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date" width="100%">
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date&amp;theme=dark">
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date">
+      <img alt="Gráfico do histórico de estrelas de HuhDept/WinRust" src="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date" width="100%">
     </picture>
   </a>
 </p>
@@ -271,8 +266,8 @@ O que mudou: a barra segue os eventos das janelas em vez de listar todas as jane
 
 <p align="center">Obrigado a todos que ajudam a construir o WinRust.</p>
 <p align="center">
-  <a href="https://github.com/The-Rustceeans/WinRust/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=The-Rustceeans/WinRust" alt="Contribuidores do WinRust">
+  <a href="https://github.com/HuhDept/WinRust/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=HuhDept/WinRust" alt="Contribuidores do WinRust">
   </a>
 </p>
 
@@ -325,7 +320,7 @@ src/            o instalador (plugin-launcher.exe)
   main.rs         a tabela de plugins PLUGINS: nome, textos, par instalar/desinstalar, ícone
   install/        o que cada plugin altera e como é desfeito (um arquivo por plugin)
   cli.rs, ui.rs   a linha de comando e a janela; ambos chamam as mesmas funções de instalação
-common/         winrust-common: troca de idioma (t!/tf!: 12 idiomas), estilos e paletas da interface, analisador da saída do reg.exe, leitor da MFT do NTFS
+common/         winrust-common: troca de idioma (t!/tf!: 13 idiomas), estilos e paletas da interface, analisador da saída do reg.exe, leitor da MFT do NTFS
 plugins/        fontes de cada plugin, cada um em seu próprio crate
 ReShell/        reshell (atalhos da área de trabalho, rede de segurança da topbar), vem com a topbar
 payload.txt     os exes embutidos no instalador e onde a compilação os coloca
@@ -336,7 +331,7 @@ Tudo é um único workspace do cargo (um `Cargo.lock`, todos os exes em `target\
 
 ### Adicionar um idioma
 
-`t!("русский", "english", ja: "日本語", pt: "português", zh: "中文", ko: "한국어")` e `tf!(…)` devolvem cada texto no idioma atual. Russo e inglês são obrigatórios; os outros são opcionais (`ja:`, `pt:`, `zh:`, `cs:`, `es:`, `de:`, `fr:`, `tr:`, `tw:`, `ko:`) e, sem eles, aparece o inglês. Os idiomas são o `Lang` em `common/src/lib.rs`.
+`t!("русский", "english", ja: "日本語", pt: "português", zh: "中文", ko: "한국어", uk: "українська")` e `tf!(…)` devolvem cada texto no idioma atual. Russo e inglês são obrigatórios; os outros são opcionais (`ja:`, `pt:`, `zh:`, `cs:`, `es:`, `de:`, `fr:`, `tr:`, `tw:`, `ko:`, `uk:`) e, sem eles, aparece o inglês. Os idiomas são o `Lang` em `common/src/lib.rs`.
 
 ### Compilação
 
@@ -362,7 +357,7 @@ De um terminal **com direitos de administrador**:
 ```
 plugin-launcher list
 plugin-launcher install <plugin>... --yes (um ou mais nomes, ou `all` para os componentes padrão; sem --yes só mostra avisos)
-plugin-launcher update <plugin>|all        (reinstala a partir de payload\ ao lado do exe)
+plugin-launcher update <plugin>|all        (reinstala a partir de payload\ em uma compilação cargo target\release)
 plugin-launcher uninstall <plugin>
 plugin-launcher rollback --yes           (remove tudo)
 plugin-launcher try [minutos]            (a barra por 15 min a partir de uma pasta temporária, depois tudo como antes)
@@ -393,5 +388,5 @@ Licenciado sob [MIT](LICENSE-MIT) ou [Apache-2.0](LICENSE-APACHE), à sua escolh
 
 <p align="center">
   <img src="assets/logo.svg" alt="" width="42"><br>
-  <sub>Feito com Rust · <a href="https://winrust.dev">winrust.dev</a> · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/The-Rustceeans/WinRust/issues/new">Relatar um bug</a> · Dê uma estrela se o WinRust ajudar</sub>
+  <sub>Feito com Rust · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/HuhDept/WinRust/issues/new">Relatar um bug</a> · Dê uma estrela se o WinRust ajudar</sub>
 </p>

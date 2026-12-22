@@ -4,7 +4,7 @@ WinRust moves in patches, not versions: every fix lands as a patch, and every ch
 written down here while it is made, so the record and the code cannot drift apart. The newest patch
 is on top.
 
-## Patch 1 — 2026-12-22 (in progress)
+## Patch 1 — 2026-12-22 (open as PR #1515)
 
 Focus: the rough edges of daily use — clipboard, task manager numbers, keyboard handling, context
 menus, time formats, window sizes and the bar's own menu. One line per change; every change of this
@@ -113,10 +113,10 @@ patch is listed.
 - **The arrow keys scroll now**: up and down roll the page's rows (two rows per press), the way the
   wheel does. Before, up and down switched pages.
 - **Left and right switch tabs** — with or without Tab held (patch 1: they did nothing on a page).
-- **A visible scrollbar** stands on the right edge of a page whose rows do not fit: a thin track and
-  thumb the mouse can use — grab the thumb to drag, click the track to page half a view. It shares
-  the same scroll position as the wheel and the arrows; it hides while everything fits and while a
-  dialog, a list or a confirmation holds the page.
+- **A visible scrollbar** stands on the right edge of a page whose rows do not fit. Patch 1 first
+  drew its own thin track and thumb with grab-to-drag and click-to-page; upstream shipped the native
+  scrollbar (#1470) while this patch was in flight, so the merge withdraws patch 1's copy and keeps
+  the native one — one bar per page, driven by the same `scroll` the wheel and the arrows move.
 - **The tile hover is one motion now**: the press effect used to snap to 0 the frame the button came
   up — an instant jump tacked onto the end of the smooth hover — and the tile's hit area did not
   match its drawn (lifted and grown) rectangle, so the hover flickered on and off at the tile's edge.
@@ -141,6 +141,18 @@ patch is listed.
 - New `times` module: `time_text` (a SYSTEMTIME in the user's short-time format, with or without
   seconds) and `stamp_display` (a stored history stamp shown in the user's time format, date left
   ISO, junk passes through unchanged). Used by the Event Viewer and the App history page.
+
+### Merging upstream (2026-12-23)
+
+- **Upstream main is merged into the patch**: the repo moved about 90 commits while patch 1 was
+  being built (the v0.8.8 line, the explorer message refactor, the native settings scrollbar, the
+  Ukrainian language, the Windows 7 style). The patch keeps its full feature set on top of it.
+- Upstream's Ukrainian translations now stand on every string this patch touches, and the renamed
+  strings carry their own: "Tinkers" → «Твікери", "System menu" → «Системне меню», and the memory
+  hint's Ukrainian text points at the Tinkers page.
+- The two duplicate features the merge would have shipped twice are resolved: the settings page's
+  scrollbar stays upstream's native one (patch 1's copy withdrawn), and the bar menu keeps its
+  patch-1 shape (no junk row, no close row) against upstream's additions.
 
 ### Build and release
 
@@ -174,7 +186,7 @@ patch is listed.
 - A handler switched off on the right-click menu page stays hidden until menus are built again; the
   page's own "takes effect" row says so.
 
-Cross-check status: `winrust-common`, `rtaskmgr-win32`, `rust-settings` and `wintools` compile clean
-for `x86_64-pc-windows-msvc` (this sandbox's cross-check); `topbar` and `rust-explorer` cannot be
-checked here — the giant `windows` crate needs more memory than this machine has, so their changes
-wait for the Windows build, which the patch build workflow runs on every push.
+Cross-check status: the full gate — clippy, the explorer tests and the whole build — runs green on
+GitHub's Windows runners on every push (the patch build workflow), and the built
+`plugin-launcher.exe` ships as the `patch-1` release for testing. This sandbox cannot run the
+`windows` crate (it needs more memory than the machine has), so the Windows build is the checker.

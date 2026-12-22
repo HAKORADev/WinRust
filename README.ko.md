@@ -5,10 +5,10 @@
 <p align="center"><b>Windows를 더 가볍게.</b><br>작업 표시줄, 파일 탐색기, 파일 검색, 작업 관리자를 Rust로 다시 만들었습니다. Windows 네이티브 방식으로 작고 빠르게 동작합니다.</p>
 
 <p align="center">
-  <a href="https://winrust.dev"><img src="https://img.shields.io/badge/website-winrust.dev-B7410E?style=for-the-badge" alt="공식 웹사이트: winrust.dev"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/The-Rustceeans/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/releases"><img src="https://img.shields.io/github/downloads/The-Rustceeans/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
-  <a href="https://github.com/The-Rustceeans/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/The-Rustceeans/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
+  <a href="https://github.com/HuhDept/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/HuhDept/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
+  <a href="https://github.com/HuhDept/WinRust/releases"><img src="https://img.shields.io/github/downloads/HuhDept/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
+  <a href="https://trendshift.io/repositories/364300?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-364300"><picture><source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/364300/daily?language=Rust&amp;theme=dark"><img src="https://trendshift.io/api/badge/trendshift/repositories/364300/daily?language=Rust" alt="WinRust | Trendshift" width="127" height="28"></picture></a>
+  <a href="https://github.com/HuhDept/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HuhDept/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
   <a href="https://discord.gg/5H4r7kBsxP"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 <p align="center">
@@ -16,30 +16,27 @@
   <img src="https://img.shields.io/badge/made%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/no-.NET%20%C2%B7%20Electron-6E5494?style=flat-square" alt="No .NET, no Electron">
   <img src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-555?style=flat-square" alt="License">
-  <a href="https://github.com/The-Rustceeans/WinRust/stargazers"><img src="https://img.shields.io/github/stars/The-Rustceeans/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
+  <a href="https://github.com/HuhDept/WinRust/stargazers"><img src="https://img.shields.io/github/stars/HuhDept/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
 </p>
 
 <p align="center">
-  <a href="https://winrust.dev"><b>웹사이트</b></a> ·
-  <a href="https://github.com/The-Rustceeans/WinRust/releases/latest"><b>WinRust.exe 다운로드</b></a> ·
+  <a href="https://github.com/HuhDept/WinRust/releases/latest"><b>WinRust.exe 다운로드</b></a> ·
   <a href="#설치">설치</a> ·
   <a href="#설치되는-구성-요소">설치되는 구성 요소</a> ·
   <a href="#벤치마크">벤치마크</a> ·
   <a href="#커뮤니티">커뮤니티</a> ·
-  <a href="https://discord.gg/5H4r7kBsxP">Discord</a>
+  <a href="https://discord.gg/5H4r7kBsxP">Discord</a> ·
+  <a href="CODE_SIGNING.md">Code signing policy</a>
 </p>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.ja.md">日本語</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.zh.md">简体中文</a> · <b>한국어</b> · <a href="README.fr.md">Français</a></p>
+<p align="center"><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.uk.md">Українська</a> · <a href="README.ja.md">日本語</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.zh.md">简体中文</a> · <b>한국어</b> · <a href="README.fr.md">Français</a></p>
 
 <p align="center"><img src="docs/screenshots/taskbar.webp" alt="Normal 테마의 WinRust 바탕 화면: 상단의 어두운 바, 앱 아이콘, CPU 및 메모리 위젯, 깔끔한 Windows 11 배경" width="100%"></p>
 
 > [!WARNING]
 > **먼저 확인하세요.** WinRust는 Windows Search를 끄고 작업 표시줄을 숨기며, 파일 탐색기를 셸에서 제외할 수 있습니다. 실행 파일은 코드 서명되지 않아 SmartScreen 경고가 표시될 수 있습니다. 설치 프로그램은 먼저 복원 지점 생성을 시도하지만(시스템 보호가 켜져 있을 때만, 24시간에 최대 한 번), 먼저 테스트용 PC나 가상 머신에서 사용해 보세요.
 >
-> **공식 웹사이트: [winrust.dev](https://winrust.dev).** [GitHub Releases](https://github.com/The-Rustceeans/WinRust/releases)에서만 다운로드하세요. `winrust.com`은 공식 사이트가 아닙니다.
-
-> [!NOTE]
-> [winrust.dev](https://winrust.dev)은 공개되어 있으며 마지막 마무리 작업을 진행 중입니다.
+> [GitHub Releases](https://github.com/HuhDept/WinRust/releases)에서만 다운로드하세요. `winrust.com`은 공식 사이트가 아닙니다.
 
 <details>
 <summary><b>목차</b></summary>
@@ -62,7 +59,7 @@
 
 ## WinRust의 장점
 
-<p align="center"><b>185×</b> 빠른 검색 · <b>46 MB</b> 셸 메모리 · <b>9</b>가지 스타일 · <b>12</b>개 언어</p>
+<p align="center"><b>185×</b> 빠른 검색 · <b>46 MB</b> 셸 메모리 · <b>9</b>가지 스타일 · <b>13</b>개 언어</p>
 
 <table>
 <tr>
@@ -72,7 +69,7 @@
 </tr>
 <tr>
 <td width="33%" valign="top"><b>되돌릴 수 있음</b><br>변경 전에 기존 값을 저장하고 제거 시 복원합니다. 버튼 한 번으로 모두 제거됩니다.</td>
-<td width="33%" valign="top"><b>내 취향대로</b><br>Liquid Glass Oxid 도크(BETA)를 포함한 9가지 스타일과 저장한 외관, 자유로운 색상, 화면 가장자리 어디에나 두는 작업 표시줄, 12개 언어.</td>
+<td width="33%" valign="top"><b>내 취향대로</b><br>Liquid Glass Oxid 도크(BETA)를 포함한 9가지 스타일과 저장한 외관, 자유로운 색상, 화면 가장자리 어디에나 두는 작업 표시줄, 13개 언어.</td>
 <td width="33%" valign="top"><b>함께</b><br><a href="https://discord.gg/5H4r7kBsxP">Discord</a>에서 영어와 러시아어로 도움, 아이디어, 설정을 나눌 수 있습니다.</td>
 </tr>
 </table>
@@ -93,7 +90,7 @@
 
 ## 설치
 
-1. [최신 릴리스](https://github.com/The-Rustceeans/WinRust/releases/latest)에서 `WinRust.exe`를 다운로드합니다 (Windows 10/11, x64).
+1. [최신 릴리스](https://github.com/HuhDept/WinRust/releases/latest)에서 `WinRust.exe`를 다운로드합니다 (Windows 10/11, x64).
 2. 관리자 권한으로 실행합니다.
 3. **Recommended**를 선택하고 **Install**을 누릅니다. 디스크 분석, 사진 뷰어, 설정이 설치되며 Windows의 어떤 것도 대체하거나 제거하지 않습니다. 나머지는 **Choose yourself**에서 고르세요. 목록은 **Shell**(작업 표시줄과 파일 탐색기 대체), **Replacements for Windows programs**(검색, 작업 관리자, 메모장, 계산기 등), **Apps that change nothing in Windows**, **Windows clean-up**의 네 구역으로 나뉩니다. 처음에는 현재 시스템 상태대로 체크되어 있습니다. 원하는 항목을 체크하고, 설치된 항목의 체크를 해제하면 제거됩니다. 구성 요소는 올바른 순서로 설치되며, 하나가 실패하거나 건너뛰어도 나머지 설치는 계속됩니다. 마지막 화면에서 구성 요소별 결과를 확인할 수 있습니다.
 
@@ -110,7 +107,7 @@ UAC에서 **다른 관리자 계정**의 암호를 입력하더라도 시작 프
 
 **수동 업데이트:** 릴리스 페이지에서 새 `WinRust.exe`를 다운로드해 관리자 권한으로 실행한 뒤 첫 화면에서 **Update…**를 누르세요. 설치된 구성 요소가 모두 체크되어 있으니 그대로 둘 항목만 체크를 해제하고 **Update**를 누르면 됩니다. 설정과 저장된 Windows 원래 값은 유지됩니다.
 
-설치 프로그램의 화면 모서리에서 언어를 선택할 수 있습니다. 영어, 러시아어, 일본어, 브라질 포르투갈어, 중국어 간체, 체코어, 스페인어, 독일어, 프랑스어, 터키어, 중국어 번체, 한국어를 지원합니다. 한국어 번역이 없는 문자열은 영어로 표시됩니다. 작업 표시줄의 톱니바퀴(**Bar settings → Language**)와 rust-settings의 개인 설정(**Interface language**)에서도 언어를 바꿀 수 있습니다. 선택한 언어는 `%ProgramData%\WinRust\lang.txt`에 저장됩니다 (`en`, `ru`, `ja`, `pt`, `zh`, `cs`, `es`, `de`, `fr`, `tr`, `zh-TW`, `ko`). 실행 중인 WinRust 프로그램은 재시작 없이 1초 이내에 언어를 전환합니다. 메뉴나 열 제목처럼 창을 열 때 만들어지는 일부 텍스트는 해당 창을 다시 열어야 반영됩니다.
+설치 프로그램의 화면 모서리에서 언어를 선택할 수 있습니다. 영어, 러시아어, 일본어, 브라질 포르투갈어, 중국어 간체, 체코어, 스페인어, 독일어, 프랑스어, 터키어, 중국어 번체, 한국어, 우크라이나어를 지원합니다. 한국어 번역이 없는 문자열은 영어로 표시됩니다. 작업 표시줄의 톱니바퀴(**Bar settings → Language**)와 rust-settings의 개인 설정(**Interface language**)에서도 언어를 바꿀 수 있습니다. 선택한 언어는 `%ProgramData%\WinRust\lang.txt`에 저장됩니다 (`en`, `ru`, `ja`, `pt`, `zh`, `cs`, `es`, `de`, `fr`, `tr`, `zh-TW`, `ko`, `uk`). 실행 중인 WinRust 프로그램은 재시작 없이 1초 이내에 언어를 전환합니다. 메뉴나 열 제목처럼 창을 열 때 만들어지는 일부 텍스트는 해당 창을 다시 열어야 반영됩니다.
 
 </details>
 
@@ -212,8 +209,6 @@ Windows 테마를 따라가려면 **Bar settings → Saved looks → Follow Wind
 
 요약: **크기/속도 테스트에서 61–99% 더 빠르거나 작고, 유휴 CPU와 큰 파일 하나 복사에서는 Explorer와 동등합니다.**
 
-전체 성능 페이지: [winrust.dev/performance](https://winrust.dev/performance).
-
 <details>
 <summary><b>전체 벤치마크, 주의 사항, 백그라운드 부하</b></summary>
 
@@ -255,18 +250,18 @@ Windows 테마를 따라가려면 **Bar settings → Saved looks → Follow Wind
 </p>
 <p align="center">질문, 도움, 아이디어, 설정을 공유하고 사용자 및 개발자와 영어 또는 러시아어로 대화할 수 있습니다.</p>
 
-- **버그를 발견했거나 기능을 제안하고 싶으신가요?** [이슈를 등록하세요](https://github.com/The-Rustceeans/WinRust/issues/new). Windows 버전과 설치된 플러그인을 적어 주세요. 설치 프로그램 문제라면 `%ProgramData%\plugin-launcher\install.log`의 마지막 부분도 첨부해 주세요. 영어와 러시아어로 작성할 수 있습니다.
+- **버그를 발견했거나 기능을 제안하고 싶으신가요?** [이슈를 등록하세요](https://github.com/HuhDept/WinRust/issues/new). Windows 버전과 설치된 플러그인을 적어 주세요. 설치 프로그램 문제라면 `%ProgramData%\plugin-launcher\install.log`의 마지막 부분도 첨부해 주세요. 영어와 러시아어로 작성할 수 있습니다.
 - **풀 리퀘스트를 환영합니다.** PR 하나에 수정 또는 기능 하나만 포함하고 빌드와 테스트(`cargo test --workspace`)를 통과시켜 주세요. 여러 변경이 섞인 큰 PR은 검토하기 어려워 닫힐 수 있습니다.
 - **번역**은 코드의 `common/`에 있는 `t!` / `tf!` 매크로로 관리합니다. 새 언어를 추가하려면 해당 매크로와 모든 문자열에 언어를 추가해야 합니다.
 
 ## 스타 히스토리
 
 <p align="center">
-  <a href="https://star-history.com/#The-Rustceeans/WinRust&amp;Date">
+  <a href="https://star-history.com/#HuhDept/WinRust&amp;Date">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date&amp;theme=dark">
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date">
-      <img alt="The-Rustceeans/WinRust 스타 히스토리 차트" src="https://api.star-history.com/svg?repos=The-Rustceeans/WinRust&amp;type=Date" width="100%">
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date&amp;theme=dark">
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date">
+      <img alt="HuhDept/WinRust 스타 히스토리 차트" src="https://api.star-history.com/svg?repos=HuhDept/WinRust&amp;type=Date" width="100%">
     </picture>
   </a>
 </p>
@@ -275,8 +270,8 @@ Windows 테마를 따라가려면 **Bar settings → Saved looks → Follow Wind
 
 <p align="center">WinRust를 함께 만들어 주는 모든 분께 감사합니다.</p>
 <p align="center">
-  <a href="https://github.com/The-Rustceeans/WinRust/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=The-Rustceeans/WinRust" alt="WinRust 기여자">
+  <a href="https://github.com/HuhDept/WinRust/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=HuhDept/WinRust" alt="WinRust 기여자">
   </a>
 </p>
 
@@ -329,7 +324,7 @@ src/            설치 프로그램 (plugin-launcher.exe)
   main.rs         플러그인 표 PLUGINS: 이름, 문구, 설치/제거 함수, 아이콘
   install/        각 플러그인이 변경하는 항목과 복구 방법 (플러그인별 파일)
   cli.rs, ui.rs   같은 설치 함수를 호출하는 명령줄과 창 UI
-common/         winrust-common: 언어 전환(t!/tf!: 12개 언어), UI 스타일/팔레트, reg.exe 출력 파서, NTFS MFT 리더
+common/         winrust-common: 언어 전환(t!/tf!: 13개 언어), UI 스타일/팔레트, reg.exe 출력 파서, NTFS MFT 리더
 plugins/        각 플러그인의 소스, 플러그인마다 별도 크레이트
 ReShell/        reshell (바탕 화면 단축키, topbar 안전장치), topbar와 함께 제공
 payload.txt     설치 프로그램에 포함할 실행 파일 및 빌드 결과 경로
@@ -340,7 +335,7 @@ scripts/        빌드, 업데이트, 릴리스 스크립트
 
 ### 언어 추가
 
-`t!("русский", "english", ja: "日本語", pt: "português", zh: "中文", ko: "한국어")`와 `tf!(…)`는 현재 언어에 맞는 문구를 반환합니다. 러시아어와 영어는 필수이고 나머지는 선택 사항이며(`ja:`, `pt:`, `zh:`, `cs:`, `es:`, `de:`, `fr:`, `tr:`, `tw:`, `ko:`), 없으면 영어 문구를 표시합니다. 언어 목록은 `common/src/lib.rs`의 `Lang` enum에 있습니다.
+`t!("русский", "english", ja: "日本語", pt: "português", zh: "中文", ko: "한국어", uk: "українська")`와 `tf!(…)`는 현재 언어에 맞는 문구를 반환합니다. 러시아어와 영어는 필수이고 나머지는 선택 사항이며(`ja:`, `pt:`, `zh:`, `cs:`, `es:`, `de:`, `fr:`, `tr:`, `tw:`, `ko:`, `uk:`), 없으면 영어 문구를 표시합니다. 언어 목록은 `common/src/lib.rs`의 `Lang` enum에 있습니다.
 
 ### 빌드
 
@@ -366,7 +361,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
 ```
 plugin-launcher list
 plugin-launcher install <plugin>... --yes (플러그인 이름 하나 이상 또는 기본 구성 요소 전체를 뜻하는 `all`; --yes가 없으면 경고만 표시)
-plugin-launcher update <plugin>|all        (exe 옆의 payload\에서 재설치)
+plugin-launcher update <plugin>|all        (cargo target\release 빌드에서 payload\에서 재설치)
 plugin-launcher uninstall <plugin>
 plugin-launcher rollback --yes           (모두 제거)
 plugin-launcher try [minutes]            (임시 폴더에서 15분간 작업 표시줄 체험 후 원래 상태로 복귀)
@@ -397,5 +392,5 @@ WinRust 작업 표시줄과 도구는 유지하면서 Windows가 바탕 화면 �
 
 <p align="center">
   <img src="assets/logo.svg" alt="" width="42"><br>
-  <sub>Rust로 제작 · <a href="https://winrust.dev">winrust.dev</a> · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/The-Rustceeans/WinRust/issues/new">버그 신고</a> · WinRust가 도움이 되었다면 스타를 눌러 주세요</sub>
+  <sub>Rust로 제작 · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/HuhDept/WinRust/issues/new">버그 신고</a> · WinRust가 도움이 되었다면 스타를 눌러 주세요</sub>
 </p>
