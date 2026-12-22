@@ -356,6 +356,15 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                     text(mem, small, label, RECT { left: box_r.left + p(34), right: ed.left - p(3), ..box_r }, t.dim, DT_LEFT);
                 }
                 shape(mem, RECT { left: box_r.left + p(6), top: box_r.bottom - p(2), right: box_r.right - p(6), ..box_r }, t.accent, 0);
+            } else if a.page == APPS_PAGE {
+                // patch 2: the search is off until asked — a clickable chip stands where the box will open
+                let (box_r, _) = search_rect(cw, a.dpi);
+                shape(mem, box_r, t.card, rd(12));
+                text(mem, icon, "\u{E721}", RECT { right: box_r.left + p(36), ..box_r }, t.dim, DT_CENTER);
+                if box_r.right - box_r.left > p(120) {
+                    let label = t!("Поиск (Ctrl+F)", "Search (Ctrl+F)", ja: "検索 (Ctrl+F)", pt: "Buscar (Ctrl+F)", zh: "搜索 (Ctrl+F)", es: "Buscar (Ctrl+F)", de: "Suche (Strg+F)", fr: "Rechercher (Ctrl+F)", tr: "Ara (Ctrl+F)", tw: "搜尋 (Ctrl+F)", ko: "검색 (Ctrl+F)", uk: "Пошук (Ctrl+F)");
+                    text(mem, small, label, RECT { left: box_r.left + p(34), right: box_r.right - p(8), ..box_r }, t.dim, DT_LEFT);
+                }
             }
             // back to the grid, then the page's own icon and title
             let lit = home::FX.with_borrow_mut(|f| f.back());

@@ -41,6 +41,20 @@ every change of this patch is listed as it lands.
   file the task manager writes (`C:\ProgramData\winrust-fastcopy.txt`), read once per paste
   (`fastcopy.rs`).
 
+### rtaskmgr (the task manager, numbers)
+
+- **Disk activity is honest now** (patch 2): the `% Disk Time` counter lies on many NVMe drives — a
+  steady 0% while data clearly moves. The number now comes from `% Idle Time` (100 − idle, the way
+  Task Manager effectively derives it); `% Disk Time` stays as the fallback when the idle counter is
+  absent.
+- **Compressed memory reads from `Memory\Compressed Bytes`** (patch 2): the old path looked for a
+  "Memory Compression" process, which a toolhelp snapshot never lists, so the field often stayed
+  empty. The counter is read directly; the process lookup remains as a fallback.
+- **Phantom RAM slots are dropped** (patch 2): the report saw 3 of 5 slots where the board has 2 of
+  4. When the SMBIOS module sizes cannot all fit the memory the firmware itself reports as installed
+  (`GetPhysicallyInstalledSystemMemory`), the smallest, least-attributed entries go until the sum
+  fits — an impossible total is the signature of a phantom. A sane table is left untouched.
+
 ### rtaskmgr (the task manager, Tinkers page)
 
 - **"Clean temp files now"** (patch 2): a one-time action that empties `%TEMP%` and `C:\Windows\Temp`
@@ -164,6 +178,21 @@ patch is listed.
 - **The explorer window stays alive while the system menu is up**: the wait pumps mouse-move, cursor
   and key-release messages as well, so the window keeps painting its hovers and keeps the right
   pointer instead of sitting under the menu with a stalled look and a loading cursor.
+
+### rust-settings
+
+- **The Apps page's search no longer takes the keyboard hostage** (patch 2): opening the page does
+  not pop the search box and focus it anymore. A "Search (Ctrl+F)" chip stands in the title where the
+  box used to be — clicking it (or Ctrl+F, as before) opens the box focused; until then the keyboard
+  works on the list and everywhere else.
+- **The About tile is a circle with its question mark again** (patch 2): the bare info mark read as
+  an empty circle — the dot stroke was 0.1 grid units long. The glyph now draws a real "?" with its
+  dot.
+- **The Apps list hit box audit** (patch 2): the report said clicks outside the centered list still
+  landed on an app. The hit test and the drawn cards share the exact same geometry (`col()` for the
+  column, exact row bands, nothing mapped past the last row) in the current build — the report
+  predates the upstream merge. Re-test on the new binary; if it still reproduces, the window size
+  and a screenshot will pin it.
 
 ### rust-settings (Settings)
 

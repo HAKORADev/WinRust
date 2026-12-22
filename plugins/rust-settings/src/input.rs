@@ -201,7 +201,7 @@ pub(super) unsafe fn goto(hwnd: HWND, i: usize) {
             }
         });
         match i {
-            APPS_PAGE => open_app_search(hwnd),
+            APPS_PAGE => {} // patch 2: the search opens on click or Ctrl+F, not on entering the page — the auto box took the keyboard away
             NET_PAGE => {
                 wifi::scan();
                 hotspot::refresh(ping);

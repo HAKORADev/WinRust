@@ -79,6 +79,13 @@ pub(super) unsafe fn on_lbuttondown(hwnd: HWND, lp: LPARAM) -> LRESULT {
                     SetFocus(search);
                     return 0;
                 }
+            } else if APP.with_borrow(|a| a.page == APPS_PAGE) {
+                // patch 2: the chip in the title opens the search box
+                let r = search_rect(rc.right, APP.with_borrow(|a| a.dpi)).0;
+                if PtInRect(&r, POINT { x, y }) != 0 {
+                    open_app_search(hwnd);
+                    return 0;
+                }
             }
         if let Some(picked) = APP.with_borrow_mut(|a| {
             let it = pick_item(a, rc.right, rc.bottom, x, y);
