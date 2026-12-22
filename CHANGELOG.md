@@ -144,8 +144,10 @@ patch is listed.
 
 ### Build and release
 
-- Build-gate fix: the right-click menu page's server-path parser uses `strip_prefix` now (clippy's
-  `manual_strip` rule; no behavior change).
+- Build-gate fixes: the right-click menu page's server-path parser uses `strip_prefix` now (clippy's
+  `manual_strip` rule), and the clipboard-history import drops its redundant `unsafe` wrappers and
+  builds pins with `then_some` (clippy's `unused_unsafe` and `unnecessary_lazy_evaluations` rules).
+  No behavior change.
 - The zh-TW label checker's rule that guarded the bar menu's purge row is gone with the row (patch 1
   removed it; the remover stays in the installer, which has its own QA).
 - New **patch build workflow** (`.github/workflows/patch-build.yml`): every push to a `patch-*`

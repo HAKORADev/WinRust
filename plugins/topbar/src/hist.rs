@@ -286,7 +286,7 @@ fn serialize_pins(v: &[Entry]) -> String {
 fn parse_pins(text: &str) -> Vec<Entry> {
     text.lines().filter(|l| !l.is_empty()).filter_map(|l| {
         let t = unescape_entry(l);
-        (!t.trim().is_empty() && t.chars().count() <= MAX_TEXT_UNITS).then(|| Entry { content: Content::Text(t), pinned: true })
+        (!t.trim().is_empty() && t.chars().count() <= MAX_TEXT_UNITS).then_some(Entry { content: Content::Text(t), pinned: true })
     }).collect()
 }
 
@@ -363,20 +363,18 @@ pub unsafe fn read_done() {
 /// texts merge in, and a copy already here keeps its place and pin (`push` dedupes). Images stay ours:
 /// the shell keeps them as streams we would have to decode a second time. Runs off the bar's thread, and
 /// the results arrive the way a copy does (`READ`). A no-op when the shell's history is switched off.
-unsafe fn import_system_history(bar: usize) {
+fn import_system_history(bar: usize) {
     use windows::ApplicationModel::DataTransfer::Clipboard;
     let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
-    let items = unsafe {
-        let Ok(op) = Clipboard::GetHistoryItemsAsync() else { return };
-        // the shell answers fast: wait by polling the results themselves (no async-status types needed)
-        let mut res = None;
-        for _ in 0..10 {
-            std::thread::sleep(std::time::Duration::from_millis(120));
-            if let Ok(r) = op.GetResults() { res = Some(r); break; }
-        }
-        let Some(res) = res else { return };
-        res.Items()
-    };
+    let Ok(op) = Clipboard::GetHistoryItemsAsync() else { return };
+    // the shell answers fast: wait by polling the results themselves (no async-status types needed)
+    let mut res = None;
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        if let Ok(r) = op.GetResults() { res = Some(r); break; }
+    }
+    let Some(res) = res else { return };
+    let items = res.Items();
     let Ok(items) = items else { return };
     let mut fresh: Vec<(i64, Content)> = vec![];
     for i in 0..items.Size().unwrap_or(0) {
@@ -818,7 +816,7 @@ pub unsafe fn show(bar: HWND, _cx: i32) {
     InvalidateRect(hw, null(), 0);
     // the shell's own history joins once per open: a slow query never holds the panel back (patch 1)
     let bar_id = bar as usize;
-    let _ = std::thread::Builder::new().name("clipboard-history".into()).spawn(move || unsafe { import_system_history(bar_id) });
+    let _ = std::thread::Builder::new().name("clipboard-history".into()).spawn(move || import_system_history(bar_id));
 }
 
 unsafe fn draw_card_border(dc: HDC, r: RECT, fill_c: u32, border_c: u32, border_px: i32, rad: i32) {
