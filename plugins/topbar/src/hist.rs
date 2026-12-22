@@ -224,7 +224,7 @@ pub fn clear(v: &mut Vec<Entry>) {
 
 /// Where the pinned text entries live between runs of the bar.
 fn pins_file() -> PathBuf {
-    appdata_file("topbar-clipboard-pins.txt")
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("topbar-clipboard-pins.txt")
 }
 
 /// One pinned text as a file line: backslash, newline and carriage return escaped, so an entry with
@@ -364,13 +364,16 @@ pub unsafe fn read_done() {
 /// the shell keeps them as streams we would have to decode a second time. Runs off the bar's thread, and
 /// the results arrive the way a copy does (`READ`). A no-op when the shell's history is switched off.
 unsafe fn import_system_history(bar: usize) {
-    use windows::ApplicationModel::DataTransfer::{Clipboard, ClipboardHistoryStatus};
+    use windows::{ApplicationModel::DataTransfer::Clipboard, Foundation::AsyncStatus};
     let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
     let items = unsafe {
-        let Ok(res) = Clipboard::GetHistoryItemsAsync().and_then(|op| op.get()) else { return };
-        if res.Status() != ClipboardHistoryStatus::Succeeded {
-            return;
+        let Ok(op) = Clipboard::GetHistoryItemsAsync() else { return };
+        // wait the blocking way without `get()`: poll the operation's status on this worker thread
+        for _ in 0..50 {
+            if op.Status() == Ok(AsyncStatus::Completed) { break; }
+            std::thread::sleep(std::time::Duration::from_millis(40));
         }
+        let Ok(res) = op.GetResults() else { return };
         res.Items()
     };
     let Ok(items) = items else { return };
@@ -379,7 +382,8 @@ unsafe fn import_system_history(bar: usize) {
         let Ok(item) = items.GetAt(i) else { break };
         let (Ok(view), Ok(when)) = (item.Content(), item.Timestamp()) else { continue };
         let Ok(true) = view.Contains(&windows::core::HSTRING::from("Text")) else { continue };
-        let Ok(text) = view.GetTextAsync().and_then(|op| op.get()) else { continue };
+        let Ok(top) = view.GetTextAsync() else { continue };
+        let Ok(text) = (|| { for _ in 0..50 { if top.Status() == Ok(AsyncStatus::Completed) { break; } std::thread::sleep(std::time::Duration::from_millis(40)); } top.GetResults() })() else { continue };
         let s = text.to_string_lossy().to_string();
         if s.trim().is_empty() {
             continue;
