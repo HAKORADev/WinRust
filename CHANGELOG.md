@@ -72,6 +72,11 @@ every change of this patch is listed as it lands.
   the row reports what actually happened. Turning it back on deletes the policies and re-enables
   real-time protection. **It asks twice** — a warning about what stops being scanned, then a final
   "are you absolutely sure?" — before anything is written.
+- **Update frequency and "Refresh now" live in the "…" menu on every page** (patch 2): the control
+  existed before, but only on the Performance page's right-click, so every other page looked like it
+  had none. The "View" section now carries "Refresh now" and the update speed everywhere, and the
+  speed list gained the "once every 2 seconds" step (0.5/s) the report asked for, between the
+  once-a-second and the once-every-4-seconds steps.
 - The undo pass ("undo everything from here") now knows the new rows, so uninstalling the task
   manager reverses the fast-copy switch, the Defender policies and the update pause as well.
 

@@ -88,13 +88,13 @@ patch or a following one). The in-repo changelog (`CHANGELOG.md`) records the de
 | H5 | Bar settings window missing its scroller, up/down arrows and Tab navigation | queued |
 | H6 | Taskbar app icon appears late (generic placeholder first) | queued |
 
-## I. Win+R — queued
+## I. Win+R — blocked: the box belongs to rs-launcher, an external binary (window class `rs_launcher`, hidden process) whose source is not in this repository
 
 | # | Request | State |
 |---|---------|-------|
-| I1 | A folder path shows a folder icon, not the generic file placeholder | queued |
+| I1 | A folder path shows a folder icon, not the generic file placeholder | blocked — the Win+R box is rs-launcher, an external binary whose source is not in this repo |
 | I2 | `D:Folder` without the trailing `\` recognized as a folder | queued |
-| I3 | `cmd:` and `powershell:` prefixes run the rest in that shell | queued |
+| I3 | `cmd:` and `powershell:` prefixes run the rest in that shell | blocked (same: rs-launcher) — needs the launcher's source or its repo |
 
 ## J. Explorer misc — queued
 

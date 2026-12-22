@@ -1236,6 +1236,8 @@ impl App {
             MI::Item(t!("Запустить новую задачу", "Run new task", ja: "新しいタスクの実行", pt: "Executar nova tarefa", zh: "运行新任务", es: "Ejecutar nueva tarea", de: "Neuen Task ausführen", fr: "Exécuter une nouvelle tâche", tr: "Yeni görev çalıştır", tw: "執行新工作", uk: "Запустити нове завдання"), Act::RunTask),
             MI::Item(t!("Экспорт в CSV", "Export to CSV", ja: "CSV にエクスポート", pt: "Exportar para CSV", zh: "导出为 CSV", es: "Exportar a CSV", de: "Als CSV exportieren", fr: "Exporter au format CSV", tr: "CSV'ye aktar", tw: "匯出為 CSV", uk: "Експорт у CSV"), Act::Export),
             MI::Sep,
+            MI::Sub(t!("Вид", "View", ja: "表示", pt: "Exibir", zh: "查看", es: "Ver", de: "Ansicht", fr: "Affichage", tr: "Görünüm", tw: "檢視", uk: "Вигляд"), self.speed_menu(&d)),
+            MI::Sep,
             MI::Sub(t!("Тема", "Theme", ja: "テーマ", pt: "Tema", zh: "主题", es: "Tema", de: "Design", fr: "Thème", tr: "Tema", tw: "佈景主題", ko: "테마", uk: "Тема"), vec![MI::Check(t!("Светлая", "Light", ja: "ライト", pt: "Claro", zh: "浅色", es: "Claro", de: "Hell", fr: "Clair", tr: "Açık", tw: "淺色", uk: "Світла"), Act::SetTheme(0), d.cfg.theme == 0), MI::Check(t!("Тёмная", "Dark", ja: "ダーク", pt: "Escuro", zh: "深色", es: "Oscuro", de: "Dunkel", fr: "Sombre", tr: "Koyu", tw: "深色", uk: "Темна"), Act::SetTheme(1), d.cfg.theme == 1), MI::Check(t!("Системная", "System", ja: "システム", pt: "Sistema", zh: "系统", es: "Sistema", fr: "Système", tr: "Sistem", tw: "系統", uk: "Системна"), Act::SetTheme(2), d.cfg.theme == 2)]),
             MI::Item(t!("Параметры", "Settings", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定", uk: "Параметри"), Act::Go(Page::Settings)),
         ]
@@ -1755,10 +1757,27 @@ impl App {
     pub fn speed_ms(speed: u8) -> Option<u32> {
         match speed {
             0 => Some(500),
+            1 => Some(1000),
+            4 => Some(2000), // the 0.5/s step the report asked for (patch 2)
             2 => Some(4000),
             3 => None,
             _ => Some(1000),
         }
+    }
+
+    /// The "View" section of the "…" menu: refresh now plus the update speed (patch 2 — it used to
+    /// live only on the Performance page, so every other page looked like it had no such control).
+    fn speed_menu(&self, d: &Data) -> Vec<MI> {
+        vec![
+            MI::Item(t!("Обновить сейчас", "Refresh now", ja: "今すぐ更新", pt: "Atualizar agora", zh: "立即刷新", es: "Actualizar ahora", de: "Jetzt aktualisieren", fr: "Actualiser maintenant", tr: "Şimdi yenile", tw: "立即重新整理", uk: "Оновити зараз"), Act::RefreshNow),
+            MI::Sub(t!("Частота обновления", "Update speed", ja: "更新頻度", pt: "Velocidade de atualização", zh: "更新速度", es: "Velocidad de actualización", de: "Aktualisierungsgeschwindigkeit", fr: "Vitesse de mise à jour", tr: "Güncelleme hızı", tw: "更新速度", uk: "Частота оновлення"), vec![
+                MI::Radio(t!("Высокая (2 раза в секунду)", "High (2 times a second)", ja: "高 (秒に 2 回)", pt: "Alta (2 vezes por segundo)", zh: "高（每秒 2 次）", es: "Alta (2 veces por segundo)", de: "Hoch (2-mal pro Sekunde)", fr: "Élevée (2 fois par seconde)", tr: "Yüksek (saniyede 2 kez)", tw: "高（每秒 2 次）", uk: "Висока (2 рази на секунду)"), Act::SetSpeed(0), d.cfg.speed == 0),
+                MI::Radio(t!("Обычная (раз в секунду)", "Normal (once a second)", ja: "標準 (秒に 1 回)", pt: "Normal (uma vez por segundo)", zh: "正常（每秒 1 次）", es: "Normal (una vez por segundo)", de: "Normal (einmal pro Sekunde)", fr: "Normale (une fois par seconde)", tr: "Normal (saniyede bir)", tw: "一般（每秒 1 次）", uk: "Звичайна (раз на секунду)"), Act::SetSpeed(1), d.cfg.speed == 1),
+                MI::Radio(t!("Раз в 2 секунды", "Once every 2 seconds", ja: "2 秒に 1 回", pt: "A cada 2 segundos", zh: "每 2 秒一次", es: "Cada 2 segundos", de: "Alle 2 Sekunden", fr: "Toutes les 2 secondes", tr: "2 saniyede bir", tw: "每 2 秒一次", uk: "Раз на 2 секунди"), Act::SetSpeed(4), d.cfg.speed == 4),
+                MI::Radio(t!("Низкая (раз в 4 секунды)", "Low (once every 4 seconds)", ja: "低 (4 秒に 1 回)", pt: "Baixa (a cada 4 segundos)", zh: "低（每 4 秒一次）", es: "Baja (cada 4 segundos)", de: "Niedrig (alle 4 Sekunden)", fr: "Faible (toutes les 4 secondes)", tr: "Düşük (4 saniyede bir)", tw: "低（每 4 秒一次）", uk: "Низька (раз на 4 секунди)"), Act::SetSpeed(2), d.cfg.speed == 2),
+                MI::Radio(t!("Приостановлено", "Paused", ja: "一時停止", pt: "Pausado", zh: "已暂停", es: "En pausa", de: "Angehalten", fr: "Suspendu", tr: "Duraklatıldı", tw: "已暫停", uk: "Призупинено"), Act::SetSpeed(3), d.cfg.speed == 3),
+            ]),
+        ]
     }
 
     pub fn save_settings(&self) {
@@ -1962,6 +1981,7 @@ mod tests {
         use super::App;
         assert_eq!(App::speed_ms(0), Some(500)); // высокая
         assert_eq!(App::speed_ms(1), Some(1000)); // обычная
+        assert_eq!(App::speed_ms(4), Some(2000)); // раз в 2 секунды (patch 2)
         assert_eq!(App::speed_ms(2), Some(4000)); // низкая
         assert_eq!(App::speed_ms(3), None); // приостановлено: такта нет вовсе
     }
