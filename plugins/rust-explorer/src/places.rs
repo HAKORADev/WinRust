@@ -75,6 +75,46 @@ pub(super) fn save_nav_w(w: i32) {
     let _ = fs::write(f, w.to_string());
 }
 
+/// The tabs the last window had open: %APPDATA%\rust-explorer\open-tabs.txt, `active=N` then one
+/// `tab=folder` line per tab in bar order (patch 2: a bare start comes back as that session).
+pub(super) fn tabs_file() -> PathBuf { place_file().with_file_name("open-tabs.txt") }
+
+pub(super) fn render_tabs(dirs: &[String], active: usize) -> String {
+    let mut t = format!("active={active}\n");
+    for d in dirs { if !d.is_empty() { t += &format!("tab={d}\n"); } }
+    t
+}
+
+/// A remembered tab still opens: shell and portable addresses as they are, real folders only while
+/// they exist; network shares are kept without probing (a dead server must not slow the start).
+fn tab_opens(dir: &Path) -> bool {
+    let s = dir.to_string_lossy();
+    s.starts_with("::") || s.starts_with("shell:") || !dir.is_absolute() || s.starts_with(r"\\") || dir.is_dir()
+}
+
+/// (folders in bar order, the tab that was active); tabs whose folder is gone are dropped first,
+/// so the active index is clamped to what really comes back.
+pub(super) fn parse_tabs(s: &str) -> Option<(Vec<PathBuf>, usize)> {
+    let mut active = 0usize;
+    let mut dirs: Vec<PathBuf> = vec![];
+    for line in s.lines() {
+        if let Some(a) = line.strip_prefix("active=") { active = a.trim().parse().unwrap_or(0); }
+        else if let Some(d) = line.strip_prefix("tab=") { if !d.trim().is_empty() { dirs.push(PathBuf::from(d)); } }
+    }
+    let dirs: Vec<PathBuf> = dirs.into_iter().filter(|d| tab_opens(d)).collect();
+    (!dirs.is_empty()).then(|| (dirs.clone(), active.min(dirs.len() - 1)))
+}
+
+pub(super) fn write_tabs(dirs: &[String], active: usize) {
+    let f = tabs_file();
+    let _ = fs::create_dir_all(f.parent().unwrap_or(&f));
+    let _ = fs::write(f, render_tabs(dirs, active));
+}
+
+pub(super) fn read_tabs() -> Option<(Vec<PathBuf>, usize)> {
+    parse_tabs(&fs::read_to_string(tabs_file()).ok()?)
+}
+
 pub(super) fn parse_sort(s: &str) -> Option<(usize, bool)> {
     let (c, a) = s.trim().split_once(' ')?;
     let c: usize = c.parse().ok()?;
@@ -181,4 +221,42 @@ pub(super) fn desk_bottom() -> i32 {
     if top > 0 { return 0; } // a top bar leaves the bottom edge available for desktop icons
     let bar_up = unsafe { !FindWindowW(w("topbar").as_ptr(), ptr::null()).is_null() };
     if bar_up && matches!(winrust_common::style::style(), winrust_common::style::Style::Dock | winrust_common::style::Style::Mac) { ui::sc(52) } else { ui::sc(8) }
+}
+
+#[cfg(test)]
+mod tab_tests {
+    use super::*;
+
+    #[test]
+    fn the_tab_session_round_trips() {
+        let s = render_tabs(&[r"D:\Work".into(), r"C:\Users\me\Downloads".into(), "shell:MyComputerFolder".into()], 1);
+        let (dirs, active) = parse_tabs(&s).expect("the file has tabs");
+        assert_eq!(dirs[0], PathBuf::from(r"D:\Work"));
+        assert_eq!(dirs[1], PathBuf::from(r"C:\Users\me\Downloads"));
+        assert_eq!(dirs[2], PathBuf::from("shell:MyComputerFolder"));
+        assert_eq!(active, 1);
+    }
+
+    #[test]
+    fn blank_lines_and_a_wild_active_index_are_tolerated() {
+        let (dirs, active) = parse_tabs("active=9\ntab=D:\\a\n\njunk\n").expect("one kept tab");
+        assert_eq!(dirs.len(), 1);
+        assert_eq!(active, 0); // clamped to the one tab that is really there
+    }
+
+    #[test]
+    fn folders_that_vanished_are_dropped_but_shell_addresses_stay() {
+        let s = format!("active=0\ntab={}\ntab={}\ntab=shell:MyComputerFolder\n", env::temp_dir().join("rust-explorer-no-such-dir-2143").display(), r"\\dead-server\share");
+        let (dirs, active) = parse_tabs(&s).expect("shell and network tabs remain");
+        assert_eq!(dirs.len(), 2);
+        assert_eq!(dirs[0], PathBuf::from(r"\\dead-server\share"));
+        assert_eq!(dirs[1], PathBuf::from("shell:MyComputerFolder"));
+        assert_eq!(active, 0); // the gone folder was first, the clamp keeps 0
+    }
+
+    #[test]
+    fn an_empty_or_garbage_file_restores_nothing() {
+        assert_eq!(parse_tabs(""), None);
+        assert_eq!(parse_tabs("active=1\n"), None);
+    }
 }

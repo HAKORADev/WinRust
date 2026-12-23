@@ -10,6 +10,16 @@ pub(super) fn start_target() -> (PathBuf, Option<String>) {
 }
 
 pub(super) fn parse_start_target(args: impl Iterator<Item = String>) -> (PathBuf, Option<String>) {
+    parse_target_args(args).0
+}
+
+/// True when the command line carried its own folder or file (something beyond Explorer's flags):
+/// that window opens what was asked, not the remembered tab session (patch 2).
+pub(super) fn explicit_start() -> bool {
+    parse_target_args(env::args().skip(1)).1
+}
+
+fn parse_target_args(args: impl Iterator<Item = String>) -> ((PathBuf, Option<String>), bool) {
     let mut explicit_select = false;
     let mut rest: Vec<String> = Vec::new();
     for raw in args.filter(|arg| arg != "--new-window") {
@@ -59,23 +69,25 @@ pub(super) fn parse_start_target(args: impl Iterator<Item = String>) -> (PathBuf
             rest.push(clean.to_string());
         }
     }
+    let explicit = !rest.is_empty();
     if rest.is_empty() {
-        return (PathBuf::from("C:\\"), None);
+        return ((PathBuf::from("C:\\"), None), false);
     }
     let p = normalize_launch_path(&rest.join(" "));
     if p.as_os_str().is_empty() {
-        return (PathBuf::from("C:\\"), None);
+        return ((PathBuf::from("C:\\"), None), false);
     }
     if explicit_select {
         if let (Some(d), Some(name)) = (p.parent(), p.file_name()) {
-            return (d.to_path_buf(), Some(name.to_string_lossy().into_owned()));
+            return ((d.to_path_buf(), Some(name.to_string_lossy().into_owned())), true);
         }
-        return (p, None);
+        return ((p, None), true);
     }
-    match (p.is_file(), p.parent()) {
+    let t = match (p.is_file(), p.parent()) {
         (true, Some(d)) => (d.to_path_buf(), p.file_name().map(|n| n.to_string_lossy().into_owned())),
         _ => (p, None),
-    }
+    };
+    (t, explicit)
 }
 
 pub(super) fn normalize_launch_path(raw: &str) -> PathBuf {
@@ -136,5 +148,24 @@ pub(super) fn select_row(name: &str) {
         it.state = LVIS_SELECTED | LVIS_FOCUSED;
         put(list, LVM_SETITEMSTATE, i, &it as *const _ as isize);
         put(list, LVM_ENSUREVISIBLE, i, 0);
+    }
+}
+
+#[cfg(test)]
+mod explicit_tests {
+    use super::*;
+
+    #[test]
+    fn a_bare_launch_and_flags_alone_are_not_explicit() {
+        for args in [&[][..], &["--new-window"][..], &["/n"][..], &["/e"][..], &["/separate,/reuse"][..]] {
+            assert!(!parse_target_args(args.iter().map(|s| s.to_string())).1, "flags alone: {args:?}");
+        }
+    }
+
+    #[test]
+    fn a_named_folder_file_or_select_is_explicit() {
+        for args in [&[r"D:\x"][..], &["C:\\"][..], &["/select,C:\\a\\b"][..], &["/e,D:\\y"][..], &["--select", "b.txt"][..]] {
+            assert!(parse_target_args(args.iter().map(|s| s.to_string())).1, "named: {args:?}");
+        }
     }
 }

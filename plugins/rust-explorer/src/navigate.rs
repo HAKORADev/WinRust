@@ -337,6 +337,35 @@ pub(super) fn tab_open(dir: PathBuf) {
     tab_text(tab, 0, "", true); // insert: the bar repaints with the new tab, the listing stays
 }
 
+/// Remembers the open tabs (their folders and the active one) for the next bare start (patch 2).
+pub(super) fn save_session() {
+    let (dirs, active) = ST.with_borrow(|st| (
+        st.tabs.iter().map(|t| t.dir.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+        st.active,
+    ));
+    places::write_tabs(&dirs, active);
+}
+
+/// The remembered session: (the tab that was active, the other tabs' folders in bar order, its
+/// saved index), or None when nothing was remembered or every folder has vanished since.
+pub(super) fn remembered_session() -> Option<(PathBuf, Vec<PathBuf>, usize)> {
+    let (dirs, active) = places::read_tabs()?;
+    let first = dirs.get(active)?.clone();
+    let others: Vec<PathBuf> = dirs.into_iter().enumerate().filter(|(i, _)| *i != active).map(|(_, d)| d).collect();
+    Some((first, others, active))
+}
+
+/// Puts the remembered tabs (all but the one already opened by the first load) on the bar, in their
+/// saved order; the active index ends on the same tab it was, so the listing stays untouched.
+pub(super) fn open_remembered_tabs(h: HWND, others: &[PathBuf], active: usize) {
+    let mut at = 0usize;
+    for dir in others {
+        let slot = if at < active { at } else { at + 1 };
+        tab_insert(h, slot, dir.clone(), false);
+        at += 1;
+    }
+}
+
 /// Where a dragged tab lands: `slot` is the gap (0..=len) between the tabs before the move.
 pub(super) fn tab_drop_index(from: usize, slot: usize) -> usize {
     if slot > from { slot - 1 } else { slot }

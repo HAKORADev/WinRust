@@ -115,7 +115,12 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
         // and walks up from there to the desktop window: it must accept the drop too
         if desk() { let _ = sh::register_drop(h as _, h as isize); }
         let (start, pick) = if desk() { (sh::desktop_dirs().into_iter().next().unwrap_or_default(), None) } else { window_target() };
+        // A bare start (no folder, file or shell address on the command line) comes back as the
+        // session the last closed window had: the same tabs, the same one active (patch 2).
+        let remembered = if !desk() && pick.is_none() && !explicit_start() && namespace_target().is_none() { remembered_session() } else { None };
+        let start = remembered.as_ref().map_or(start, |(first, ..)| first.clone());
         load(h, start);
+        if let Some((_, others, active)) = remembered { open_remembered_tabs(h, &others, active); }
         // the list is still 0x0 here, so scrolling to the row now is lost: select it once the window is shown and sized
         if let Some(name) = pick { let _ = wm::SELECT.post(h as isize, name); }
         if desk() {

@@ -653,6 +653,7 @@ impl App {
             }
         }
         // подсказка над ячейкой «Подозрительное»: появляется после короткой паузы
+        // (на «Твикерах» — над любой строкой: там обрезается само описание твика)
         let mut want_tip: Option<(String, (i32, i32))> = None;
         if let (Hit::Row(i), Some(lay)) = (hit, &ui.lay) {
             if ui.page == Page::Processes {
@@ -662,6 +663,12 @@ impl App {
                         if !r.tip.is_empty() {
                             want_tip = Some((r.tip.clone(), (x, y)));
                         }
+                    }
+                }
+            } else if ui.page == Page::Boost {
+                if let Some(r) = ui.rows.get(i) {
+                    if !r.tip.is_empty() {
+                        want_tip = Some((r.tip.clone(), (x, y)));
                     }
                 }
             }
