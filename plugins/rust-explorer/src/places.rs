@@ -229,10 +229,14 @@ mod tab_tests {
 
     #[test]
     fn the_tab_session_round_trips() {
-        let s = render_tabs(&[r"D:\Work".into(), r"C:\Users\me\Downloads".into(), "shell:MyComputerFolder".into()], 1);
+        // parse_tabs keeps only folders that exist, so the fixtures have to: two real temp folders and a shell address
+        let (a, b) = (env::temp_dir().join("rust-explorer-tabs-a-2143"), env::temp_dir().join("rust-explorer-tabs-b-2143"));
+        let _ = fs::create_dir_all(&a);
+        let _ = fs::create_dir_all(&b);
+        let s = render_tabs(&[a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned(), "shell:MyComputerFolder".into()], 1);
         let (dirs, active) = parse_tabs(&s).expect("the file has tabs");
-        assert_eq!(dirs[0], PathBuf::from(r"D:\Work"));
-        assert_eq!(dirs[1], PathBuf::from(r"C:\Users\me\Downloads"));
+        assert_eq!(dirs[0], a);
+        assert_eq!(dirs[1], b);
         assert_eq!(dirs[2], PathBuf::from("shell:MyComputerFolder"));
         assert_eq!(active, 1);
     }
