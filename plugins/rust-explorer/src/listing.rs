@@ -637,7 +637,7 @@ fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTime>, mut row
     SEEN_CHANGE.set(seen);
     if !desk() { before_load(same); }
     ABSORB_POLLS.set(0);
-    if !desk() { unsafe { SetWindowTextW(h, w(&address_text(&dir)).as_ptr()) }; }
+    if !desk() { unsafe { SetWindowTextW(h, w(&window_title(&dir)).as_ptr()) }; } // the title names the folder; the address bar keeps the path
     // before the rows change: anything below may repaint the list, and a picture asked for then under the old
     // listing's number was dropped on arrival while its row stayed "asked", blank until Refresh
     reset_thumbs();

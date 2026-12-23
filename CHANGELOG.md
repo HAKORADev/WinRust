@@ -40,9 +40,29 @@ every change of this patch is listed as it lands.
   WinRust's parallel copier remains the stock behavior while the switch is off. The switch is a marker
   file the task manager writes (`C:\ProgramData\winrust-fastcopy.txt`), read once per paste
   (`fastcopy.rs`).
+- **The extract menu is one entry with two rows** (patch 2): right-clicking an archive shows
+  "Extract ▸" with "Extract here" — which now really unpacks straight into the folder, an entry whose
+  name is taken getting " (2)" beside it instead of being overwritten — and "Extract to \"<name>\\\"",
+  the named-folder behavior the old single "Extract here" actually had while claiming otherwise.
+  Several selected archives each land in their own folder. The menu inside a browsed archive grew the
+  same two rows ("here" meaning next to the archive), and the long shell menu lists both entries flat.
+- **Folder windows carry their name, not their path, and the WinRust mark** (patch 2): the title
+  bar, the taskbar button, Alt-Tab and the task manager's expanded rows read "Downloads (WinRust)",
+  "This PC (WinRust)", "Local disk (D:) (WinRust)" — the same name the sidebar gives the drive —
+  instead of the raw path like "C:\Users\me\Downloads". The address bar keeps the full path; only
+  the title got the short name.
 
 ### rs-launcher (the Run box, Win+R)
 
+- **The Run box opens from the first Win+R now** (patch 2): three things made the first press look
+  dead and the second one work. The launcher never answered `WM_FORCE`, fg::force's last-resort
+  self-activation, so an elevated window in front left the card visible but unfocused; it takes the
+  foreground from its own loop now. WM_ACTIVATE's auto-hide could close a card that had just opened
+  while the activation was still landing; a card ignores that hide for 400 ms after an open. And the
+  recent-files existence probes (upstream #1629) ran on the launcher's UI thread, where one
+  spun-down disk or dead network path in the history froze every open — they run on a worker and
+  land as `WM_RECENT` now, and typing `\\server\share` no longer blocks per keystroke (nor does a
+  disconnected mapped drive letter get probed).
 - **A folder row keeps its folder icon** (patch 2): the icon lookup now strips the trailing `\` a
   folder suggestion carries (`C:\Users\`), which the shell answers with nothing or the generic file
   placeholder; the bare path returns the real folder icon. Drive roots (`C:\`) stay untouched.
@@ -112,12 +132,19 @@ every change of this patch is listed as it lands.
 - **The row hover follows the pointer, not the index it used to be** (patch 2): rows change under a
   still mouse (a process exits and the list shifts up), and the old index lit a row the pointer had
   left long ago. After every list refresh the hover is recomputed from where the pointer actually is.
+- **The window and the tray tip say "(WinRust)"** (patch 2): the title was plain "Task Manager" (so
+  taskbar, Alt-Tab and the expanded rows of the task manager itself carried no mark) and the tray tip
+  still read "Task Manager (Rust)". Both match the process name now — and the single-instance lookup,
+  which finds the running window by that same title, was changed with it.
 
 ### rust-settings
 
 - **Pick lists clear their hover when the pointer leaves an item's vertical area** (patch 2): an
   open drop-down used to keep the last item it crossed lit (`it.or(old)`), so a row glowed from far
   away; now only the item under the pointer is lit, everywhere a list opens.
+- **The window title carries the mark** (patch 2): "Settings" is the same title Windows' own
+  Settings shows; the taskbar and Alt-Tab read "Settings (WinRust)" now. The photo viewer's title
+  ("photo.jpg (1/8)  - Photo viewer") ends in "Photo viewer (WinRust)" in both of its shapes.
 
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 

@@ -140,6 +140,7 @@ struct St {
     x: i32,
     y: i32,
     last: Option<Instant>,
+    shown: Option<Instant>, // the card was opened at; WM_ACTIVATE waits SHOW_GRACE before closing on a lost foreground
     caret: bool,
     all: bool, // Ctrl+A: the whole field is selected
     mouse: (i32, i32),
@@ -246,6 +247,11 @@ unsafe fn start_anim(h: HWND) {
 }
 
 const WM_PROGRAMS: u32 = WM_APP + 11;
+const WM_RECENT: u32 = WM_APP + 12; // lParam = Box<Vec<String>> from apply_recent's worker
+
+/// A card that just opened may lose the foreground for a moment while fg::force works (an elevated window in front):
+/// closing at once made the first Win+R look dead while the second one worked. Within the grace it stays.
+const SHOW_GRACE: std::time::Duration = std::time::Duration::from_millis(400);
 static PROGRAMS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
 
 // A slow directory on PATH must never delay opening Run. Reuse the previous list
@@ -283,9 +289,9 @@ unsafe fn show(h: HWND, run: bool) {
         s.pins = pins;
         s.all = false;
         s.run = run;
-        // Run mode opens on the recent history; search opens on the recently opened files
-        (s.results, s.run_src) = if run { run::suggest("", &run::history(), &[]).into_iter().unzip() } else { (recent::paths(), vec![]) };
-        s.recent = !run && !s.results.is_empty();
+        // Run mode opens on the recent history; search opens on the recently opened files — probed on a worker, see WM_RECENT
+        (s.results, s.run_src) = if run { run::suggest("", &run::history(), &[]).into_iter().unzip() } else { (Vec::new(), vec![]) };
+        s.recent = false;
         (s.rename, s.menu) = (None, None);
         if matches!(s.purge, Some(Purge::Confirm { .. })) {
             s.purge = None;
@@ -299,6 +305,7 @@ unsafe fn show(h: HWND, run: bool) {
             (s.height, s.alpha, s.ta, s.slide, s.x, s.y, s.last) = (s.th, 1.0, 1.0, 0.0, x, y, None);
         }
     });
+    st(|s| s.shown = Some(Instant::now()));
     let (w, hgt, slide, alpha) = st(|s| ((W as f32 * s.scale) as i32, s.height as i32, s.slide as i32, s.alpha));
     SetLayeredWindowAttributes(h, 0, (alpha * 255.0).round() as u8, LWA_ALPHA);
     SetWindowPos(h, HWND_TOPMOST, x, y + slide, w, hgt, SWP_SHOWWINDOW);
@@ -306,7 +313,7 @@ unsafe fn show(h: HWND, run: bool) {
     place_ime(h); // before the first keystroke: an IME turned on inside the card must not fall back to (0, 0)
     SetTimer(h, T_CARET, 530, None);
     start_anim(h);
-    if run { refresh_programs(h); }
+    if run { refresh_programs(h) } else { apply_recent(h); } // the recent list is probed off the UI thread (#1629)
 }
 
 unsafe fn hide(h: HWND) {
@@ -446,16 +453,15 @@ unsafe fn apply_results(h: HWND, res: Vec<String>) {
     start_anim(h);
 }
 
-/// Empty query: the files opened most recently, read again so the list is current.
+/// Empty query: the files opened most recently, read again so the list is current. The existence probes run on a
+/// worker thread: one spun-down disk or dead network path in the history froze the card at every open (#1629). The
+/// answer comes back as WM_RECENT.
 unsafe fn apply_recent(h: HWND) {
-    st(|s| {
-        s.results = recent::paths();
-        s.recent = !s.results.is_empty();
-        s.menu = None;
-        (s.top, s.sel, s.sel_f) = (0, 0, 0.0);
-        s.th = target_height(s);
+    let hw = h as isize;
+    std::thread::spawn(move || {
+        let paths = recent::paths();
+        unsafe { PostMessageW(hw as HWND, WM_RECENT, 0, Box::into_raw(Box::new(paths)) as isize) };
     });
-    start_anim(h);
 }
 
 unsafe fn open(h: HWND, reveal: bool) {
@@ -1056,7 +1062,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             0
         }
         WM_ACTIVATE => {
-            if (wp & 0xffff) as u32 == WA_INACTIVE && st(|s| s.ta > 0.0 && !s.busy && !matches!(s.purge, Some(Purge::Scanning(_) | Purge::Working(_)))) {
+            if (wp & 0xffff) as u32 == WA_INACTIVE
+                && st(|s| s.shown.is_none_or(|t| t.elapsed() >= SHOW_GRACE) && s.ta > 0.0 && !s.busy && !matches!(s.purge, Some(Purge::Scanning(_) | Purge::Working(_)))) {
                 hide(h);
             }
             0
@@ -1098,6 +1105,26 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         WM_PURGE => {
             let p = *Box::from_raw(lp as *mut Purge);
             set_purge(h, Some(p));
+            0
+        }
+        msg if msg == winrust_common::fg::WM_FORCE => {
+            // fg::force's last step asks the window's own loop for the foreground; the launcher never answered it, so
+            // an elevated window in front left the card visible but unfocused (typing went to the window below).
+            winrust_common::fg::take_foreground(h);
+            0
+        }
+        WM_RECENT => {
+            let paths = *Box::from_raw(lp as *mut Vec<String>); // from apply_recent's worker
+            if st(|s| s.text.is_empty()) { // the user may have started typing: a late list must not wipe their query's answers
+                st(|s| {
+                    s.results = paths;
+                    s.recent = !s.results.is_empty();
+                    s.menu = None;
+                    (s.top, s.sel, s.sel_f) = (0, 0, 0.0);
+                    s.th = target_height(s);
+                });
+                start_anim(h);
+            }
             0
         }
         WM_KEYDOWN => {

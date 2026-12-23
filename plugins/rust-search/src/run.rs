@@ -48,7 +48,21 @@ pub fn drive_folder(line: &str) -> Option<String> {
     let name = rest[1..].trim();
     if name.is_empty() || name.starts_with(['\\', '/']) { return None; }
     let joined = format!("{d}:\\{name}");
+    if remote_drive(d) { return None; } // a disconnected mapped drive answers after an SMB timeout: not probed while typing (#1629)
     std::path::Path::new(&joined).exists().then_some(joined)
+}
+
+/// `d` names a mapped network drive (GetDriveTypeW's DRIVE_REMOTE). Host tests build without Windows: there nothing is remote.
+#[cfg(windows)]
+fn remote_drive(d: char) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    let root: Vec<u16> = format!("{d}:\\").encode_utf16().chain([0]).collect();
+    unsafe { GetDriveTypeW(root.as_ptr()) == 4 }
+}
+
+#[cfg(not(windows))]
+fn remote_drive(_d: char) -> bool {
+    false
 }
 
 fn has_scheme(line: &str) -> bool {
@@ -348,7 +362,9 @@ pub fn suggest(text: &str, history: &[String], programs: &[String]) -> Vec<(Stri
     }
     if let Some((dir, prefix)) = t.trim_start_matches('"').rsplit_once('\\') {
         let real = expand(&format!("{dir}\\"));
-        if let Ok(rd) = std::fs::read_dir(&real) {
+        // An unreachable \\server share answers only after an SMB timeout: a typed UNC prefix must not freeze the
+        // card for seconds per keystroke (#1629). Local folders answer at once.
+        if !real.starts_with(r"\\") && let Ok(rd) = std::fs::read_dir(&real) {
             let pl = prefix.to_lowercase();
             let mut v: Vec<(bool, String)> = rd
                 .flatten()

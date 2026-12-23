@@ -1077,6 +1077,23 @@ pub fn is_archive(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("7z"))
 }
 
+/// Unpacks each archive's contents straight into `dir` — the real "Extract here", no wrapper folder. An entry whose
+/// name is taken gets " (2)" beside it (zipx renames, it never overwrites). Nothing is cleaned up on cancel: the
+/// files landed among the folder's own, so deleting them could take pre-existing ones with the same names.
+pub fn extract_here(h: isize, archives: Vec<PathBuf>, dir: PathBuf) -> bool {
+    let what = tf!("Распаковка {}", "Extracting {}", ja: "{} を展開中", pt: "Extraindo {}", zh: "正在解压 {}", es: "Extrayendo {}", de: "{} wird entpackt", fr: "Extraction de {}", tr: "{} çıkarılıyor", tw: "正在解壓縮 {}", uk: "Розпакування {}", archives.iter().map(|a| a.file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>().join(", "));
+    spawn(h, what, move |p| {
+        p.total_files.store(archives.len() as u64, Relaxed);
+        for a in &archives {
+            if !p.wait() { return Ok(JobProduct::None); }
+            p.set_current(a);
+            extract_with(a, &dir, p).map_err(|e| format!("{}: {e}", a.display()))?;
+            p.files.fetch_add(1, Relaxed);
+        }
+        Ok(JobProduct::Invalidate)
+    })
+}
+
 /// Unpacks each archive into a new folder named after it, next to it.
 pub fn extract(h: isize, archives: Vec<PathBuf>, dir: PathBuf) -> bool {
     let what = tf!("Распаковка {}", "Extracting {}", ja: "{} を展開中", pt: "Extraindo {}", zh: "正在解压 {}", es: "Extrayendo {}", de: "{} wird entpackt", fr: "Extraction de {}", tr: "{} çıkarılıyor", tw: "正在解壓縮 {}", uk: "Розпакування {}", archives.iter().map(|a| a.file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>().join(", "));

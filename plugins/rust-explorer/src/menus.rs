@@ -15,21 +15,27 @@ pub(super) fn new_menu(h: HWND, at: Option<POINT>) {
 
 /// The menu for rows inside a zip. They are no shell items, so this is a small menu of our own.
 pub(super) fn zip_menu(h: HWND, paths: &[PathBuf]) {
+    let Some((arc, names)) = zip_names(paths) else { return };
     let id = unsafe {
         let m = CreatePopupMenu();
         let items = [
             (1usize, t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开", es: "Abrir", de: "Öffnen", fr: "Ouvrir", tr: "Aç", tw: "開啟", ko: "열기", uk: "Відкрити")),
             (2, t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copia", de: "Kopieren", fr: "Copie", tr: "Kopyala", tw: "複製", uk: "Копіювати")),
-            (3, t!("Извлечь сюда", "Extract here", ja: "ここに展開", pt: "Extrair aqui", zh: "解压到此处", es: "Extraer aquí", de: "Hier entpacken", fr: "Extraire ici", tr: "Buraya çıkar", tw: "解壓縮至此處", uk: "Розпакувати сюди")),
         ];
         for (i, lbl) in items { AppendMenuW(m, MF_STRING, i, w(lbl).as_ptr()); }
+        // Extract ▸ here / to "<name>\": the old single "Extract here" actually unpacked into a new folder named
+        // after the archive, whatever its label said
+        let sub = CreatePopupMenu();
+        AppendMenuW(sub, MF_STRING, 3, w(extract_here_label()).as_ptr());
+        let name = arc.file_stem().unwrap_or_default().to_string_lossy();
+        AppendMenuW(sub, MF_STRING, 4, w(&tf!("Извлечь в «{name}\\»", "Extract to \"{name}\\\"", ja: "「{name}\\」に展開", pt: "Extrair para \"{name}\\\"", zh: "解压到“{name}\\”", es: "Extraer en \"{name}\\\"", de: "Extrahieren nach \"{name}\\\"", fr: "Extraire vers \"{name}\\\"", tr: "\"{name}\\\" içine çıkar", tw: "解壓縮到「{name}\\」", uk: "Розпакувати в «{name}\\»")).as_ptr());
+        AppendMenuW(m, MF_POPUP | MF_STRING, sub as usize, w(extract_label()).as_ptr());
         let mut pt: POINT = std::mem::zeroed();
         GetCursorPos(&mut pt);
         let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, ptr::null());
         DestroyMenu(m);
         id
     };
-    let Some((arc, names)) = zip_names(paths) else { return };
     match id {
         1 => if let [p] = paths {
             let is_dir = ST.with_borrow(|st| st.rows.iter().any(|r| r.dir && st.dir.join(&r.name) == *p));
@@ -40,6 +46,11 @@ pub(super) fn zip_menu(h: HWND, paths: &[PathBuf]) {
             Err(e) => warn(h, &e),
         },
         3 => {
+            // next to the archive, straight into its folder: the real "Extract here"
+            let Some(parent) = arc.parent().map(Path::to_path_buf) else { return };
+            jobs::extract_names(h as isize, arc, names, parent);
+        }
+        4 => {
             // next to the archive, in a new folder named after it
             let (Some(parent), Some(stem)) = (arc.parent(), arc.file_stem()) else { return };
             let out = jobs::free_name(parent, &stem.to_string_lossy(), true);
@@ -173,6 +184,23 @@ pub(super) fn calc_size_label() -> &'static str { t!("Вычислить раз�
 
 pub(super) fn calc_all_sizes_label() -> &'static str { t!("Вычислить размеры папок", "Calculate folder sizes", ja: "フォルダーのサイズを計算", pt: "Calcular tamanhos das pastas", zh: "计算文件夹大小", es: "Calcular tamaños de carpetas", de: "Ordnergrößen berechnen", fr: "Calculer la taille des dossiers", tr: "Klasör boyutlarını hesapla", tw: "計算資料夾大小", ko: "폴더 크기 계산", uk: "Обчислити розміри тек") }
 
+/// The "Extract" menu: its two rows are "Extract here" (straight into the folder) and `extract_to_name` (a folder
+/// named after the archive). The old single "Extract here" always made that folder, whatever its label said.
+pub(super) fn extract_label() -> &'static str { t!("Извлечь", "Extract", ja: "展開", pt: "Extrair", zh: "解压", es: "Extraer", de: "Extrahieren", fr: "Extraire", tr: "Çıkart", tw: "解壓縮", uk: "Розпакувати") }
+
+pub(super) fn extract_here_label() -> &'static str { t!("Извлечь сюда", "Extract here", ja: "ここに展開", pt: "Extrair aqui", zh: "解压到此处", es: "Extraer aquí", de: "Hier entpacken", fr: "Extraire ici", tr: "Buraya çıkar", tw: "解壓縮至此處", uk: "Розпакувати сюди") }
+
+/// `Extract to "<name>\"` for one archive; several archives each land in their own new folder.
+fn extract_to_name(paths: &[PathBuf]) -> String {
+    match paths {
+        [p] => {
+            let name = p.file_stem().unwrap_or_default().to_string_lossy();
+            tf!("Извлечь в «{name}\\»", "Extract to \"{name}\\\"", ja: "「{name}\\」に展開", pt: "Extrair para \"{name}\\\"", zh: "解压到“{name}\\”", es: "Extraer en \"{name}\\\"", de: "Extrahieren nach \"{name}\\\"", fr: "Extraire vers \"{name}\\\"", tr: "\"{name}\\\" içine çıkar", tw: "解壓縮到「{name}\\」", uk: "Розпакувати в «{name}\\»")
+        }
+        _ => t!("Извлечь в отдельные папки", "Extract to separate folders", ja: "それぞれのフォルダーに展開", pt: "Extrair para pastas separadas", zh: "解压到各自文件夹", es: "Extraer a carpetas separadas", de: "In separate Ordner extrahieren", fr: "Extraire vers des dossiers séparés", tr: "Ayrı klasörlere çıkar", tw: "解壓縮到個別資料夾", uk: "Розпакувати в окремі теки").to_string(),
+    }
+}
+
 /// The short menu for the selection: WinRust's own, so it shows at once. `extra` = the items the long menu has on top,
 /// their labels are reused here. Returns `(picked_id, share_entries)` (id 0: none).
 pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<POINT>) -> (u32, Vec<share::ShareEntry>) {
@@ -200,7 +228,12 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: 
         reuse(MENU_RENAME, "\u{E8AC}");
         add(MENU_DELETE, "\u{E74D}", t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除", uk: "Видалити"));
         menu::sep(m);
-        reuse(MENU_EXTRACT, "\u{E896}");
+        if let (Some(l1), Some(l2)) = (extra.iter().find(|e| e.0 == MENU_EXTRACT_HERE), extra.iter().find(|e| e.0 == MENU_EXTRACT_TO)) {
+            let sub = CreatePopupMenu();
+            menu::item(sub, MENU_EXTRACT_HERE as usize, "\u{E896}", l1.1, false);
+            menu::item(sub, MENU_EXTRACT_TO as usize, "\u{E838}", l2.1, false);
+            menu::submenu(m, "\u{E896}", extract_label(), sub);
+        }
         reuse(MENU_ZIP, "\u{E8B7}");
         reuse(if extra.iter().any(|e| e.0 == MENU_TERM) { MENU_TERM } else { MENU_CMD }, "\u{E756}");
         reuse(MENU_CODE, "\u{E943}");
@@ -231,8 +264,11 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
     } else {
         extra.retain(|(id, _)| *id != MENU_CMD);
     }
+    let extract_to;
     if paths.iter().all(|p| p.is_file() && jobs::is_archive(p)) {
-        extra.insert(0, (MENU_EXTRACT, t!("Извлечь сюда", "Extract here", ja: "ここに展開", pt: "Extrair aqui", zh: "解压到此处", es: "Extraer aquí", de: "Hier entpacken", fr: "Extraire ici", tr: "Buraya çıkar", tw: "解壓縮至此處", uk: "Розпакувати сюди")));
+        extra.insert(0, (MENU_EXTRACT_HERE, extract_here_label()));
+        extract_to = extract_to_name(paths);
+        extra.insert(1, (MENU_EXTRACT_TO, &extract_to));
     }
     // the shell menu has no Rename here (it needs the shell's own folder view to answer it): the same edit box as F2
     if paths.len() == 1 { extra.push((MENU_RENAME, t!("Переименовать", "Rename", ja: "名前の変更", pt: "Renomear", zh: "重命名", es: "Cambiar nombre", de: "Umbenennen", fr: "Renommer", tr: "Yeniden adlandır", tw: "重新命名", ko: "이름 바꾸기", uk: "Перейменувати"))); }
@@ -310,7 +346,8 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
             let dest = jobs::free_name(dir, &format!("{base}.zip"), false);
             jobs::zip(h as isize, paths.to_vec(), dest);
         }
-        Ok(sh::MenuChoice::Custom(MENU_EXTRACT)) => _ = jobs::extract(h as isize, paths.to_vec(), dir.to_path_buf()),
+        Ok(sh::MenuChoice::Custom(MENU_EXTRACT_HERE)) => _ = jobs::extract_here(h as isize, paths.to_vec(), dir.to_path_buf()),
+        Ok(sh::MenuChoice::Custom(MENU_EXTRACT_TO)) => _ = jobs::extract(h as isize, paths.to_vec(), dir.to_path_buf()),
         Ok(sh::MenuChoice::Dismissed) | Err(_) if desk() => {} // keep the desktop selection when no command ran
         _ => reload(h),
     }

@@ -219,6 +219,22 @@ pub(super) fn address_text(path: &Path) -> String {
     if this_pc(path) { pc_label().into() } else { path.to_string_lossy().into_owned() }
 }
 
+/// The window title of a folder window: the folder's display name (as Explorer shows it) plus the WinRust mark, so
+/// the taskbar, Alt-Tab and the task manager read "thing name (WinRust)" like the process rows do. The address bar
+/// keeps the full path (address_text); only the title gets the short name.
+pub(super) fn window_title(path: &Path) -> String {
+    let name = if this_pc(path) {
+        pc_label().to_string()
+    } else {
+        let raw = path.to_string_lossy();
+        // a drive root reads like the sidebar does ("Local disk (C:)"); the rest by its last name
+        super::ui::drive_info(&raw).map(|(t, ..)| t)
+            .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| raw.into_owned())
+    };
+    format!("{name} (WinRust)")
+}
+
 pub(super) fn window_target() -> (PathBuf, Option<String>) {
     if namespace_target().as_deref().is_some_and(is_this_pc_address) { (THIS_PC.into(), None) } else { start_target() }
 }
@@ -358,11 +374,9 @@ pub(super) fn remembered_session() -> Option<(PathBuf, Vec<PathBuf>, usize)> {
 /// Puts the remembered tabs (all but the one already opened by the first load) on the bar, in their
 /// saved order; the active index ends on the same tab it was, so the listing stays untouched.
 pub(super) fn open_remembered_tabs(h: HWND, others: &[PathBuf], active: usize) {
-    let mut at = 0usize;
-    for dir in others {
+    for (at, dir) in others.iter().enumerate() {
         let slot = if at < active { at } else { at + 1 };
         tab_insert(h, slot, dir.clone(), false);
-        at += 1;
     }
 }
 

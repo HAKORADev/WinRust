@@ -92,7 +92,7 @@ fn bring_running_forward(hidden: bool) -> bool {
         if hidden {
             return true; // автозагрузка, а диспетчер уже открыт: второй значок в трее не нужен
         }
-        let title = w(t!("Диспетчер задач", "Task Manager", ja: "タスク マネージャー", pt: "Gerenciador de Tarefas", zh: "任务管理器", es: "Administrador de tareas", de: "Task-Manager", fr: "Gestionnaire des tâches", tr: "Görev Yöneticisi", tw: "工作管理員", uk: "Диспетчер завдань"));
+        let title = w(t!("Диспетчер задач (WinRust)", "Task Manager (WinRust)", ja: "タスク マネージャー (WinRust)", pt: "Gerenciador de Tarefas (WinRust)", zh: "任务管理器（WinRust）", es: "Administrador de tareas (WinRust)", de: "Task-Manager (WinRust)", fr: "Gestionnaire des tâches (WinRust)", tr: "Görev Yöneticisi (WinRust)", tw: "工作管理員 (WinRust)", uk: "Диспетчер завдань (WinRust)"));
         let h = FindWindowW(w("NativeWindowsGuiWindow").as_ptr(), title.as_ptr());
         if h.is_null() {
             return false; // окна не нашли (у первой копии другой язык): лучше второе окно, чем никакого
@@ -139,7 +139,7 @@ fn main() {
     // Только один экземпляр: второй запуск (Ctrl+Shift+Esc, ярлык, «Параметры» → автозагрузка) поднимает уже
     // открытое окно. Из автозагрузки — молча выходим, чтобы вход в систему не открывал окно сам.
     // Мьютекс берём после перезапуска с правами администратора: иначе его держал бы промежуточный процесс.
-    let title = t!("Диспетчер задач", "Task Manager", ja: "タスク マネージャー", pt: "Gerenciador de Tarefas", zh: "任务管理器", es: "Administrador de tareas", de: "Task-Manager", fr: "Gestionnaire des tâches", tr: "Görev Yöneticisi", tw: "工作管理員", uk: "Диспетчер завдань");
+    let title = t!("Диспетчер задач (WinRust)", "Task Manager (WinRust)", ja: "タスク マネージャー (WinRust)", pt: "Gerenciador de Tarefas (WinRust)", zh: "任务管理器（WinRust）", es: "Administrador de tareas (WinRust)", de: "Task-Manager (WinRust)", fr: "Gestionnaire des tâches (WinRust)", tr: "Görev Yöneticisi (WinRust)", tw: "工作管理員 (WinRust)", uk: "Диспетчер завдань (WinRust)");
     if !single::claim() {
         if !args.iter().any(|a| a == "--tray") && !tray_flag.exists() {
             single::activate_existing(title);
@@ -223,7 +223,7 @@ fn main() {
     #[allow(deprecated)]
     nwg::Timer::builder().parent(&win).interval(1000).stopped(false).build(&mut timer).unwrap();
     let mut tray = nwg::TrayNotification::default();
-    nwg::TrayNotification::builder().parent(&win).icon(Some(&tray_icon)).tip(Some(t!("Диспетчер задач (Rust)", "Task Manager (Rust)", ja: "タスク マネージャー (Rust)", pt: "Gerenciador de Tarefas (Rust)", zh: "任务管理器（Rust）", es: "Administrador de tareas (Rust)", de: "Task-Manager (Rust)", fr: "Gestionnaire des tâches (Rust)", tr: "Görev Yöneticisi (Rust)", tw: "工作管理員（Rust）", uk: "Диспетчер завдань (Rust)"))).build(&mut tray).unwrap();
+    nwg::TrayNotification::builder().parent(&win).icon(Some(&tray_icon)).tip(Some(t!("Диспетчер задач (WinRust)", "Task Manager (WinRust)", ja: "タスク マネージャー (WinRust)", pt: "Gerenciador de Tarefas (WinRust)", zh: "任务管理器（WinRust）", es: "Administrador de tareas (WinRust)", de: "Task-Manager (WinRust)", fr: "Gestionnaire des tâches (WinRust)", tr: "Görev Yöneticisi (WinRust)", tw: "工作管理員 (WinRust)", uk: "Диспетчер завдань (WinRust)"))).build(&mut tray).unwrap();
 
     let ui = Ui {
         page,

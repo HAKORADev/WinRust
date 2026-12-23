@@ -190,7 +190,8 @@ const DAY: i64 = 864_000_000_000; // FILETIME ticks per day
 static THUMBS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // thumbnail view: big icons instead of the details columns
 
 const MENU_ZIP: u32 = 0x9001;
-const MENU_EXTRACT: u32 = 0x9002;
+const MENU_EXTRACT_HERE: u32 = 0x901C;
+const MENU_EXTRACT_TO: u32 = 0x901D;
 const MENU_PIN: u32 = 0x9003;
 const MENU_RENAME: u32 = 0x9004;
 const MENU_CMD: u32 = 0x9005;

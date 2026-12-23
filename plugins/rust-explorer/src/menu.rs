@@ -167,7 +167,8 @@ pub unsafe fn init_shell_popup(m: HMENU) {
             msaa_sig: 0xAA0D_F00D, msaa_len: label.len() as u32 - 1, msaa_text: label.as_ptr(), label,
             glyph: match mi.wID {
                 crate::MENU_ZIP => "\u{E8B7}",
-                crate::MENU_EXTRACT => "\u{E896}",
+                crate::MENU_EXTRACT_HERE => "\u{E896}",
+                crate::MENU_EXTRACT_TO => "\u{E838}",
                 crate::MENU_PIN => "\u{E718}",
                 crate::MENU_RENAME => "\u{E8AC}",
                 crate::MENU_CMD | crate::MENU_TERM => "\u{E756}",
