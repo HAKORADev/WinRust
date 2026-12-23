@@ -32,7 +32,7 @@ const RELOAD: i32 = 4;
 const SEARCH: i32 = 5;
 const VIEW: i32 = 6;
 const PLUS: i32 = 7;
-const MORE: i32 = 8; // the folder menu
+const MORE: i32 = 8; // the toolbar's 3-dots: the four view switches (See more)
 const NEW: i32 = 9; // the New button with its drop-down
 const SCOPE: i32 = 20; // search scope chip inside the address pill
 const SIDE: i32 = 16; // the details pane on / off
@@ -2217,7 +2217,7 @@ fn tip_text(k: i32) -> &'static str {
         NEW => new_label(),
         SEARCH => t!("Поиск", "Search", ja: "検索", pt: "Pesquisar", zh: "搜索", es: "Buscar", de: "Suchen", fr: "Rechercher", tr: "Ara", tw: "搜尋", uk: "Пошук"),
         VIEW => viewmode::title(),
-        MORE => t!("Меню папки", "Folder menu", ja: "フォルダー メニュー", pt: "Menu da pasta", zh: "文件夹菜单", es: "Menú de carpeta", de: "Ordner-Menü", fr: "Menu du dossier", tr: "Klasör menüsü", tw: "資料夾功能表", uk: "Меню теки"),
+        MORE => t!("Ещё", "See more", ja: "その他", pt: "Ver mais", zh: "查看更多", es: "Ver más", de: "Mehr anzeigen", fr: "Afficher plus", tr: "Daha fazla göster", tw: "查看更多", ko: "더 보기", uk: "Більше"),
         SCOPE => t!("Область поиска (нажмите для смены)", "Search scope (click to switch)", ja: "検索範囲（クリックして切替）", pt: "Escopo da pesquisa (clique para alternar)", zh: "搜索范围（点击切换）", es: "Ámbito de búsqueda (clic para cambiar)", de: "Suchbereich (Klick zum Wechseln)", fr: "Portée de recherche (cliquer pour changer)", tr: "Arama kapsamı (değiştirmek için tıkla)", tw: "搜尋範圍（點擊切換）", ko: "검색 범위 (클릭하여 전환)", uk: "Область пошуку (натисніть для зміни)"),
         SIDE => t!("Панель сведений", "Details pane", ja: "詳細ウィンドウ", pt: "Painel de detalhes", zh: "详细信息窗格", es: "Panel de detalles", de: "Detailbereich", fr: "Volet Détails", tr: "Ayrıntılar bölmesi", tw: "詳細資料窗格", ko: "세부 정보 창", uk: "Панель відомостей"),
         PLUS => t!("Новая вкладка", "New tab", ja: "新しいタブ", pt: "Nova guia", zh: "新建标签页", es: "Nueva pestaña", de: "Neuer Tab", fr: "Nouvel onglet", tr: "Yeni sekme", tw: "新增分頁", uk: "Нова вкладка"),
@@ -2823,14 +2823,17 @@ fn drive_inventory() -> Vec<Drive> {
             // Do not query a network share's metadata: an unavailable share can stall the UI.
             let mut label = [0u16; 64];
             let mut cap = None;
-            if icon != SIID_DRIVENET && GetVolumeInformationW(path.as_ptr(), label.as_mut_ptr(), label.len() as u32,
-                ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), 0) != 0
-            {
+            let vol_ok = icon != SIID_DRIVENET && GetVolumeInformationW(path.as_ptr(), label.as_mut_ptr(), label.len() as u32,
+                ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), 0) != 0;
+            if vol_ok {
                 let (mut free, mut total) = (0u64, 0u64);
                 if GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, ptr::null_mut()) != 0 && total > 0 {
                     cap = Some((free, total));
                 }
             }
+            // an optical drive with no medium in it answers GetVolumeInformation with "not ready": pure filler
+            // until a disc goes in, and "Hide empty optical drives" leaves it out of This PC and the pane (patch 2)
+            if empty_optical_hidden() && icon == SIID_DRIVECD && !vol_ok { continue; }
             let mut label = wstr(label.as_ptr());
             if icon == SIID_DRIVENET {
                 // the local redirector's table, not the server: a dead share answers at once (#1109)
@@ -3120,6 +3123,24 @@ pub fn mapdrive_hidden() -> bool { mapdrive_hidden_marker().exists() }
 /// Hides or brings back the pane's "Map network drive…" row (patch 1).
 pub(super) fn set_mapdrive_hidden(hide: bool) {
     let m = mapdrive_hidden_marker();
+    if hide {
+        if let Some(d) = m.parent() { let _ = fs::create_dir_all(d); }
+        let _ = fs::write(&m, "");
+    } else {
+        let _ = fs::remove_file(&m);
+    }
+    nav_refresh();
+}
+
+/// The empty optical drive is pure filler in This PC and the pane until a disc goes in ("Hide empty optical
+/// drives" in This PC's own menu): %APPDATA%\rust-explorer\empty-optical-hidden.txt.
+fn empty_optical_marker() -> PathBuf { places::nav_file().with_file_name("empty-optical-hidden") }
+
+pub fn empty_optical_hidden() -> bool { empty_optical_marker().exists() }
+
+/// Hides or brings back drives with no medium in them (patch 2): the drive list is read again right away.
+pub(super) fn set_empty_optical_hidden(hide: bool) {
+    let m = empty_optical_marker();
     if hide {
         if let Some(d) = m.parent() { let _ = fs::create_dir_all(d); }
         let _ = fs::write(&m, "");
@@ -3702,7 +3723,7 @@ mod tip_tests {
         assert_eq!(tip_text(SEARCH), "Поиск");
         assert_eq!(tip_text(VIEW), "Просмотр");
         assert_eq!(tip_text(SIDE), "Панель сведений");
-        assert_eq!(tip_text(MORE), "Меню папки");
+        assert_eq!(tip_text(MORE), "Ещё");
         assert_eq!(tip_text(PLUS), "Новая вкладка");
         assert_eq!(tip_text(CMD), "Вырезать");
         assert_eq!(tip_text(CMD + 1), "Копировать");

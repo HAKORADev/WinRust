@@ -51,6 +51,21 @@ every change of this patch is listed as it lands.
   "This PC (WinRust)", "Local disk (D:) (WinRust)" — the same name the sidebar gives the drive —
   instead of the raw path like "C:\Users\me\Downloads". The address bar keeps the full path; only
   the title got the short name.
+- **A device that goes away empties the view instead of leaving a ghost list** (patch 2): the
+  device-change signal already rebuilt This PC and the sidebar, but a folder opened on the phone or
+  camera kept showing its last rows for good — the folder poller skips portable paths on purpose and
+  a load that cannot enumerate anything left the old list standing. Now the debounced device change
+  reloads a portable folder too, and a load whose device is gone reads as an empty folder (the tab
+  that was kept for it does the same when it is opened again).
+- **"Hide empty optical drives"** (patch 2): This PC's own menu (right-click the empty space in
+  This PC) gains the switch. On, a CD/DVD drive with no medium in it — the one Windows marks "no
+  media", here a `GetVolumeInformation` that answers "not ready" — disappears from This PC and from
+  the sidebar's This PC group until a disc goes in; the device-change signal brings it back the
+  moment Windows sees media. Off (the default) keeps the filler row like Explorer does.
+- **The 3-dots button on the toolbar is its own menu now** (patch 2): it carries the four view
+  switches — "Preview on hover", "Hidden items", "Navigation pane" and the "'Map network drive'
+  row" switch — while the folder's own menu (right-click on empty space) no longer repeats them.
+  The button's tooltip reads "See more" to match what it opens.
 
 ### rs-launcher (the Run box, Win+R)
 

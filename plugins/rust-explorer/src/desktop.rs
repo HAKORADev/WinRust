@@ -212,13 +212,49 @@ pub(super) fn set_icons_hidden(hide: bool) {
     }
 }
 
+/// The four switches the toolbar's 3-dots menu owns since patch 2; the folder menu no longer carries them.
+pub(super) fn preview_hover_label() -> &'static str { t!("Предпросмотр при наведении", "Preview on hover", ja: "ポイントしてプレビュー", pt: "Pré-visualizar ao passar o mouse", zh: "悬停预览", es: "Vista previa al pasar el ratón", de: "Vorschau beim Zeigen", fr: "Aperçu au survol", tr: "Üzerine gelince önizle", tw: "游標懸停預覽", uk: "Попередній перегляд при наведенні") }
+
+pub(super) fn hidden_items_label() -> &'static str { t!("Скрытые элементы", "Hidden items", ja: "隠しファイル", pt: "Itens ocultos", zh: "隐藏的项目", es: "Elementos ocultos", de: "Ausgeblendete Elemente", fr: "Éléments masqués", tr: "Gizli öğeler", tw: "隱藏的項目", uk: "Приховані елементи") }
+
+pub(super) fn nav_pane_label() -> &'static str { t!("Панель переходов", "Navigation pane", ja: "ナビゲーション ウィンドウ", pt: "Painel de navegação", zh: "导航窗格", es: "Panel de navegación", de: "Navigationsbereich", fr: "Volet de navigation", tr: "Gezinti bölmesi", tw: "瀏覽窗格", ko: "탐색 창", uk: "Панель переходів") }
+
+pub(super) fn mapdrive_row_label() -> &'static str { t!("Строка «Подключить сетевой диск»", "'Map network drive' row", ja: "「ネットワーク ドライブの割り当て」行", pt: "Linha 'Mapear unidade de rede'", zh: "“映射网络驱动器”行", es: "Fila «Conectar a unidad de red»", de: "Zeile „Netzlaufwerk verbinden“", fr: "Ligne « Connecter un lecteur réseau »", tr: "'Sürücü eşleştir' satırı", tw: "「連線網路磁碟機」列", ko: "'네트워크 드라이브 연결' 행", uk: "Рядок «Підключити мережевий диск»") }
+
+/// The toolbar's 3-dots menu: the four view switches on their own (patch 2), no longer a copy of the folder's menu.
+#[allow(unsafe_op_in_unsafe_fn)]
+pub(super) unsafe fn dots_menu(h: HWND, at: Option<POINT>) {
+    unsafe {
+        let m = CreatePopupMenu();
+        menu::item(m, 15, "\u{E91B}", preview_hover_label(), !preview::off_marker().exists());
+        menu::item(m, 16, "\u{E7B3}", hidden_items_label(), SHOW_HIDDEN.load(Relaxed)); // the same switch as Ctrl+H
+        menu::item(m, 49, "\u{E7009}", nav_pane_label(), !ui::nav_hidden());
+        menu::item(m, 12, "\u{E710}", mapdrive_row_label(), !ui::mapdrive_hidden());
+        let id = menu::track_at(h, m, at);
+        match id {
+            15 => flip_marker(&preview::off_marker()),
+            16 => { SHOW_HIDDEN.fetch_xor(true, Relaxed); }
+            49 => { ui::set_nav_hidden(!ui::nav_hidden()); return; }
+            12 => ui::set_mapdrive_hidden(!ui::mapdrive_hidden()), // nav_refresh inside; the reload below is harmless
+            _ => return,
+        }
+        reload(h);
+    }
+}
+
 /// Right click on empty space: the folder's own menu.
 #[allow(unsafe_op_in_unsafe_fn)]
 pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
     if this_pc(&cur_dir()) {
         let menu = CreatePopupMenu();
         menu::item(menu, 1, "\u{E72C}", t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新", es: "Actualizar", de: "Aktualisieren", fr: "Actualiser", tr: "Yenile", tw: "重新整理", uk: "Оновити"), false);
-        if menu::track(h, menu) == 1 { ui::nav_refresh(); reload(h); }
+        menu::item(menu, 55, "\u{EDA2}", t!("Скрывать пустой дисковод", "Hide empty optical drives", ja: "空の光学ドライブを隠す", pt: "Ocultar unidades óticas vazias", zh: "隐藏空的光驱", es: "Ocultar unidades ópticas vacías", de: "Leere optische Laufwerke ausblenden", fr: "Masquer les lecteurs optiques vides", tr: "Boş optik sürücüleri gizle", tw: "隱藏空白光碟機", uk: "Ховати порожній дисковод"), ui::empty_optical_hidden());
+        let id = menu::track(h, menu);
+        match id {
+            1 => { ui::nav_refresh(); reload(h); }
+            55 => { ui::set_empty_optical_hidden(!ui::empty_optical_hidden()); reload(h); } // nav_refresh inside; the list reads the fresh drive cache
+            _ => {}
+        }
         return;
     }
     let m = CreatePopupMenu();
@@ -267,12 +303,6 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
             menu::submenu(m, "\u{E890}", viewmode::title(), views);
         }
         menu::submenu(m, "\u{E8CB}", t!("Сортировка", "Sort by", ja: "並べ替え", pt: "Classificar por", zh: "排序方式", es: "Ordenar por", de: "Sortieren nach", fr: "Trier par", tr: "Sırala", tw: "排序方式", uk: "Сортування"), sort);
-        menu::item(m, 15, "\u{E91B}", t!("Предпросмотр при наведении", "Preview on hover", ja: "ポイントしてプレビュー", pt: "Pré-visualizar ao passar o mouse", zh: "悬停预览", es: "Vista previa al pasar el ratón", de: "Vorschau beim Zeigen", fr: "Aperçu au survol", tr: "Üzerine gelince önizle", tw: "游標懸停預覽", uk: "Попередній перегляд при наведенні"), !preview::off_marker().exists());
-        // the same switch as Ctrl+H, here because nobody finds the shortcut (#264)
-        menu::item(m, 16, "\u{E7B3}", t!("Скрытые элементы", "Hidden items", ja: "隠しファイル", pt: "Itens ocultos", zh: "隐藏的项目", es: "Elementos ocultos", de: "Ausgeblendete Elemente", fr: "Éléments masqués", tr: "Gizli öğeler", tw: "隱藏的項目", uk: "Приховані елементи"), SHOW_HIDDEN.load(Relaxed));
-        // patch 1: the left pane and its "Map network drive" row can go away entirely, like Explorer's navigation pane
-        menu::item(m, 49, "\u{E7009}", t!("Панель переходов", "Navigation pane", ja: "ナビゲーション ウィンドウ", pt: "Painel de navegação", zh: "导航窗格", es: "Panel de navegación", de: "Navigationsbereich", fr: "Volet de navigation", tr: "Gezinti bölmesi", tw: "瀏覽窗格", ko: "탐색 창"), !ui::nav_hidden());
-        menu::item(m, 12, "\u{E710}", t!("Строка «Подключить сетевой диск»", "'Map network drive' row", ja: "「ネットワーク ドライブの割り当て」行", pt: "Linha 'Mapear unidade de rede'", zh: "“映射网络驱动器”行", es: "Fila «Conectar a unidad de red»", de: "Zeile „Netzlaufwerk verbinden“", fr: "Ligne « Connecter un lecteur réseau »", tr: "'Sürücü eşleştir' satırı", tw: "「連線網路磁碟機」列", ko: "'네트워크 드라이브 연결' 행"), !ui::mapdrive_hidden());
         menu::item(m, 13, "\u{E81C}", t!("Группировать по дате", "Group by date", ja: "日付でグループ化", pt: "Agrupar por data", zh: "按日期分组", es: "Agrupar por fecha", de: "Nach Datum gruppieren", fr: "Grouper par date", tr: "Tarihe göre grupla", tw: "依日期分組", uk: "Групувати за датою"), group_on(&cur_dir()));
         menu::item(m, 32, "\u{E737}", t!("Все папки в одном окне", "All folders in one window", ja: "すべてのフォルダーを 1 つのウィンドウで", pt: "Todas as pastas em uma janela", zh: "所有文件夹使用同一窗口", es: "Todas las carpetas en una ventana", de: "Alle Ordner in einem Fenster", fr: "Tous les dossiers dans une seule fenêtre", tr: "Tüm klasörler tek pencerede", tw: "所有資料夾使用同一視窗", uk: "Усі теки в одному вікні"), single_marker().exists());
         menu::item(m, 47, "\u{E9D9}", t!("Автовычисление размеров папок", "Auto-calculate folder sizes", ja: "フォルダーサイズを自動計算", pt: "Calcular tamanho das pastas automaticamente", zh: "自动计算文件夹大小", es: "Calcular tamaño de carpetas automáticamente", de: "Ordnergrößen automatisch berechnen", fr: "Calculer automatiquement la taille des dossiers", tr: "Klasör boyutlarını otomatik hesapla", tw: "自動計算資料夾大小", ko: "폴더 크기 자동 계산", uk: "Автоматично обчислювати розміри тек", cs: "Automaticky počítat velikost složek"), auto_sizes_marker().exists());

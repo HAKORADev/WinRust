@@ -621,7 +621,12 @@ pub(super) fn load(h: HWND, dir: PathBuf) {
         let on = if this_pc(&dir) && !ui::searching() { !pc_details_marker().exists() } else { THUMBS.load(Relaxed) };
         ST.with_borrow_mut(|st| st.thumbs = on);
     }
-    let Some(rows) = rows_of(&dir) else { return };
+    let rows = match rows_of(&dir) {
+        Some(r) => r,
+        // the device went away while it was on screen (or the tab was kept for it): the view empties, like Explorer's (patch 2)
+        None if sh::is_portable(&dir) => Vec::new(),
+        None => return,
+    };
     load_rows(h, dir, seen, rows);
 }
 

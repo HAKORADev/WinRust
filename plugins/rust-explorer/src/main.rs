@@ -675,6 +675,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 jobs::clear_seek_cache();
                 ui::nav_refresh();
                 if showing_drives() { reload(h); }
+                // a device came or went while its folder was open: the view follows it too (patch 2), not only This PC
+                else if sh::is_portable(&cur_dir()) { reload(h); }
                 0
             }
             WM_DESKCHANGED => { SetTimer(h, 8, 300, None); 0 } // debounce

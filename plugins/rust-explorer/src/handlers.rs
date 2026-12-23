@@ -184,7 +184,7 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 });
             }
             20 => { if let Some(p) = ui::nav_path(lp as usize) { if is_bin(&p) { activate(h, p, true); } else { open_path(h, p); } } } // a folder in the left pane
-            23 => bg_menu(h, None), // the folder menu: a long list leaves no empty spot to right-click (#320)
+            23 => dots_menu(h, None), // the toolbar's 3-dots: the four view switches (patch 2), no longer the folder menu's copy
             24 => new_menu(h, ui::new_menu_anchor()), // the New button's drop-down
             25 => crate::finding::scope_drop_down(h), // the scope chip's drop-down (patch 2): folder, this disk, every disk, all
             26 => details::toggle(h), // the toolbar's details pane button
