@@ -221,6 +221,18 @@ const PLUGINS: &[Plugin] = &[
         glyph: "\u{EA18}", // shield
     },
     Plugin {
+        name: "svckill",
+        title: Tr("Отключить лишние службы", "Services debloater", "不要なサービスを無効化", "Desativar serviços desnecessários", "关闭多余服务"),
+        group: CLEANUP,
+        desc: Tr("Выключает службы из списка: устаревшие помощники, оптимизацию доставки, печать и уведомления принтеров, поиск Windows и SysMain, теневые копии, виртуальные диски управления дисками и фоновый обновлятор Edge. Только обратимо, старые значения запоминаются.", "Turns off the services on its list: legacy helpers, Delivery Optimization, printing and printer notifications, Windows Search and SysMain, shadow copies, Disk Management's virtual disks and the Edge background updater. Reversible changes only, old values are remembered.", "リストのサービスを無効化します: 旧式のヘルパー、配信の最適化、印刷とプリンター通知、Windows Search と SysMain、シャドウ コピー、ディスクの管理の仮想ディスク、Edge のバックグラウンド アップデーター。元に戻せる変更のみで、元の値は記憶されます。", "Desativa os serviços da sua lista: auxiliares antigos, Otimização de Entrega, impressão e notificações de impressoras, Windows Search e SysMain, cópias de sombra, discos virtuais do Gerenciamento de Discos e o atualizador em segundo plano do Edge. Apenas alterações reversíveis; os valores antigos são lembrados.", "关闭清单上的服务：旧式辅助服务、传递优化、打印与打印机通知、Windows 搜索和 SysMain、卷影复制、磁盘管理的虚拟磁盘以及 Edge 后台更新程序。只做可逆的改动，旧值会被记住。"),
+        warn: Tr("Пока включено: печать (включая печать в PDF), поиск в меню Пуск, точки восстановления и управление дисками не работают. Папка обновлений Edge удаляется без восстановления — Edge пересоздаст её сам при обновлении. Выключение возвращает каждую службу как была; часть служб выключится после перезагрузки.", "While on: printing (including print-to-PDF), Start menu search, restore points and Disk Management do not work. The Edge update folder is deleted without restore — Edge recreates it itself when it updates. Turning it off brings every service back as it was; some go down after a reboot.", "オンの間: 印刷 (PDF への印刷を含む)、スタート メニューの検索、復元ポイント、ディスクの管理は機能しません。Edge の更新フォルダーは復元せずに削除されます (Edge が更新時に自分で再作成します)。オフにすると各サービスは元どおりに戻ります。一部は再起動後に停止します。", "Enquanto ligado: impressão (incluindo imprimir em PDF), pesquisa do menu Iniciar, pontos de restauração e Gerenciamento de Discos não funcionam. A pasta de atualizações do Edge é apagada sem restauração — o Edge a recria sozinho ao atualizar. Desligar devolve cada serviço como estava; alguns caem após reiniciar.", "开启期间：打印（包括打印为 PDF）、开始菜单搜索、还原点和磁盘管理不可用。Edge 更新文件夹会被删除且不还原——Edge 更新时会自行重建。关闭时每项服务都会恢复原状；部分服务在重启后才停止。"),
+        installed: || svckill_applied(),
+        actions: Some((svckill_install, svckill_uninstall)),
+        settings: false,
+        bulk: false, // changes system behaviour: only on request, never as part of "install everything"
+        glyph: "\u{E945}", // diagnostic
+    },
+    Plugin {
         name: "purge",
         title: Tr("Удалить приложения", "Remove apps", "アプリを削除", "Remover apps", "移除应用"),
         group: CLEANUP,

@@ -345,6 +345,32 @@ pub(crate) fn db_uninstall() -> Result<(), String> {
     Ok(())
 }
 
+/// The services debloat as its own option: the same debloat.exe, the 'services' group (the author's
+/// kill list). The exe ships with the task manager and with 'Turn off the junk'; when neither put
+/// it anywhere, it is copied here — so the option never depends on another one being installed.
+pub(crate) fn svckill_exe() -> Option<PathBuf> {
+    [tm_dir().join("debloat.exe"), db_dir().join("debloat.exe")].into_iter().find(|p| p.is_file())
+}
+
+pub(crate) fn svckill_install() -> Result<(), String> {
+    if svckill_exe().is_none() {
+        tool_install("debloat.exe", &db_dir(), None)?;
+    }
+    let exe = svckill_exe().ok_or("debloat.exe is missing (reinstall)")?;
+    out(&exe.display().to_string(), &["--apply", "services"]).map(|_| ())
+}
+
+pub(crate) fn svckill_uninstall() -> Result<(), String> {
+    let Some(exe) = svckill_exe() else { return Ok(()) };
+    out(&exe.display().to_string(), &["--undo", "services"]).map(|_| ()) // on failure the undo file stays, so it can be repeated
+}
+
+/// The option's installed state is the group's undo file: applying from the Tinkers page shows here
+/// as installed too, and uninstalling from here is the same undo.
+pub(crate) fn svckill_applied() -> bool {
+    program_data().join("winrust-debloat").join("undo-services.txt").is_file()
+}
+
 /// Installing = removing: purge.exe --apply deletes the bundled apps and telemetry tasks FOR GOOD. Uninstalling only deletes
 /// purge.exe itself; there is nothing to put back. OneDrive and Edge are not part of it (`purge.exe --apply --onedrive --edge`).
 pub(crate) fn pu_install() -> Result<(), String> {

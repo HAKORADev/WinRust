@@ -8,10 +8,17 @@
 //   dns        ad and tracker domains blocked in the hosts file
 //   background Store apps kept out of the background, no peer-to-peer update sharing, startup apps without Explorer's delay
 //   vbs        virtualization-based security and memory integrity off (opt-in: faster games, weaker protection; after a reboot)
+//   services   the user's own service kill list: legacy helpers, Delivery Optimization, printing, search indexing, shadow copies,
+//              the Edge background updater (its folder is deleted and not restored), hibernation, search and more — after a reboot
+//   hibernate  hibernation and fast startup on, the power button hibernates, a Ctrl+Alt+H 'Hibernate' shortcut on the desktop
+//   watermark  the 'Activate Windows' text gone: paint/notification policies, licensing services and their restart tasks off
+//              (Store and Office licensing may complain — the toggle's description says so; reversible)
 // debloat --status <group>     prints on/off; exit code 0 = applied (its undo file exists)
 //
-// Only reversible things. Not touched on purpose: Windows Update, Print Spooler, Xbox/Game services, SysMain, installed apps,
-// browser updaters (a browser must patch itself quickly), Microsoft domains in hosts (Defender flags that as hijacking).
+// Only reversible things. The base list does not touch on purpose: Windows Update, Print Spooler, Xbox/Game services, SysMain,
+// installed apps, browser updaters (a browser must patch itself quickly), Microsoft domains in hosts (Defender flags that as
+// hijacking). The 'services' group is the user's own, more aggressive kill list — printing, search indexing and shadow copies go
+// there by their explicit choice, and its description names what stops working.
 // Side effect worth knowing: Edge shows "managed by your organization" while its two policies below are set.
 use std::{
     env,
@@ -107,6 +114,69 @@ const UPD_TASKS: &[&str] = &[
 
 const WINGET_TASK: &str = r"\WinRust\Update apps";
 
+/// The activation-watermark fix turns off the licensing tasks behind it (they only restart sppsvc).
+const WATERMARK_TASKS: &[&str] = &[
+    r"\Microsoft\Windows\SoftwareProtectionPlatform\SvcRestartTask",
+    r"\Microsoft\Windows\SoftwareProtectionPlatform\SvcRestartTaskLogon",
+    r"\Microsoft\Windows\SoftwareProtectionPlatform\SvcRestartTaskNetwork",
+    r"\Microsoft\Windows\SoftwareProtectionPlatform\SvcRestartTaskHeartbeat",
+];
+
+/// The services the user's own kill list turns off (their script, integrated as the 'services'
+/// group): legacy helpers, telemetry of update flows, printing, search indexing, shadow copies.
+fn kill_services() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("wmiApSrv", t!("адаптер производительности WMI", "WMI performance adapter", ja: "WMI パフォーマンス アダプター", pt: "adaptador de desempenho do WMI", zh: "WMI 性能适配器", es: "adaptador de rendimiento de WMI", de: "WMI-Leistungsadapter", fr: "adaptateur de performances WMI", tr: "WMI performans bağdaştırıcısı", tw: "WMI 效能介面卡", uk: "адаптер продуктивності WMI")),
+        ("TieringEngineService", t!("переслоение данных в Storage Spaces", "Storage Spaces data tiering", ja: "記憶域スペースの階層化", pt: "camadas de dados dos Espaços de Armazenamento", zh: "存储空间的数据分层", es: "niveles de datos de Espacios de almacenamiento", de: "Datenschichtung in Speicherplätzen", fr: "niveaux de données des Espaces de stockage", tr: "Depolama Alanları veri katmanlaması", tw: "儲存空間的資料分層", uk: "розшарування даних у Storage Spaces")),
+        ("RpcLocator", t!("устаревший указатель вызовов RPC (NetBIOS)", "legacy RPC Locator (NetBIOS)", ja: "旧式の RPC ロケーター (NetBIOS)", pt: "localizador RPC antigo (NetBIOS)", zh: "旧式 RPC 定位器（NetBIOS）", es: "localizador RPC antiguo (NetBIOS)", de: "veralteter RPC-Locator (NetBIOS)", fr: "localisateur RPC hérité (NetBIOS)", tr: "eski RPC Bulucu (NetBIOS)", tw: "舊式 RPC 定位器 (NetBIOS)", uk: "застарілий локатор RPC (NetBIOS)")),
+        ("ALG", t!("шлюз приложений (помощь старым FTP/брандмауэрам)", "Application Layer Gateway (helps old FTP/firewalls)", ja: "アプリケーション層ゲートウェイ (旧 FTP/ファイアウォール補助)", pt: "gateway de camada de aplicação (auxilia FTP/firewalls antigos)", zh: "应用层网关（辅助旧式 FTP/防火墙）", es: "puerta de enlace de capa de aplicación (ayuda a FTP/cortafuegos antiguos)", de: "Anwendungsschichtgateway (hilft altem FTP/firewalls)", fr: "passerelle de couche application (assiste les anciens FTP/pare-feux)", tr: "Uygulama Katmanı Ağ Geçidi (eski FTP/güvenlik duvarı yardımcısı)", tw: "應用程式層閘道（協助舊式 FTP/防火牆）", uk: "шлюз прикладного рівня (допомагає старим FTP/брандмауерам)")),
+        ("Spectrum", t!("служба восприятия Windows (смешанная реальность)", "Windows Perception service (mixed reality)", ja: "Windows Perception サービス (Mixed Reality)", pt: "serviço Windows Perception (realidade mista)", zh: "Windows 感知服务（混合现实）", es: "servicio Windows Perception (realidad mixta)", de: "Windows Perception-Dienst (Mixed Reality)", fr: "service Windows Perception (réalité mixte)", tr: "Windows Perception hizmeti (karma gerçeklik)", tw: "Windows 感知服務 (混合實境)", uk: "служба сприйняття Windows (змішана реальність)")),
+        ("PerceptionSimulation", t!("симуляция восприятия (тесты гарнитур)", "Perception Simulation (headset testing)", ja: "Perception Simulation (ヘッドセットのテスト)", pt: "simulação de percepção (testes de headsets)", zh: "感知模拟（头戴设备测试）", es: "simulación de percepción (pruebas de cascos)", de: "Wahrnehmungssimulation (Headset-Tests)", fr: "simulation de perception (tests de casques)", tr: "Algı Simülasyonu (kulaklık testleri)", tw: "感知模擬 (頭戴裝置測試)", uk: "симуляція сприйняття (тестування гарнітур)")),
+        ("SNMPTRAP", t!("приёмник прерываний SNMP", "SNMP Trap receiver", ja: "SNMP トラップ受信", pt: "receptor de traps SNMP", zh: "SNMP 陷阱接收", es: "receptor de capturas SNMP", de: "SNMP-Trap-Empfänger", fr: "récepteur de pièges SNMP", tr: "SNMP Tuzak alıcısı", tw: "SNMP 告警接收", uk: "приймач переривань SNMP")),
+        ("ssh-agent", t!("агент аутентификации OpenSSH (хранение ключей)", "OpenSSH Authentication Agent (key storage)", ja: "OpenSSH 認証エージェント (鍵の保管)", pt: "agente de autenticação OpenSSH (armazenamento de chaves)", zh: "OpenSSH 身份验证代理（密钥保管）", es: "agente de autenticación OpenSSH (almacén de claves)", de: "OpenSSH-Authentifizierungsagent (Schlüsselspeicher)", fr: "agent d'authentification OpenSSH (stockage de clés)", tr: "OpenSSH Kimlik Doğrulama Aracısı (anahtar deposu)", tw: "OpenSSH 驗證代理程式 (金鑰保管)", uk: "агент автентифікації OpenSSH (сховище ключів)")),
+        ("DiagnosticsHub.StandardCollector.Service", t!("сборщик данных Diagnostic Hub (отладка в VS)", "Diagnostic Hub collector (VS debugging)", ja: "Diagnostic Hub コレクター (VS デバッグ)", pt: "coletor do Diagnostic Hub (depuração no VS)", zh: "Diagnostic Hub 数据收集器（VS 调试）", es: "colector de Diagnostic Hub (depuración en VS)", de: "Diagnostic-Hub-Sammler (VS-Debugging)", fr: "collecteur Diagnostic Hub (débogage VS)", tr: "Diagnostic Hub toplayıcısı (VS hata ayıklama)", tw: "Diagnostic Hub 收集器 (VS 偵錯)", uk: "збирач даних Diagnostic Hub (налагодження у VS)")),
+        ("MSDTC", t!("координатор распределённых транзакций", "Distributed Transaction Coordinator", ja: "分散トランザクション コーディネーター", pt: "coordenador de transações distribuídas", zh: "分布式事务协调器", es: "coordinador de transacciones distribuidas", de: "Koordinator für verteilte Transaktionen", fr: "coordonnateur de transactions distribuées", tr: "Dağıtılmış İşlem Düzenleyicisi", tw: "分散式交易協調器", uk: "координатор розподілених транзакцій")),
+        ("DoSvc", t!("оптимизация доставки (раздача обновлений P2P)", "Delivery Optimization (P2P update sharing)", ja: "配信の最適化 (P2P 更新共有)", pt: "Otimização de Entrega (compartilhamento P2P de atualizações)", zh: "传递优化（P2P 分发更新）", es: "Optimización de distribución (compartir actualizaciones P2P)", de: "Übermittlungsoptimierung (P2P-Update-Sharing)", fr: "optimisation de la distribution (partage P2P des mises à jour)", tr: "Teslimat İyileştirmesi (P2P güncelleme paylaşımı)", tw: "傳遞最佳化 (P2P 更新共用)", uk: "оптимізація доставки (P2P-роздача оновлень)")),
+        ("Fax", t!("факс", "Fax", ja: "FAX", pt: "Fax", zh: "传真", fr: "Télécopie", tr: "Faks", tw: "傳真", uk: "Факс")),
+        ("Spooler", t!("диспетчер печати: печать и печать в PDF", "Print Spooler: printing and print-to-PDF", ja: "印刷スプーラー: 印刷と PDF への印刷", pt: "spooler de impressão: impressão e imprimir em PDF", zh: "打印后台处理程序：打印和打印为 PDF", es: "colaborador de impresión: imprimir y imprimir en PDF", de: "Druckwarteschlange: Drucken und PDF-Druck", fr: "spouleur d'impression : impression et impression PDF", tr: "Yazdırma Kuyruğu: yazdırma ve PDF'ye yazdırma", tw: "列印多工緩衝處理器：列印與列印成 PDF", uk: "диспетчер друку: друк і друк у PDF")),
+        ("PrintNotify", t!("уведомления и расширения принтеров", "Printer Extensions and Notifications", ja: "プリンターの拡張と通知", pt: "extensões e notificações de impressoras", zh: "打印机扩展和通知", es: "extensiones y notificaciones de impresoras", de: "Druckererweiterungen und -benachrichtigungen", fr: "extensions et notifications d'imprimantes", tr: "Yazıcı Uzantıları ve Bildirimleri", tw: "印表機延伸與通知", uk: "розширення й повідомлення принтерів")),
+        ("VSS", t!("теневое копирование: точки восстановления и предыдущие версии", "Volume Shadow Copy: restore points and previous versions", ja: "ボリューム シャドウ コピー: 復元ポイントと以前のバージョン", pt: "VSS: pontos de restauração e versões anteriores", zh: "卷影复制：还原点和以前的版本", es: "VSS: puntos de restauración y versiones anteriores", de: "Volumeschattenkopie: Wiederherstellungspunkte und frühere Versionen", fr: "VSS : points de restauration et versions précédentes", tr: "Birim Gölge Kopyası: kurtarma noktaları ve önceki sürümler", tw: "磁碟區陰影複製：還原點與以前的版本", uk: "тіньове копіювання: точки відновлення й попередні версії")),
+        ("WSearch", t!("индексирование Windows (поиск в меню Пуск)", "Windows Search (indexing for Start menu search)", ja: "Windows Search (スタート メニュー検索のインデックス)", pt: "Windows Search (índice para a pesquisa do menu Iniciar)", zh: "Windows 搜索（为开始菜单搜索建立索引）", es: "Windows Search (índice para la búsqueda del menú Inicio)", de: "Windows-Suche (Indizierung für die Startmenüsuche)", fr: "Windows Search (indexation de la recherche du menu Démarrer)", tr: "Windows Search (Başlat menüsü araması için dizinleme)", tw: "Windows 搜尋 (開始功能表搜尋的索引)", uk: "пошук Windows (індексація для пошуку в меню «Пуск»)")),
+        ("SysMain", t!("Superfetch/предзагрузка (на SSD обычно не нужен)", "Superfetch/prefetch (rarely needed on an SSD)", ja: "Superfetch/プリフェッチ (SSD では通常不要)", pt: "Superfetch/prefetch (raramente necessário em SSD)", zh: "Superfetch/预取（SSD 上通常不需要）", es: "Superfetch/prefetch (rara vez necesario en SSD)", de: "Superfetch/Prefetch (auf SSD selten nötig)", fr: "Superfetch/préchargement (rarement nécessaire sur SSD)", tr: "Superfetch/ön yükleme (SSD'de genelde gereksiz)", tw: "Superfetch/預先擷取 (SSD 上通常不需要)", uk: "Superfetch/передзавантаження (на SSD зазвичай не потрібне)")),
+        ("vds", t!("виртуальные диски: управлению дисками нужны они", "Virtual Disk: Disk Management needs it", ja: "仮想ディスク: ディスクの管理に必要", pt: "disco virtual: o Gerenciamento de Discos precisa dele", zh: "虚拟磁盘：磁盘管理需要它", es: "disco virtual: la Administración de discos lo necesita", de: "Virtueller Datenträger: Disk Management braucht ihn", fr: "disque virtuel : la Gestion des disques en a besoin", tr: "Sanal Disk: Disk Yönetimi buna ihtiyaç duyar", tw: "虛擬磁碟：磁碟管理需要它", uk: "віртуальні диски: керуванню дисками потрібен він")),
+        ("GameInputSvc", t!("служба ввода Game Input", "Game Input service", ja: "Game Input サービス", pt: "serviço Game Input", zh: "Game Input 服务", es: "servicio Game Input", de: "Game Input-Dienst", fr: "service Game Input", tr: "Game Input hizmeti", tw: "Game Input 服務", uk: "служба Game Input")),
+        ("PerfHost", t!("узел счётчиков производительности", "Performance Counter Host", ja: "パフォーマンス カウンター ホスト", pt: "host de contadores de desempenho", zh: "性能计数器主机", es: "host de contadores de rendimiento", de: "Host für Leistungsindikatoren", fr: "hôte des compteurs de performance", tr: "Performans Sayacı Ana Bilgisayarı", tw: "效能計數器主機", uk: "хост лічильників продуктивності")),
+        ("edgeupdate", t!("фоновый обновлятор Edge", "Edge background updater", ja: "Edge のバックグラウンド更新", pt: "atualizador em segundo plano do Edge", zh: "Edge 后台更新程序", es: "actualizador en segundo plano de Edge", de: "Edge-Hintergrundaktualisierung", fr: "programme de mise à jour Edge en arrière-plan", tr: "Edge arka plan güncelleyicisi", tw: "Edge 背景更新程式", uk: "фоновий оновлювач Edge")),
+        ("edgeupdatem", t!("фоновый обновлятор Edge", "Edge background updater", ja: "Edge のバックグラウンド更新", pt: "atualizador em segundo plano do Edge", zh: "Edge 后台更新程序", es: "actualizador en segundo plano de Edge", de: "Edge-Hintergrundaktualisierung", fr: "programme de mise à jour Edge en arrière-plan", tr: "Edge arka plan güncelleyicisi", tw: "Edge 背景更新程式", uk: "фоновий оновлювач Edge")),
+    ]
+}
+
+/// The two licensing services the watermark fix stops (their only work is activation nagging).
+fn watermark_services() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("LicenseManager", t!("лицензии Microsoft Store", "Microsoft Store licensing", ja: "Microsoft Store のライセンス", pt: "licenças da Microsoft Store", zh: "Microsoft Store 许可", es: "licencias de Microsoft Store", de: "Microsoft Store-Lizenzierung", fr: "licences du Microsoft Store", tr: "Microsoft Store lisansları", tw: "Microsoft Store 授權", uk: "ліцензії Microsoft Store")),
+        ("sppsvc", t!("защита программного обеспечения: активация и проверка лицензий", "Software Protection: activation and license checks", ja: "ソフトウェア保護: ライセンス認証と確認", pt: "proteção de software: ativação e verificações de licença", zh: "软件保护：激活和许可检查", es: "protección de software: activación y comprobaciones de licencia", de: "Software-Schutz: Aktivierung und Lizenzprüfungen", fr: "protection logicielle : activation et vérifications de licence", tr: "Yazılım Koruma: etkinleştirme ve lisans denetimleri", tw: "軟體保護：啟用與授權檢查", uk: "захист програмного забезпечення: активація й перевірка ліцензій")),
+    ]
+}
+
+/// Registry policies of the watermark fix. HKCU one paints the desktop; HKLM two hush the notifications.
+fn watermark_regs() -> Vec<(&'static str, &'static str, u32, &'static str)> {
+    vec![
+        (r"HKCU\Control Panel\Desktop", "PaintDesktopVersion", 0, t!("надпись «Активируйте Windows» на рабочем столе", "the 'Activate Windows' text on the desktop", ja: "デスクトップの「Windows のライセンス認証」の文字", pt: "o texto 'Ativar Windows' na área de trabalho", zh: "桌面上的“激活 Windows”字样", es: "el texto 'Activar Windows' en el escritorio", de: "der Text „Windows aktivieren“ auf dem Desktop", fr: "le texte « Activer Windows » sur le bureau", tr: "masaüstündeki 'Windows'u Etkinleştir' yazısı", tw: "桌面上的「啟用 Windows」字樣", uk: "напис «Активуйте Windows» на робочому столі")),
+        (r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform\Activation", "NotificationDisabled", 1, t!("уведомления об активации", "activation notifications", ja: "ライセンス認証の通知", pt: "notificações de ativação", zh: "激活通知", es: "notificaciones de activación", de: "Aktivierungsbenachrichtigungen", fr: "notifications d'activation", tr: "etkinleştirme bildirimleri", tw: "啟用通知", uk: "повідомлення про активацію")),
+        (r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform", "Manual", 1, t!("напоминания о лицензии", "license reminders", ja: "ライセンスのリマインダー", pt: "lembretes de licença", zh: "许可提醒", es: "recordatorios de licencia", de: "Lizenz-Erinnerungen", fr: "rappels de licence", tr: "lisans anımsatıcıları", tw: "授權提醒", uk: "нагадування про ліцензію")),
+    ]
+}
+
+/// Fast startup: the DWORD beside the hibernation switch.
+const POWER_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power";
+
+fn hibernate_regs() -> Vec<(&'static str, &'static str, u32, &'static str)> {
+    vec![
+        (POWER_KEY, "HiberbootEnabled", 1, t!("быстрый запуск", "fast startup", ja: "高速スタートアップ", pt: "inicialização rápida", zh: "快速启动", es: "inicio rápido", de: "Schnellstart", fr: "démarrage rapide", tr: "hızlı başlangıç", tw: "快速啟動", uk: "швидкий запуск")),
+    ]
+}
+
 const DEF_PROCS: &[&str] = &["cargo.exe", "rustc.exe"];
 
 const HOSTS_BEGIN: &str = "# >>> WinRust DNS block >>>";
@@ -152,6 +222,9 @@ enum Group {
     Dns,
     Background,
     Vbs,
+    SvcKill,
+    Hibernate,
+    Watermark,
 }
 
 impl Group {
@@ -163,6 +236,9 @@ impl Group {
             "dns" => Group::Dns,
             "background" => Group::Background,
             "vbs" => Group::Vbs,
+            "services" => Group::SvcKill,
+            "hibernate" => Group::Hibernate,
+            "watermark" => Group::Watermark,
             _ => return None,
         })
     }
@@ -175,6 +251,9 @@ impl Group {
             Group::Dns => "undo-dns.txt",
             Group::Background => "undo-background.txt",
             Group::Vbs => "undo-vbs.txt",
+            Group::SvcKill => "undo-services.txt",
+            Group::Hibernate => "undo-hibernate.txt",
+            Group::Watermark => "undo-watermark.txt",
         }
     }
 }
@@ -289,7 +368,7 @@ fn steam_libraries() -> Vec<PathBuf> {
     libs.into_iter().map(|l| l.join(r"steamapps\common")).collect()
 }
 
-/// `"path"		"D:\\SteamLibrary"` lines of libraryfolders.vdf (backslashes are escaped there).
+/// `"path"             "D:\\SteamLibrary"` lines of libraryfolders.vdf (backslashes are escaped there).
 fn parse_vdf_paths(vdf: &str) -> Vec<String> {
     vdf.lines()
         .filter_map(|l| {
@@ -347,6 +426,9 @@ fn plan(g: Group) {
         Group::Ntfs => (vec![], ntfs_regs()),
         Group::Background => (vec![], bg_regs()),
         Group::Vbs => (vec![], vbs_regs()),
+        Group::SvcKill => (kill_services(), vec![]),
+        Group::Hibernate => (vec![], hibernate_regs()),
+        Group::Watermark => (watermark_services(), watermark_regs()),
         _ => (vec![], vec![]),
     };
     for (svc, why) in svcs {
@@ -386,6 +468,17 @@ fn plan(g: Group) {
             }
         }
         Group::Dns => println!("{}", tf!("  hosts   {0} рекламных и следящих доменов -> 0.0.0.0", "  hosts   {0} ad/tracker domains -> 0.0.0.0", ja: "  hosts   {0} 個の広告・トラッカー ドメイン -> 0.0.0.0", pt: "  hosts   {0} domínios de anúncios e rastreadores -> 0.0.0.0", zh: "  hosts   {0} 个广告和跟踪域名 -> 0.0.0.0", es: "  hosts   {0} dominios de anuncios/rastreo -> 0.0.0.0", de: "  hosts      {0} Werbe-/Tracker-Domains -> 0.0.0.0", fr: "  hosts   {0} domaines publicitaires/de suivi -> 0.0.0.0", tr: "  hosts   {0} reklam/izleyici alan adı -> 0.0.0.0", tw: "  hosts   {0} 個廣告與追蹤網域 -> 0.0.0.0", uk: "  hosts   {0} рекламних і стежних доменів -> 0.0.0.0", BLOCK.len())),
+        Group::SvcKill => {
+            println!("{}", tf!("  Edge обновлятор: {0} процессов остановить, папка {1} удалена (без восстановления)", "  Edge updater: {0} processes to stop, the {1} folder deleted (no restore)", ja: "  Edge アップデーター: {0} 個のプロセスを停止、フォルダー {1} を削除 (復元なし)", pt: "  atualizador do Edge: {0} processos a parar, pasta {1} apagada (sem restauração)", zh: "  Edge 更新程序：停止 {0} 个进程，删除文件夹 {1}（不还原）", es: "  actualizador de Edge: {0} procesos que se detienen, carpeta {1} borrada (sin restaurar)", de: "  Edge-Updater: {0} Prozesse werden beendet, Ordner {1} gelöscht (keine Wiederherstellung)", fr: "  mise à jour d'Edge : {0} processus arrêtés, dossier {1} supprimé (sans restauration)", tr: "  Edge güncelleyici: {0} işlem durdurulur, {1} klasörü silinir (geri yüklenmez)", tw: "  Edge 更新程式：停止 {0} 個處理程序，刪除資料夾 {1}（不還原）", uk: "  оновлювач Edge: {0} процесів зупинити, теку {1} видалено (без відновлення)", edge_update_exes().len(), edge_update_dir().display()));
+        }
+        Group::Hibernate => {
+            println!("{}", t!("  спящий режим и быстрый запуск -> вкл, кнопка питания -> спящий режим, ярлык Hibernate.lnk (Ctrl+Alt+H) на рабочем столе", "  hibernation and fast startup -> on, the power button -> hibernate, a Hibernate.lnk shortcut (Ctrl+Alt+H) on the desktop", ja: "  休眠と高速スタートアップ -> オン、電源ボタン -> 休眠、デスクトップに Hibernate.lnk ショートカット (Ctrl+Alt+H)", pt: "  hibernação e inicialização rápida -> ligado, botão de energia -> hibernar, atalho Hibernate.lnk (Ctrl+Alt+H) na área de trabalho", zh: "  休眠和快速启动 -> 开，电源按钮 -> 休眠，桌面上 Hibernate.lnk 快捷方式（Ctrl+Alt+H）", es: "  hibernación e inicio rápido -> activado, botón de encendido -> hibernar, acceso directo Hibernate.lnk (Ctrl+Alt+H) en el escritorio", de: "  Ruhezustand und Schnellstart -> an, Netzschalter -> Ruhezustand, Hibernate.lnk-Verknüpfung (Strg+Alt+H) auf dem Desktop", fr: "  veille prolongée et démarrage rapide -> activés, bouton d'alimentation -> mise en veille prolongée, raccourci Hibernate.lnk (Ctrl+Alt+H) sur le bureau", tr: "  hazırda bekleme ve hızlı başlangıç -> açık, güç düğmesi -> hazırda bekleme, masaüstünde Hibernate.lnk kısayolu (Ctrl+Alt+H)", tw: "  休眠與快速啟動 -> 開，電源按鈕 -> 休眠，桌面上的 Hibernate.lnk 捷徑 (Ctrl+Alt+H)", uk: "  сплячий режим і швидкий запуск -> увімк, кнопка живлення -> сплячий режим, ярлик Hibernate.lnk (Ctrl+Alt+H) на робочому столі"));
+        }
+        Group::Watermark => {
+            for t in WATERMARK_TASKS {
+                println!("{}", tf!("  задача  {0}   -> disabled", "  task    {0}   -> disabled", ja: "  タスク  {0}   -> disabled", pt: "  tarefa  {0}   -> disabled", zh: "  任务    {0}   -> disabled", es: "  tarea   {0}   -> deshabilitada", de: "  Aufgabe    {0}   -> disabled", fr: "  tâche    {0}   -> désactivée", tr: "  görev   {0}   -> kapalı", tw: "  工作    {0}   -> disabled", uk: "  завдання  {0}   -> вимкнено", t));
+            }
+        }
         _ => {}
     }
 }
@@ -544,6 +637,146 @@ fn apply_dns(log: &mut Log) -> Result<u32, String> {
     Ok(!ok as u32)
 }
 
+/// The Edge update updaters: their services are in `kill_services`, but their processes and folder
+/// are cleared here. The browser itself (msedge.exe) is never killed — only the updater exes.
+fn edge_update_exes() -> [&'static str; 5] {
+    ["MicrosoftEdgeUpdate.exe", "MicrosoftEdgeUpdateBroker.exe", "MicrosoftEdgeUpdateComRegisterShell64.exe", "MicrosoftEdgeUpdateCore.exe", "MicrosoftEdgeUpdateOnDemand.exe"]
+}
+
+fn edge_update_dir() -> PathBuf {
+    let x86 = env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
+    PathBuf::from(x86).join(r"Microsoft\EdgeUpdate")
+}
+
+/// On: the services (with their old modes saved by `apply_services`), the updater processes, the
+/// updater folder. Off: the services only — the folder stays gone (Edge recreates it when it
+/// needs an update), which the toggle's description says up front.
+fn apply_svckill(log: &mut Log) -> Result<u32, String> {
+    let failed = apply_services(&kill_services(), log)?;
+    let mut killed = 0;
+    for exe in edge_update_exes() {
+        if run("taskkill.exe", &["/f", "/im", exe]).0 {
+            killed += 1;
+        }
+    }
+    if killed == 0 {
+        println!("{}", t!("       ни одного процесса обновлятора Edge не было запущено", "       no Edge updater process was running", ja: "       実行中の Edge アップデーターのプロセスはありませんでした", pt: "       nenhum processo do atualizador do Edge estava em execução", zh: "       没有 Edge 更新程序进程在运行", es: "       ningún proceso del actualizador de Edge estaba en ejecución", de: "       kein Edge-Updater-Prozess lief", fr: "       aucun processus de mise à jour d'Edge ne tournait", tr: "       çalışan bir Edge güncelleyici işlemi yoktu", tw: "       沒有 Edge 更新程式處理程序在執行", uk: "       жодного процесу оновлювача Edge не було запущено"));
+    }
+    if killed > 0 {
+        println!("{}", tf!("{0}  остановлено процессов обновлятора Edge: {1}", "{0}  Edge updater processes stopped: {1}", ja: "{0}  停止した Edge アップデーターのプロセス: {1}", pt: "{0}  processos do atualizador do Edge parados: {1}", zh: "{0}  已停止 Edge 更新程序进程：{1}", es: "{0}  procesos del actualizador de Edge detenidos: {1}", de: "{0}  beendete Edge-Updater-Prozesse: {1}", fr: "{0}  processus de mise à jour d'Edge arrêtés : {1}", tr: "{0}  durdurulan Edge güncelleyici işlemleri: {1}", tw: "{0}  已停止 Edge 更新程式處理程序：{1}", uk: "{0}  зупинено процесів оновлювача Edge: {1}", done(true), killed));
+    }
+    let dir = edge_update_dir();
+    if dir.is_dir() {
+        let ok = fs::remove_dir_all(&dir).is_ok() && !dir.exists();
+        println!("{}", tf!("{0}  папка {1} удалена (не восстанавливается: Edge пересоздаст её сама)", "{0}  the {1} folder is deleted (not restored: Edge recreates it itself)", ja: "{0}  フォルダー {1} を削除 (復元しません: Edge が自分で再作成します)", pt: "{0}  a pasta {1} foi apagada (não é restaurada: o Edge a recria sozinho)", zh: "{0}  已删除文件夹 {1}（不还原：Edge 会自行重建）", es: "{0}  la carpeta {1} se ha borrado (no se restaura: Edge la vuelve a crear solo)", de: "{0}  der Ordner {1} ist gelöscht (wird nicht wiederhergestellt: Edge erstellt ihn selbst neu)", fr: "{0}  le dossier {1} est supprimé (non restauré : Edge le recrée lui-même)", tr: "{0}  {1} klasörü silindi (geri yüklenmez: Edge kendisi yeniden oluşturur)", tw: "{0}  已刪除資料夾 {1}（不還原：Edge 會自行重建）", uk: "{0}  теку {1} видалено (не відновлюється: Edge створить її сам)", done(ok), dir.display()));
+        if !ok {
+            println!("{}", tf!("       некоторые файлы заняты и остались", "       some files were in use and stay", ja: "       使用中のファイルがいくつか残りました", pt: "       alguns arquivos estavam em uso e ficaram", zh: "       部分文件被占用而保留", es: "       algunos archivos estaban en uso y se quedaron", de: "       einige Dateien waren in Verwendung und blieben", fr: "       certains fichiers étaient utilisés et restent", tr: "       bazı dosyalar kullanımda olduğundan kaldı", tw: "       部分檔案使用中而保留", uk: "       деякі файли були зайняті й лишилися"));
+        }
+    }
+    Ok(failed)
+}
+
+/// Current power-button values: the query prints two stable hex indices (AC first, then DC) after
+/// localized labels; only 0-3 are legal button actions.
+fn power_button_values() -> Option<(u32, u32)> {
+    let (_, out) = run("powercfg.exe", &["/q", "SCHEME_CURRENT", "SUB_BUTTONS", "PBUTTONACTION"]);
+    let hexes: Vec<u32> = out.split("0x").skip(1).filter_map(|s| u32::from_str_radix(s.trim_start_matches(['0', 'x']).chars().take(8).collect::<String>().as_str(), 16).ok()).collect();
+    match hexes.as_slice() {
+        [ac, dc] if *ac <= 3 && *dc <= 3 => Some((*ac, *dc)),
+        _ => None,
+    }
+}
+
+const HIBERNATE_SHORTCUT: &str = "Hibernate.lnk";
+
+/// The shortcut lives on the desktop; undo only accepts our own file name in a Desktop folder.
+fn shortcut_undo_ok(path: &str) -> bool {
+    let p = Path::new(path);
+    p.file_name().is_some_and(|n| n == HIBERNATE_SHORTCUT)
+        && p.parent().and_then(|d| d.file_name()).is_some_and(|d| d == "Desktop")
+}
+
+/// On: hibernation itself, fast startup, the power button hibernates, a Ctrl+Alt+H desktop
+/// shortcut. Everything but the shortcut has its old value saved first.
+fn apply_hibernate(log: &mut Log) -> Result<u32, String> {
+    let mut failed = 0;
+    // HibernateEnabled holds the switch: 0 is off. A missing value means the switch was never
+    // touched (hibernation is on by default), so there is nothing to flip and nothing to remember.
+    if reg::get_dword(POWER_KEY, "HibernateEnabled") == Some(0) {
+        log.line("hib|off")?; // undo flips it back with powercfg, which also clears hiberfil.sys
+        let ok = run("powercfg.exe", &["/hibernate", "on"]).0;
+        failed += !ok as u32;
+        println!("{}", tf!("{0}  спящий режим включён", "{0}  hibernation is on", ja: "{0}  休眠を有効にしました", pt: "{0}  hibernação ativada", zh: "{0}  已开启休眠", es: "{0}  hibernación activada", de: "{0}  Ruhezustand ist an", fr: "{0}  mise en veille prolongée activée", tr: "{0}  hazırda bekleme açık", tw: "{0}  已開啟休眠", uk: "{0}  сплячий режим увімкнено", done(ok)));
+    } else {
+        println!("{}", tf!("пропуск спящий режим уже включён", "skip   hibernation is already on", ja: "スキップ 休眠はすでに有効です", pt: "ignorar  a hibernação já está ativada", zh: "跳过   休眠已开启", es: "omite  la hibernación ya está activada", de: "überspr. Ruhezustand ist bereits an", fr: "ignoré   la mise en veille prolongée est déjà activée", tr: "atla   hazırda bekleme zaten açık", tw: "略過   休眠已開啟", uk: "пропуск сплячий режим уже увімкнено"));
+    }
+    if reg::get_dword(POWER_KEY, "HiberbootEnabled") != Some(1) {
+        failed += apply_regs(&hibernate_regs(), log)?;
+    } else {
+        println!("{}", tf!("пропуск быстрый запуск уже включён", "skip   fast startup is already on", ja: "スキップ 高速スタートアップはすでに有効です", pt: "ignorar  a inicialização rápida já está ativada", zh: "跳过   快速启动已开启", es: "omite  el inicio rápido ya está activado", de: "überspr. Schnellstart ist bereits an", fr: "ignoré   le démarrage rapide est déjà activé", tr: "atla   hızlı başlangıç zaten açık", tw: "略過   快速啟動已開啟", uk: "пропуск швидкий запуск уже увімкнено"));
+    }
+    let (ac, dc) = match power_button_values() {
+        Some(v) => v,
+        None => {
+            println!("{}", t!("пропуск кнопка питания: текущее значение не прочитано, кнопку не трогаем", "skip   power button: the current value could not be read, the button is left alone", ja: "スキップ 電源ボタン: 現在の値を読めなかったため変更しません", pt: "ignorar botão de energia: o valor atual não pôde ser lido, o botão fica como está", zh: "跳过   电源按钮：未能读取当前值，不改动按钮", es: "omite  botón de energía: no se pudo leer el valor actual, el botón queda como está", de: "überspr. Netzschalter: der aktuelle Wert konnte nicht gelesen werden, unverändert", fr: "ignoré   bouton d'alimentation : la valeur actuelle n'a pas pu être lue, le bouton reste tel quel", tr: "atla   güç düğmesi: geçerli değer okunamadı, düğmeye dokunulmadı", tw: "略過   電源按鈕：無法讀取目前值，不作變更", uk: "пропуск кнопка живлення: поточне значення не прочитано, кнопку не чіпаємо"));
+            (2, 2)
+        }
+    };
+    if ac != 2 {
+        log.line(&format!("pwr|ac|{ac}"))?;
+        failed += !run("powercfg.exe", &["/setacvalueindex", "SCHEME_CURRENT", "SUB_BUTTONS", "PBUTTONACTION", "2"]).0 as u32;
+        println!("{}", tf!("{0}  кнопка питания (от сети) -> спящий режим", "{0}  power button (on AC) -> hibernate", ja: "{0}  電源ボタン (AC) -> 休眠", pt: "{0}  botão de energia (na tomada) -> hibernar", zh: "{0}  电源按钮（接通电源）-> 休眠", es: "{0}  botón de encendido (con corriente) -> hibernar", de: "{0}  Netzschalter (am Netz) -> Ruhezustand", fr: "{0}  bouton d'alimentation (sur secteur) -> mise en veille prolongée", tr: "{0}  güç düğmesi (fişte) -> hazırda bekleme", tw: "{0}  電源按鈕 (接電) -> 休眠", uk: "{0}  кнопка живлення (від мережі) -> сплячий режим", done(true)));
+    }
+    if dc != 2 {
+        log.line(&format!("pwr|dc|{dc}"))?;
+        failed += !run("powercfg.exe", &["/setdcvalueindex", "SCHEME_CURRENT", "SUB_BUTTONS", "PBUTTONACTION", "2"]).0 as u32;
+        println!("{}", tf!("{0}  кнопка питания (от батареи) -> спящий режим", "{0}  power button (on battery) -> hibernate", ja: "{0}  電源ボタン (電池) -> 休眠", pt: "{0}  botão de energia (na bateria) -> hibernar", zh: "{0}  电源按钮（电池）-> 休眠", es: "{0}  botón de encendido (con batería) -> hibernar", de: "{0}  Netzschalter (Akku) -> Ruhezustand", fr: "{0}  bouton d'alimentation (sur batterie) -> mise en veille prolongée", tr: "{0}  güç düğmesi (pilde) -> hazırda bekleme", tw: "{0}  電源按鈕 (電池) -> 休眠", uk: "{0}  кнопка живлення (від батареї) -> сплячий режим", done(true)));
+    }
+    if ac != 2 || dc != 2 {
+        let _ = run("powercfg.exe", &["/setactive", "SCHEME_CURRENT"]);
+    }
+    let Some(home) = env::var_os("USERPROFILE").map(PathBuf::from) else { return Ok(failed) };
+    let lnk = home.join("Desktop").join(HIBERNATE_SHORTCUT);
+    if lnk.is_file() {
+        println!("{}", tf!("пропуск ярлык {} уже есть", "skip   the {} shortcut is already there", ja: "スキップ ショートカット {} はすでにあります", pt: "ignorar o atalho {} já existe", zh: "跳过   快捷方式 {} 已存在", es: "omite  el acceso directo {} ya existe", de: "überspr. die Verknüpfung {} gibt es schon", fr: "ignoré   le raccourci {} existe déjà", tr: "atla   {} kısayolu zaten var", tw: "略過   捷徑 {} 已存在", uk: "пропуск ярлик {} уже є", HIBERNATE_SHORTCUT));
+        return Ok(failed);
+    }
+    let win = env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let script = format!(
+        "$d=[Environment]::GetFolderPath('Desktop'); $s=New-Object -ComObject WScript.Shell -ErrorAction Stop; \
+         $l=$s.CreateShortcut((Join-Path $d '{}')); $l.TargetPath='{}\\System32\\shutdown.exe'; $l.Arguments='/h'; $l.Hotkey='Ctrl+Alt+H'; $l.Save(); (Join-Path $d '{}')",
+        HIBERNATE_SHORTCUT, win, HIBERNATE_SHORTCUT
+    );
+    let (ok, out) = ps(&script);
+    // the path PowerShell actually created the shortcut at (the Desktop can be redirected to OneDrive)
+    let created_path = out.lines().last().map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && shortcut_undo_ok(l));
+    let created = ok && created_path.is_some();
+    if let Some(p) = &created_path {
+        log.line(&format!("shortcut|{p}"))?;
+    }
+    failed += !created as u32;
+    println!("{}", tf!("{0}  ярлык «Спящий режим» на рабочем столе, Ctrl+Alt+H", "{0}  a 'Hibernate' shortcut on the desktop, Ctrl+Alt+H", ja: "{0}  デスクトップに「休眠」ショートカット、Ctrl+Alt+H", pt: "{0}  um atalho 'Hibernar' na área de trabalho, Ctrl+Alt+H", zh: "{0}  桌面上的“休眠”快捷方式，Ctrl+Alt+H", es: "{0}  un acceso directo 'Hibernar' en el escritorio, Ctrl+Alt+H", de: "{0}  eine „Ruhezustand“-Verknüpfung auf dem Desktop, Strg+Alt+H", fr: "{0}  un raccourci « Veille prolongée » sur le bureau, Ctrl+Alt+H", tr: "{0}  masaüstünde 'Hazırda Beklet' kısayolu, Ctrl+Alt+H", tw: "{0}  桌面上的「休眠」捷徑，Ctrl+Alt+H", uk: "{0}  ярлик «Сплячий режим» на робочому столі, Ctrl+Alt+H", done(created)));
+    Ok(failed)
+}
+
+/// On: the paint/notification policies, the two licensing services, their four restart tasks.
+/// No shell restart on purpose — the text disappears after the next sign-out.
+fn apply_watermark(log: &mut Log) -> Result<u32, String> {
+    let mut failed = apply_regs(&watermark_regs(), log)? + apply_services(&watermark_services(), log)?;
+    for t in WATERMARK_TASKS {
+        if task_enabled(t) != Some(true) {
+            println!("{}", tf!("пропуск {t}: уже отключена", "skip   {t}: already disabled", ja: "スキップ {t}: すでに無効です", pt: "ignorar {t}: já está desativada", zh: "跳过   {t}：已禁用", es: "omite  {t}: ya deshabilitada", de: "überspr. {t}: bereits deaktiviert", fr: "ignoré   {t} : déjà désactivée", tr: "atla   {t}: zaten kapalı", tw: "略過   {t}：已停用", uk: "пропуск {t}: уже вимкнено"));
+            continue;
+        }
+        log.line(&format!("task|{t}"))?;
+        let ok = run("schtasks.exe", &["/change", "/tn", t, "/disable"]).0;
+        failed += !ok as u32;
+        println!("{}", tf!("{0}  {t}: отключена", "{0}  {t}: disabled", ja: "{0}  {t}: 無効にしました", pt: "{0}  {t}: desativada", zh: "{0}  {t}：已禁用", es: "{0}  {t}: deshabilitada", de: "{0}  {t}: deaktiviert", fr: "{0}  {t} : désactivée", tr: "{0}  {t}: kapatıldı", tw: "{0}  {t}：已停用", uk: "{0}  {t}: вимкнено", done(ok)));
+    }
+    println!("{}", t!("надпись исчезнет после следующего выхода из системы или перезагрузки (оболочку не перезапускаем)", "the text disappears after the next sign-out or reboot (the shell is not restarted)", ja: "文字は次のサインアウトまたは再起動後に消えます (シェルは再起動しません)", pt: "o texto desaparece após a próxima saída ou reinicialização (o shell não é reiniciado)", zh: "字样会在下次注销或重启后消失（不重启外壳）", es: "el texto desaparece tras el próximo cierre de sesión o reinicio (no se reinicia el shell)", de: "der Text verschwindet nach der nächsten Abmeldung oder einem Neustart (die Shell wird nicht neu gestartet)", fr: "le texte disparaît après la prochaine déconnexion ou un redémarrage (le shell n'est pas redémarré)", tr: "yazı bir sonraki oturum kapatmada veya yeniden başlatmada kaybolur (kabuk yeniden başlatılmaz)", tw: "字樣會在下次登出或重新開機後消失（不重新啟動殼層）", uk: "напис зникне після наступного виходу з системи або перезавантаження (оболонку не перезапускаємо)"));
+    Ok(failed)
+}
+
 fn apply(g: Group) -> Result<(), String> {
     let path = undo_path(g);
     let dir = path.parent().unwrap();
@@ -566,6 +799,9 @@ fn apply(g: Group) -> Result<(), String> {
         Group::Dns => apply_dns(&mut log)?,
         Group::Background => apply_regs(&bg_regs(), &mut log)?,
         Group::Vbs => apply_regs(&vbs_regs(), &mut log)?,
+        Group::SvcKill => apply_svckill(&mut log)?,
+        Group::Hibernate => apply_hibernate(&mut log)?,
+        Group::Watermark => apply_watermark(&mut log)?,
     }))();
     drop(log);
     // nothing was changed (all skipped, or an error before the first change): no undo file, so the group does not show as applied
@@ -593,6 +829,9 @@ enum UndoEntry<'a> {
     DeleteTask(&'a str),
     DefenderExclusion { kind: &'static str, value: &'a str },
     HostsBlock,
+    HibernateOff,
+    PowerButton { side: &'a str, value: u32 },
+    Shortcut(&'a str),
 }
 
 fn parse_undo_line(line: &str) -> Option<UndoEntry<'_>> {
@@ -615,6 +854,13 @@ fn parse_undo_line(line: &str) -> Option<UndoEntry<'_>> {
         ["mpx", "path", value] if present(value) => UndoEntry::DefenderExclusion { kind: "Path", value },
         ["mpx", "proc", value] if present(value) => UndoEntry::DefenderExclusion { kind: "Process", value },
         ["hosts", "block"] => UndoEntry::HostsBlock,
+        ["hib", "off"] => UndoEntry::HibernateOff,
+        ["pwr", side @ ("ac" | "dc"), hex] if present(hex) => {
+            // only a legal button action survives the parse: a planted line cannot set arbitrary values
+            let value = u32::from_str_radix(hex.trim_start_matches("0x"), 16).ok().filter(|v| *v <= 3)?;
+            UndoEntry::PowerButton { side, value }
+        }
+        ["shortcut", path] if shortcut_undo_ok(path) => UndoEntry::Shortcut(path),
         _ => return None,
     })
 }
@@ -679,11 +925,17 @@ fn restore_defender_exclusion(
 /// An undo file sits in ProgramData, where another user could have planted one: only what debloat itself changes is put back.
 fn known(entry: &UndoEntry<'_>) -> bool {
     match *entry {
-        UndoEntry::Service { name, .. } => services().iter().chain(&upd_services()).any(|s| s.0.eq_ignore_ascii_case(name)),
-        UndoEntry::Registry { key, value, .. } => regs().into_iter().chain(ntfs_regs()).chain(bg_regs()).chain(vbs_regs()).any(|r| r.0.eq_ignore_ascii_case(key) && r.1.eq_ignore_ascii_case(value)),
-        UndoEntry::EnableTask(name) => UPD_TASKS.iter().any(|p| name.to_lowercase().starts_with(&p.to_lowercase())),
+        UndoEntry::Service { name, .. } => {
+            services().iter().chain(&upd_services()).chain(&kill_services()).chain(&watermark_services()).any(|s| s.0.eq_ignore_ascii_case(name))
+        }
+        UndoEntry::Registry { key, value, .. } => {
+            regs().into_iter().chain(ntfs_regs()).chain(bg_regs()).chain(vbs_regs()).chain(watermark_regs()).chain(hibernate_regs()).any(|r| r.0.eq_ignore_ascii_case(key) && r.1.eq_ignore_ascii_case(value))
+        }
+        UndoEntry::EnableTask(name) => UPD_TASKS.iter().chain(WATERMARK_TASKS.iter()).any(|p| name.to_lowercase().starts_with(&p.to_lowercase())),
         UndoEntry::DeleteTask(name) => name == WINGET_TASK,
         UndoEntry::DefenderExclusion { .. } | UndoEntry::HostsBlock => true,
+        // validated at parse time to a legal button action and our own shortcut name
+        UndoEntry::HibernateOff | UndoEntry::PowerButton { .. } | UndoEntry::Shortcut(_) => true,
     }
 }
 
@@ -714,6 +966,18 @@ fn restore_entry(entry: UndoEntry<'_>) -> bool {
             let ok = read_hosts(&path).is_ok_and(|text| write_hosts(&path, &strip_block(&text)).is_ok());
             let _ = run("ipconfig.exe", &["/flushdns"]);
             ok
+        }
+        UndoEntry::HibernateOff => run("powercfg.exe", &["/hibernate", "off"]).0,
+        UndoEntry::PowerButton { side, value } => {
+            let cmd = if side == "ac" { "/setacvalueindex" } else { "/setdcvalueindex" };
+            let v = format!("{value}");
+            let ok = run("powercfg.exe", &[cmd, "SCHEME_CURRENT", "SUB_BUTTONS", "PBUTTONACTION", &v]).0;
+            let _ = run("powercfg.exe", &["/setactive", "SCHEME_CURRENT"]);
+            ok
+        }
+        UndoEntry::Shortcut(path) => {
+            let p = Path::new(path);
+            p.is_file() && fs::remove_file(p).is_ok()
         }
     }
 }
@@ -764,7 +1028,7 @@ fn main() {
         Some(g) => match Group::parse(g) {
             Some(g) => g,
             None => {
-                eprintln!("{}", tf!("неизвестная группа '{g}' (updaters, defender, ntfs, dns, background, vbs)", "unknown group '{g}' (updaters, defender, ntfs, dns, background, vbs)", ja: "不明なグループ '{g}' (updaters、defender、ntfs、dns、background、vbs)", pt: "grupo desconhecido '{g}' (updaters, defender, ntfs, dns, background, vbs)", zh: "未知的组 '{g}'（updaters、defender、ntfs、dns、background、vbs）", es: "grupo desconocido '{g}' (updaters, defender, ntfs, dns, background, vbs)", de: "unbekannte Gruppe '{g}' (updaters, defender, ntfs, dns, background, vbs)", fr: "groupe inconnu '{g}' (updaters, defender, ntfs, dns, background, vbs)", tr: "'{g}' grubu bilinmiyor (updaters, defender, ntfs, dns, background, vbs)", tw: "未知的群組 '{g}'（updaters、defender、ntfs、dns、background、vbs）", uk: "невідома група '{g}' (updaters, defender, ntfs, dns, background, vbs)"));
+                eprintln!("{}", tf!("неизвестная группа '{g}' (updaters, defender, ntfs, dns, background, vbs, services, hibernate, watermark)", "unknown group '{g}' (updaters, defender, ntfs, dns, background, vbs, services, hibernate, watermark)", ja: "不明なグループ '{g}' (updaters、defender、ntfs、dns、background、vbs、services、hibernate、watermark)", pt: "grupo desconhecido '{g}' (updaters, defender, ntfs, dns, background, vbs, services, hibernate, watermark)", zh: "未知的组 '{g}'（updaters、defender、ntfs、dns、background、vbs、services、hibernate、watermark）", es: "grupo desconocido '{g}' (updaters, defender, ntfs, dns, background, vbs, services, hibernate, watermark)", de: "unbekannte Gruppe '{g}' (updaters, defender, ntfs, dns, background, vbs, services, hibernate, watermark)", fr: "groupe inconnu '{g}' (updaters, defender, ntfs, dns, background, vbs, services, hibernate, watermark)", tr: "'{g}' grubu bilinmiyor (updaters, defender, ntfs, dns, background, vbs, services, hibernate, watermark)", tw: "未知的群組 '{g}'（updaters、defender、ntfs、dns、background、vbs、services、hibernate、watermark）", uk: "невідома група '{g}' (updaters, defender, ntfs, dns, background, vbs, services, hibernate, watermark)"));
                 std::process::exit(2);
             }
         },
@@ -900,7 +1164,7 @@ mod tests {
         // the native start mode agrees with what sc.exe (the old way) reports, for every service debloat touches.
         // sc.exe translates the field name (START_TYPE is TIPO_INICIO on a Spanish Windows) but not the value
         // ("2   AUTO_START"), so the line is found by its value: a number, then the mode.
-        for (svc, _) in services().into_iter().chain(upd_services()) {
+        for (svc, _) in services().into_iter().chain(upd_services()).chain(kill_services()).chain(watermark_services()) {
             let (ok, out) = run("sc.exe", &["qc", svc]);
             let line = out
                 .lines()
@@ -918,7 +1182,7 @@ mod tests {
     #[test]
     fn every_registry_item_is_hkcu_or_hklm_and_unique() {
         let mut seen = std::collections::HashSet::new();
-        for (k, v, _, _) in regs().into_iter().chain(ntfs_regs()).chain(bg_regs()).chain(vbs_regs()) {
+        for (k, v, _, _) in regs().into_iter().chain(ntfs_regs()).chain(bg_regs()).chain(vbs_regs()).chain(watermark_regs()).chain(hibernate_regs()) {
             assert!(k.starts_with("HKLM\\") || k.starts_with("HKCU\\"), "{k}");
             assert!(seen.insert((k, v)), "duplicate {k} {v}");
         }
@@ -938,11 +1202,26 @@ mod tests {
 
     #[test]
     fn undo_refuses_what_debloat_never_changes() {
-        for ours in ["svc|DiagTrack|auto", r"reg|HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection|AllowTelemetry|-", r"task|\Adobe Acrobat Update Task", r"newtask|\WinRust\Update apps"] {
+        for ours in [
+            "svc|DiagTrack|auto",
+            r"reg|HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection|AllowTelemetry|-",
+            r"task|\Adobe Acrobat Update Task",
+            r"newtask|\WinRust\Update apps",
+            "svc|Spooler|auto",
+            "svc|edgeupdate|auto",
+            "svc|sppsvc|delayed-auto",
+            r"reg|HKCU\Control Panel\Desktop|PaintDesktopVersion|-",
+            r"reg|HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform|Manual|-",
+            r"task|\Microsoft\Windows\SoftwareProtectionPlatform\SvcRestartTask",
+            "hib|off",
+            "pwr|ac|0x00000001",
+            r"shortcut|C:\Users\me\Desktop\Hibernate.lnk",
+        ] {
             assert!(known(&parse_undo_line(ours).unwrap()), "{ours}");
         }
-        for planted in ["svc|WinDefend|disabled", r"reg|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableLUA|0", r"task|\Microsoft\x", r"newtask|\Microsoft\x"] {
-            assert!(!known(&parse_undo_line(planted).unwrap()), "{planted}");
+        for planted in ["svc|WinDefend|disabled", r"reg|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableLUA|0", r"task|\Microsoft\x", r"newtask|\Microsoft\x", r"shortcut|C:\Windows\System32\cmd.exe"] {
+            // the shortcut is rejected already at parse time; the rest parse but are not ours
+            assert!(!parse_undo_line(planted).is_some_and(|e| known(&e)), "{planted}");
         }
     }
 
@@ -980,10 +1259,29 @@ mod tests {
 
     #[test]
     fn groups_parse_and_have_own_files() {
-        let gs = ["updaters", "defender", "ntfs", "dns", "background", "vbs"].map(|g| Group::parse(g).unwrap());
+        let gs = ["updaters", "defender", "ntfs", "dns", "background", "vbs", "services", "hibernate", "watermark"].map(|g| Group::parse(g).unwrap());
         let files: std::collections::HashSet<_> = gs.iter().map(|g| g.file()).chain([Group::Base.file()]).collect();
-        assert_eq!(files.len(), 7);
+        assert_eq!(files.len(), 10);
         assert_eq!(Group::parse("x"), None);
+    }
+
+    #[test]
+    fn power_button_undo_accepts_only_legal_actions() {
+        assert!(matches!(parse_undo_line("pwr|ac|0x00000002"), Some(UndoEntry::PowerButton { side: "ac", value: 2 })));
+        assert!(matches!(parse_undo_line("pwr|dc|2"), Some(UndoEntry::PowerButton { side: "dc", value: 2 })));
+        for bad in ["pwr|ac|4", "pwr|ac|255", "pwr|xx|2", "pwr|ac|", "pwr|ac|garbage"] {
+            assert!(parse_undo_line(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn shortcut_undo_accepts_only_our_own_file_on_a_desktop() {
+        assert!(shortcut_undo_ok(r"C:\Users\me\Desktop\Hibernate.lnk"));
+        assert!(shortcut_undo_ok(r"C:\Users\me\OneDrive\Desktop\Hibernate.lnk"));
+        assert!(shortcut_undo_ok(r"C:\Users\Public\Desktop\Hibernate.lnk"));
+        for bad in [r"C:\Windows\System32\cmd.exe", r"C:\Users\me\Desktop\evil.lnk", r"C:\Users\me\Documents\Hibernate.lnk", r"C:\Users\me\Hibernate.lnk", ""] {
+            assert!(!shortcut_undo_ok(bad), "{bad}");
+        }
     }
 
     #[test]

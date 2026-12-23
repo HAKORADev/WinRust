@@ -146,6 +146,38 @@ every change of this patch is listed as it lands.
   Settings shows; the taskbar and Alt-Tab read "Settings (WinRust)" now. The photo viewer's title
   ("photo.jpg (1/8)  - Photo viewer") ends in "Photo viewer (WinRust)" in both of its shapes.
 
+### debloat.exe and the installer (the user's own kill list, integrated)
+
+- **"Services debloater"** (patch 2): the user's own service kill list became debloat.exe's
+  `services` group and a Tinkers row. On: 22 services go disabled with their old start modes saved
+  first (the 20 from the script plus Edge's two background updaters), the Edge updater processes are
+  stopped and its update folder is deleted — the one deliberate non-restore: Edge recreates the
+  folder itself when it needs an update, and the description says so. Off: every service returns as
+  it was. The script's `msedge.exe` kill and `explorer.exe` restart were left out on purpose — only
+  the five updater exes are stopped, and the toggle reports "some services need a reboot" instead of
+  killing the shell under the user.
+- **"Hibernate everywhere"** (patch 2): the script's sections 3-4 as one reversible row — hibernation
+  and fast startup on (both old values remembered), the physical power button hibernates on AC and
+  battery (the current 0-3 indexes are read, remembered and restored; an unreadable value is left
+  alone), and a "Hibernate" shortcut with Ctrl+Alt+H lands on the desktop (its real path is taken
+  from PowerShell, so a OneDrive-redirected desktop is recorded correctly; undo removes exactly that
+  file).
+- **"Remove the 'Activate Windows' watermark"** (patch 2): the script's section 5 as a reversible
+  row — the desktop stops painting the text, activation notifications are muted, the two licensing
+  services (`LicenseManager`, `sppsvc`) are disabled with their modes saved, and their four
+  `SvcRestartTask*` tasks join the undo whitelist. No shell restart — the text disappears after the
+  next sign-out. The description carries the script's own Store/Office licensing warning.
+- **The undo journal grew three audited entry kinds**: `hib|off`, `pwr|<ac|dc>|<0-3>` (a planted
+  line cannot set an arbitrary button action) and `shortcut|<path>` (only our own `Hibernate.lnk`
+  inside a folder named `Desktop` parses at all). The state check recognizes another hand: three of
+  five by-default-on kill-list services disabled, an existing `Hibernate.lnk`, or a set
+  `NotificationDisabled` read as "already set, not from here" — the user ran the .bat themselves.
+- **The installer carries the same option** (patch 2): a "Services debloater" row in the Cleanup
+  group next to "Turn off the junk". Its installed state is the group's undo file, so toggling it
+  from the Tinkers page reflects in the installer too; it copies `debloat.exe` itself when neither
+  the task manager nor "Turn off the junk" put one anywhere, and the installer window grew one row
+  for it (the layout assertion is compile-time).
+
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 
 Focus: the rough edges of daily use — clipboard, task manager numbers, keyboard handling, context

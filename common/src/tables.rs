@@ -515,6 +515,9 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "Notepad, Calculator, regedit, Event Viewer, Device Manager, Disk Management and Windows Media Player will be REPLACED by the WinRust ones (through the registry, system files stay). Uninstalling wintools brings them back." => "記事本、小算盤、登錄編輯程式、事件檢視器、裝置管理員、磁碟管理與 Windows Media Player 將被取代為 WinRust 版本（透過登錄檔重新導向，系統檔案保持不動）。解除安裝 wintools 即可還原。",
             "Turn off the junk" => "停用多餘功能",
             "Remove apps" => "移除預載程式",
+            "Services debloater" => "關閉多餘服務",
+            "Turns off the services on its list: legacy helpers, Delivery Optimization, printing and printer notifications, Windows Search and SysMain, shadow copies, Disk Management's virtual disks and the Edge background updater. Reversible changes only, old values are remembered." => "關閉清單上的服務：舊式輔助服務、傳遞最佳化、列印與印表機通知、Windows 搜尋與 SysMain、磁碟區陰影複製、磁碟管理的虛擬磁碟，以及 Edge 背景更新程式。僅做可還原的變更，舊設定值都會記錄下來。",
+            "While on: printing (including print-to-PDF), Start menu search, restore points and Disk Management do not work. The Edge update folder is deleted without restore — Edge recreates it itself when it updates. Turning it off brings every service back as it was; some go down after a reboot." => "開啟期間：列印（包括列印成 PDF）、開始功能表搜尋、還原點與磁碟管理無法使用。Edge 更新資料夾會被刪除且不還原——Edge 更新時會自行重建。關閉時每項服務都會恢復原狀；部分服務在重新開機後才停止。",
             // Search built-ins (plugins/rust-search/src/run.rs)
             "Windows Update" => "Windows 更新",
             // Start menu side links (common/src/style.rs: START_LINKS)
@@ -742,6 +745,9 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "Notepad, Calculator, regedit, Event Viewer, Device Manager, Disk Management and Windows Media Player will be REPLACED by the WinRust ones (through the registry, system files stay). Uninstalling wintools brings them back." => "Блокнот, Калькулятор, regedit, Перегляд подій, Диспетчер пристроїв, Керування дисками та Windows Media Player буде ЗАМІНЕНО версіями WinRust (через реєстр, системні файли залишаться). Видалення wintools поверне їх назад.",
             "Turn off the junk" => "Вимкнути зайве",
             "Remove apps" => "Видалити програми",
+            "Services debloater" => "Вимкнути зайві служби",
+            "Turns off the services on its list: legacy helpers, Delivery Optimization, printing and printer notifications, Windows Search and SysMain, shadow copies, Disk Management's virtual disks and the Edge background updater. Reversible changes only, old values are remembered." => "Вимикає служби зі свого списку: застарілі помічники, оптимізацію доставки, друк і повідомлення принтерів, пошук Windows і SysMain, тіньові копії, віртуальні диски керування дисками та фоновий оновлювач Edge. Лише оборотні зміни, старі значення зберігаються.",
+            "While on: printing (including print-to-PDF), Start menu search, restore points and Disk Management do not work. The Edge update folder is deleted without restore — Edge recreates it itself when it updates. Turning it off brings every service back as it was; some go down after a reboot." => "Доки увімкнено: друк (зокрема друк у PDF), пошук у меню «Пуск», точки відновлення й керування дисками не працюють. Теку оновлень Edge видалено без відновлення — Edge створить її сам під час оновлення. Вимкнення повертає кожну службу як була; частина служб вимкнеться після перезавантаження.",
             // Search built-ins (plugins/rust-search/src/run.rs)
             "Windows Update" => "Оновлення Windows",
             // Start menu side links (common/src/style.rs: START_LINKS)
