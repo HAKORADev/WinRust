@@ -369,7 +369,7 @@ pub(super) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> {
     }
     let grouped = group_on(dir);
     if sh::is_portable(dir) {
-        let mut rows: Vec<Row> = sh::portable_rows(dir)?.into_iter().map(|(name, folder)| Row { name, dir: folder, size: if folder { SIZE_UNKNOWN } else { 0 }, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }).collect();
+        let mut rows: Vec<Row> = sh::portable_rows(dir)?.into_iter().map(|(name, folder, time, size)| Row { name, dir: folder, size: if folder { SIZE_UNKNOWN } else { size }, time, icon: -1, thumb: -2, hdr: false, grp: -1 }).collect();
         sort_rows(&mut rows, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed), false);
         return Some(rows);
     }

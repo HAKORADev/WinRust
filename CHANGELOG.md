@@ -77,6 +77,17 @@ every change of this patch is listed as it lands.
   on a portable device goes straight to the shell's own menu, which offers no path verb for MTP
   items. Our row now sits on top of that menu as well; the copied text is the address-bar path
   ("Portable devices\Phone\…"), one per line when several are selected.
+- **A phone's rows carry their dates and sizes** (patch 2): a portable device's files are shell
+  items with no file-system FindData, so the rows were built with an empty time and a zero size —
+  the "Date modified" column read blank and its sort had nothing to sort on. The rows now take
+  their stamps from the device's shell property store (System.DateModified, System.Size — the
+  source Explorer reads), so dates fill in, the date and size sorts have values and the details
+  pane follows; where a device reports nothing the row keeps its old blank look.
+- **The sort arrow leaves the old column** (patch 2): clicking another header moved the sort and
+  the clicked column drew its arrow, but the column sorted before kept its stale arrow on screen —
+  the repaint after a sort only re-laid the list when a width actually changed and never touched
+  the header bar, so only hovering a header cleared it. The header now repaints after every sort
+  (and every folder load that changes it), so exactly one column carries the arrow.
 
 ### rs-launcher (the Run box, Win+R)
 

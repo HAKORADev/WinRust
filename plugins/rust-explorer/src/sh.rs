@@ -240,10 +240,16 @@ pub fn portable_devices() -> Vec<String> {
     }
 }
 
-/// The rows of a portable-device folder: (name, is folder). None when the device is gone.
-pub fn portable_rows(dir: &PathBuf) -> Option<Vec<(String, bool)>> {
+// A device's shell property store holds what a file-system FindData never will (MTP items have none): Explorer
+// reads its stamps there, so the date and size columns of a phone's rows fill in and their sorts sort.
+const STAMP_DATE_MODIFIED: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xb725f130_47ef_101a_a5f1_02608c9eebac), pid: 14 }; // System.DateModified
+const STAMP_SIZE: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xb725f130_47ef_101a_a5f1_02608c9eebac), pid: 12 }; // System.Size
+
+/// The rows of a portable-device folder: (name, is folder, modified time as FILETIME and size in bytes, both 0
+/// where the device does not say). None when the device is gone.
+pub fn portable_rows(dir: &PathBuf) -> Option<Vec<(String, bool, u64, u64)>> {
     if dir.as_os_str() == PORTABLE {
-        return Some(portable_devices().into_iter().map(|n| (n, true)).collect());
+        return Some(portable_devices().into_iter().map(|n| (n, true, 0, 0)).collect());
     }
     let it = ITEMS.with_borrow(|m| m.get(dir).cloned()).or_else(|| { portable_devices(); ITEMS.with_borrow(|m| m.get(dir).cloned()) })?;
     unsafe {
@@ -251,8 +257,15 @@ pub fn portable_rows(dir: &PathBuf) -> Option<Vec<(String, bool)>> {
             let shown = name_of(c, SIGDN_NORMALDISPLAY)?;
             use windows::Win32::System::SystemServices::SFGAO_FOLDER;
             let folder = c.GetAttributes(SFGAO_FOLDER).is_ok_and(|a| a.0 & SFGAO_FOLDER.0 != 0);
+            let (time, size) = match c.cast::<IShellItem2>() {
+                Ok(two) => {
+                    let time = two.GetFileTime(&STAMP_DATE_MODIFIED).ok().map(|ft| ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64).unwrap_or(0);
+                    (time, if folder { 0 } else { two.GetUInt64(&STAMP_SIZE).unwrap_or(0) })
+                }
+                Err(_) => (0, 0),
+            };
             ITEMS.with_borrow_mut(|m| m.insert(dir.join(&shown), c.clone()));
-            Some((shown, folder))
+            Some((shown, folder, time, size))
         }).collect())
     }
 }

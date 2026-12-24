@@ -1031,7 +1031,13 @@ unsafe fn fit_browser_columns_w(list: HWND, client_width: i32) {
     }
     let widths = column_widths(columns_right(client_width), want, min, sc(200));
     let cur: [i32; 4] = [0, 1, 2, 3].map(|k| SendMessageW(list, LVM_GETCOLUMNWIDTH, k, 0) as i32);
-    if widths == cur { return; }
+    if widths == cur {
+        // the widths may not move while the sort arrow did: the header paints its own arrow, so without a repaint
+        // the column sorted before keeps its stale arrow until a hover repaints the bar (patch 2)
+        let hdr = SendMessageW(list, LVM_GETHEADER, 0, 0) as HWND;
+        if !hdr.is_null() { InvalidateRect(hdr, ptr::null(), 0); }
+        return;
+    }
     // all changed widths at once, then one complete repaint: a drag or a folder-size arrival never paints a column
     // beside an old layout or leaves an old divider line behind (that looked like ghosting on fast moves)
     SendMessageW(list, WM_SETREDRAW, 0, 0);
