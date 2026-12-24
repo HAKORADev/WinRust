@@ -88,6 +88,34 @@ every change of this patch is listed as it lands.
   the repaint after a sort only re-laid the list when a width actually changed and never touched
   the header bar, so only hovering a header cleared it. The header now repaints after every sort
   (and every folder load that changes it), so exactly one column carries the arrow.
+- **A phone shows its model, not "MTP USB Device"** (patch 2): the device row under This PC took
+  the shell's display name, which is whatever the driver registered — often the generic "MTP USB
+  Device" — while Windows Explorer shows the model the device itself reports. The rows now ask the
+  Windows Portable Devices manager for the friendly name first ("Pixel 9"), and the driver's name
+  only stands in where the device reports none. The same model name labels every folder inside the
+  device, in the address bar and on the device's own menu titles; it follows the device's USB mode
+  (media transfer or full storage read-write — both are MTP, and the row disappears in charging
+  mode exactly as it does in Explorer, because Windows exposes no device to name).
+- **"New folder" works on a phone** (patch 2): portable folders were excluded from creation, so the
+  New menu never showed and a Ctrl+Shift+N on a phone did nothing — silently, no crash, no box.
+  A device folder has no file-system path, so `mkdir` could never be the answer: the folder is now
+  made through the device's own content API (open the device, walk to the folder by name, create
+  the object — what Explorer's shell does underneath). Taken names are skipped against the listing
+  the device has already shown ("New folder (2)", …), and every refusal comes back as a message
+  instead of silence. The undo journal only knows file-system paths, so a device creation marks the
+  next Ctrl+Z as explained-unsupported rather than guessing; the New submenu on a phone offers the
+  folder alone (no ShellNew file types), and plain flash or external drives keep their full menu.
+- **A pasted file's size does not stay 0 on a phone** (patch 2): a device's shell folder keeps its
+  whole tree inside one shell item, so re-enumerating the cached one kept reporting what the device
+  said last time — a file pasted a second ago appeared with size 0 and empty date, and only
+  reopening the folder (which rebuilt the chain from This PC) refreshed them. Every listing of a
+  device folder now walks a fresh chain (This PC → device → storages → folder) instead of reusing
+  the cached item, so a refresh shows the real sizes and stamps at once; a segment the device no
+  longer shows reports "not found" instead of guessing.
+- **Paste says how many items are waiting** (patch 2, KDE Dolphin's touch): the background menu's
+  Paste row reads "Paste one item" or "Paste 3 items" — the count comes from the clipboard for
+  real files, a phone's shell items and virtual files alike; where the count cannot be read the
+  row keeps its plain "Paste".
 
 ### rs-launcher (the Run box, Win+R)
 

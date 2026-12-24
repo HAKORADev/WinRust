@@ -118,16 +118,23 @@ pub fn init() { unsafe { let _ = OleInitialize(None); } }
 
 // ---------- phones, cameras and other portable (MTP) devices ----------
 // They are not drives: Windows shows them under This PC through the shell. Their folders get readable paths here
-// ("Portable devices\Nothing Phone\Internal storage\DCIM"), mapped to the shell's own items. Their parsing names do not survive
+// ("Portable devices\Pixel 9\Internal storage\DCIM"), mapped to the shell's own items. Their parsing names do not survive
 // SHCreateItemFromParsingName on some phones: the storage folder then never opened (#319).
 
 pub const PORTABLE: &str = "Portable devices";
 
 thread_local! {
     static ITEMS: RefCell<std::collections::HashMap<PathBuf, IShellItem>> = RefCell::new(std::collections::HashMap::new());
+    /// The device a row name belongs to, by the name it is shown under, → its Windows Portable Devices id.
+    /// Rebuilt with every listing, so a device that left is dropped from it.
+    static DEVICES: RefCell<std::collections::HashMap<String, String>> = RefCell::new(std::collections::HashMap::new());
 }
 
 pub fn is_portable(p: &PathBuf) -> bool { p.starts_with(PORTABLE) }
+
+/// A WPD id as it is matched: the shell's parsing name and the manager's can end in different interface GUIDs
+/// (`#{...}`), so the match runs on the device part alone, in lower case.
+fn device_key(s: &str) -> String { s.split_once("#{").map_or(s, |(a, _)| a).to_lowercase() }
 
 /// Resolve Paste after the menu closes. A portable item is a Shell object, not a directory on disk.
 pub fn paste_target<'a>(dir: &'a Path, paths: &'a [PathBuf]) -> Result<&'a Path> {
@@ -222,11 +229,47 @@ fn shell_enumeration_keeps_partial_batches_and_restarts_on_failure() {
     }
 }
 
+/// What the Windows Portable Devices manager calls every connected device: its id and the model name
+/// ("Pixel 9"), keyed by `device_key`. The shell's own display name is whatever the driver registered and
+/// can be the generic "MTP USB Device" — Explorer shows the model, and so do we (patch 2).
+fn portable_device_names() -> std::collections::HashMap<String, (String, String)> {
+    use windows::Win32::Devices::PortableDevices::IPortableDeviceManager;
+    let mut out = std::collections::HashMap::new();
+    unsafe {
+        let Ok(m) = CoCreateInstance::<_, IPortableDeviceManager>(&DEVICE_MANAGER, None, CLSCTX_INPROC_SERVER) else { return out };
+        let mut n = 0u32;
+        if m.GetDevices(std::ptr::null_mut(), &mut n).is_err() || n == 0 { return out; }
+        let mut ids = vec![PWSTR::null(); n as usize];
+        if m.GetDevices(ids.as_mut_ptr(), &mut n).is_err() { return out; }
+        for id in ids.into_iter().take(n as usize) {
+            if id.is_null() { continue; }
+            let text = id.to_string().ok();
+            CoTaskMemFree(Some(id.0 as *mut c_void));
+            let Some(pnp) = text else { continue };
+            let friendly = (|| -> Option<String> {
+                let wide_pnp = wide_text(&pnp);
+                let mut len = 0u32;
+                m.GetDeviceFriendlyName(PCWSTR(wide_pnp.as_ptr()), PWSTR::null(), &mut len).ok()?;
+                if len == 0 { return None; }
+                let mut wide = vec![0u16; len as usize];
+                m.GetDeviceFriendlyName(PCWSTR(wide_pnp.as_ptr()), PWSTR(wide.as_mut_ptr()), &mut len).ok()?;
+                while wide.last() == Some(&0) { wide.pop(); }
+                let name = String::from_utf16_lossy(&wide);
+                (!name.is_empty()).then_some(name)
+            })();
+            out.insert(device_key(&pnp), (pnp, friendly.unwrap_or_default()));
+        }
+    }
+    out
+}
+
 /// The devices under This PC that are not drives (no file-system path): phones, cameras, media players.
 pub fn portable_devices() -> Vec<String> {
     unsafe {
         let Ok(pc) = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, None) else { return vec![] };
-        children(&pc).unwrap_or_default().iter().filter_map(|it| {
+        let names = portable_device_names();
+        let mut found = std::collections::HashMap::new();
+        let rows = children(&pc).unwrap_or_default().iter().filter_map(|it| {
             use windows::Win32::System::SystemServices::{SFGAO_FILESYSANCESTOR, SFGAO_FILESYSTEM, SFGAO_FOLDER};
             let a = it.GetAttributes(SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_FILESYSANCESTOR).ok()?.0;
             // drives and known folders carry a file-system path or contain one; a device has neither
@@ -234,9 +277,18 @@ pub fn portable_devices() -> Vec<String> {
             let parse = name_of(it, SIGDN_DESKTOPABSOLUTEPARSING)?;
             if !parse.contains(r"\\?\") { return None; } // device paths (\\?\usb#..., \\?\swd#wpdbusenum#...), not shell folders like Network
             let shown = name_of(it, SIGDN_NORMALDISPLAY)?;
+            // the model name the device itself reports wins ("Pixel 9"); the driver's "MTP USB Device" only stands in
+            let (shown, wpd) = match names.get(&device_key(&parse)) {
+                Some((wpd, model)) if !model.is_empty() => (model.clone(), wpd.clone()),
+                Some((wpd, _)) => (shown.clone(), wpd.clone()),
+                None => (shown.clone(), parse.clone()),
+            };
             ITEMS.with_borrow_mut(|m| m.insert(PathBuf::from(PORTABLE).join(&shown), it.clone()));
+            found.insert(shown.clone(), wpd);
             Some(shown)
-        }).collect()
+        }).collect::<Vec<_>>();
+        DEVICES.with_borrow_mut(|m| *m = found); // a device that left is not in the new map
+        rows
     }
 }
 
@@ -245,13 +297,36 @@ pub fn portable_devices() -> Vec<String> {
 const STAMP_DATE_MODIFIED: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xb725f130_47ef_101a_a5f1_02608c9eebac), pid: 14 }; // System.DateModified
 const STAMP_SIZE: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xb725f130_47ef_101a_a5f1_02608c9eebac), pid: 12 }; // System.Size
 
+/// A fresh shell item for a portable path, rebuilt by walking its display names down from This PC.
+/// WPDFS keeps a device's whole tree inside one shell item, so re-enumerating the cached one keeps
+/// reporting what the device said last time — a file pasted a second ago kept its size 0 (and its stamp
+/// empty) until the folder was reopened, which is what rebuilt the chain. Every listing walks fresh now.
+fn fresh_portable_item(dir: &PathBuf) -> Option<IShellItem> {
+    let mut path = PathBuf::from(PORTABLE);
+    let mut comps = dir.strip_prefix(PORTABLE).ok()?.iter();
+    // the device level: portable_devices() rebuilds the device items from This PC every time
+    path.push(comps.next()?.to_str()?);
+    portable_devices();
+    let mut it = ITEMS.with_borrow(|m| m.get(&path).cloned());
+    for seg in comps {
+        let want = seg.to_str()?;
+        let parent = it?;
+        // a child item freshly enumerated from a freshly walked parent: this is what makes the stamps fresh
+        let child = unsafe { children(&parent)? }.into_iter().find(|c| unsafe { name_of(c, SIGDN_NORMALDISPLAY).as_deref() == Some(want) })?;
+        path.push(want);
+        ITEMS.with_borrow_mut(|m| m.insert(path.clone(), child.clone()));
+        it = Some(child);
+    }
+    it
+}
+
 /// The rows of a portable-device folder: (name, is folder, modified time as FILETIME and size in bytes, both 0
 /// where the device does not say). None when the device is gone.
 pub fn portable_rows(dir: &PathBuf) -> Option<Vec<(String, bool, u64, u64)>> {
     if dir.as_os_str() == PORTABLE {
         return Some(portable_devices().into_iter().map(|n| (n, true, 0, 0)).collect());
     }
-    let it = ITEMS.with_borrow(|m| m.get(dir).cloned()).or_else(|| { portable_devices(); ITEMS.with_borrow(|m| m.get(dir).cloned()) })?;
+    let it = fresh_portable_item(dir).or_else(|| ITEMS.with_borrow(|m| m.get(dir).cloned()))?;
     unsafe {
         Some(children(&it)?.iter().filter_map(|c| {
             let shown = name_of(c, SIGDN_NORMALDISPLAY)?;
@@ -279,6 +354,128 @@ pub fn open_portable(h: *mut c_void, p: &PathBuf) -> Result<()> {
         let r = ShellExecuteExW(&mut ei);
         CoTaskMemFree(Some(pidl as *const c_void));
         r
+    }
+}
+
+// ---------- making a folder on a device (WPD) ----------
+// A phone folder has no file-system path: `fs::create_dir` could never work, and "New folder" used to be
+// silently unavailable on phones. Windows Portable Devices is what Explorer's shell talks underneath, so we
+// do the same: open the device, walk to the folder by name, create the object, report every refusal.
+
+const DEVICE_MANAGER: GUID = GUID::from_u128(0x0af10cec_2ecd_4b92_9581_34f6ae0637f3); // CLSID_PortableDeviceManager
+const DEVICE_CLASS: GUID = GUID::from_u128(0x728a21c5_3d9e_48d7_9810_864848f0f404); // CLSID_PortableDevice
+const DEVICE_VALUES: GUID = GUID::from_u128(0x0c15d503_d017_47ce_9016_7b3f978721cc); // CLSID_PortableDeviceValues
+const DEVICE_KEYS: GUID = GUID::from_u128(0xde2d022d_2480_43be_97f0_d1fa2cf98f4f); // CLSID_PortableDeviceKeyCollection
+/// The object id a device gives its root: every walk starts here.
+const DEVICE_ROOT: &str = "DEVICE";
+/// HRESULT from ERROR_FILE_NOT_FOUND: the device does not show a folder the view names (it left, or the view is stale).
+pub(super) const DEVICE_NOT_FOUND: HRESULT = HRESULT(0x8007_0002u32 as i32);
+
+fn wide_text(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
+
+/// The WPD object id of the folder the path names, walked by display name from the device root: shell items
+/// carry no ids. A segment that the device does not have is an error, never a guess.
+unsafe fn portable_object_id(content: &windows::Win32::Devices::PortableDevices::IPortableDeviceContent, segments: &[String]) -> Result<String> { unsafe {
+    use windows::Win32::Devices::PortableDevices::{IPortableDeviceKeyCollection, WPD_OBJECT_NAME, WPD_OBJECT_ORIGINAL_FILE_NAME};
+    let keys: IPortableDeviceKeyCollection = CoCreateInstance(&DEVICE_KEYS, None, CLSCTX_INPROC_SERVER)?;
+    keys.Add(&WPD_OBJECT_NAME)?;
+    keys.Add(&WPD_OBJECT_ORIGINAL_FILE_NAME)?;
+    let props = content.Properties()?;
+    let mut parent = DEVICE_ROOT.to_string();
+    'walk: for want in segments {
+        let wide = wide_text(&parent);
+        let en = content.EnumObjects(0, PCWSTR(wide.as_ptr()), None)?;
+        let mut buf = [PWSTR::null(); 32];
+        loop {
+            let mut n = 0u32;
+            let hr = en.Next(&mut buf, &mut n);
+            // the whole batch is freed before the walk goes down, whichever id matched
+            let mut found: Option<String> = None;
+            for id in buf.iter_mut().take(n as usize) {
+                if id.is_null() { continue; }
+                let id_text = id.to_string().ok();
+                let matched = id_text.as_deref().and_then(|it| {
+                    let values = props.GetValues(PCWSTR(wide_text(it).as_ptr()), &keys).ok()?;
+                    let name = values.GetStringValue(&WPD_OBJECT_NAME).ok().and_then(|s| { let t = s.to_string().ok(); CoTaskMemFree(Some(s.0 as *mut c_void)); t });
+                    let file = values.GetStringValue(&WPD_OBJECT_ORIGINAL_FILE_NAME).ok().and_then(|s| { let t = s.to_string().ok(); CoTaskMemFree(Some(s.0 as *mut c_void)); t });
+                    Some([name, file])
+                }).is_some_and(|n| n.into_iter().flatten().any(|s| s.to_lowercase() == want.to_lowercase()));
+                if found.is_none() && matched { found = id_text; }
+                CoTaskMemFree(Some(id.0 as *mut c_void));
+            }
+            if let Some(next) = found { parent = next; continue 'walk; } // the object id, not the display name: it parents the next level
+            if hr.is_err() || n == 0 { break; }
+        }
+        return Err(Error::from_hresult(DEVICE_NOT_FOUND));
+    }
+    Ok(parent)
+} }
+
+/// Creates a folder named `name` inside the folder the path names, through the device's WPD content API:
+/// content type folder, format Properties-Only (the MTP "Association" a folder is), parent from the walk.
+unsafe fn create_on_device(device: &str, segments: &[String], name: &str) -> Result<()> { unsafe {
+    use windows::Win32::Devices::PortableDevices::{IPortableDevice, IPortableDeviceValues, WPD_CONTENT_TYPE_FOLDER, WPD_OBJECT_CONTENT_TYPE, WPD_OBJECT_FORMAT, WPD_OBJECT_FORMAT_PROPERTIES_ONLY, WPD_OBJECT_NAME, WPD_OBJECT_ORIGINAL_FILE_NAME, WPD_OBJECT_PARENT_ID};
+    let wpd = DEVICES.with_borrow(|m| m.get(device).cloned())
+        .or_else(|| { portable_devices(); DEVICES.with_borrow(|m| m.get(device).cloned()) })
+        .ok_or_else(Error::empty)?;
+    let dev: IPortableDevice = CoCreateInstance(&DEVICE_CLASS, None, CLSCTX_INPROC_SERVER)?;
+    let wide_id = wide_text(&wpd);
+    dev.Open(PCWSTR(wide_id.as_ptr()), None)?;
+    let content = dev.Content()?;
+    let parent = portable_object_id(&content, segments)?;
+    let values: IPortableDeviceValues = CoCreateInstance(&DEVICE_VALUES, None, CLSCTX_INPROC_SERVER)?;
+    let wide_parent = wide_text(&parent);
+    let wide_name = wide_text(name);
+    values.SetStringValue(&WPD_OBJECT_PARENT_ID, PCWSTR(wide_parent.as_ptr()))?;
+    values.SetGuidValue(&WPD_OBJECT_CONTENT_TYPE, &WPD_CONTENT_TYPE_FOLDER)?;
+    values.SetGuidValue(&WPD_OBJECT_FORMAT, &WPD_OBJECT_FORMAT_PROPERTIES_ONLY)?;
+    values.SetStringValue(&WPD_OBJECT_NAME, PCWSTR(wide_name.as_ptr()))?;
+    values.SetStringValue(&WPD_OBJECT_ORIGINAL_FILE_NAME, PCWSTR(wide_name.as_ptr()))?;
+    let mut new_id = PWSTR::null();
+    let r = content.CreateObjectWithPropertiesOnly(&values, &mut new_id);
+    if !new_id.is_null() { CoTaskMemFree(Some(new_id.0 as *mut c_void)); }
+    r
+} }
+
+/// "New folder" on a phone: the free-name loop runs against the rows the device has already shown (a taken
+/// name is skipped before the device sees it), the first free name is created for real. Every device refusal
+/// comes back as an error for the caller to show — this used to fail without a word.
+pub fn new_portable_folder(dir: &PathBuf, base: &str) -> std::result::Result<String, Error> {
+    let Some(rel) = dir.strip_prefix(PORTABLE).ok() else { return Err(Error::empty()) };
+    let Some(device) = rel.iter().next().map(|s| s.to_string_lossy().into_owned()) else { return Err(Error::empty()) };
+    let segments: Vec<String> = rel.iter().skip(1).map(|s| s.to_string_lossy().into_owned()).collect();
+    let taken = |name: &str| super::ST.with_borrow(|st| st.dir == *dir && st.rows.iter().any(|r| !r.hdr && r.name.to_lowercase() == name.to_lowercase()));
+    for n in 1..=9999u32 {
+        let name = super::actions::new_entry_name(base, true, n);
+        if taken(&name) { continue; }
+        return unsafe { create_on_device(&device, &segments, &name) }.map(|_| name);
+    }
+    Err(Error::empty())
+}
+
+/// How many items the clipboard holds for Paste (files, a phone's shell items, virtual files). None: cannot say.
+pub fn clip_count() -> Option<usize> {
+    unsafe {
+        let data = OleGetClipboard().ok()?;
+        let fmt_hdrop = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        if let Ok(mut med) = data.GetData(&fmt_hdrop) {
+            let n = DragQueryFileW(HDROP(med.u.hGlobal.0), u32::MAX, None) as usize;
+            ReleaseStgMedium(&mut med);
+            if n > 0 { return Some(n); }
+        }
+        // a phone's shell items ("Shell IDList Array") and virtual files ("FileGroupDescriptor*") both lead
+        // with a 32-bit count: CIDA.cidl and FILEGROUPDESCRIPTOR.cItems
+        let fmt = |name: PCWSTR| FORMATETC { cfFormat: RegisterClipboardFormatW(name) as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        for name in [w!("Shell IDList Array"), w!("FileGroupDescriptorW"), w!("FileGroupDescriptor")] {
+            if let Ok(mut med) = data.GetData(&fmt(name)) {
+                let p = GlobalLock(med.u.hGlobal) as *const u32;
+                let n = (!p.is_null()).then(|| *p as usize);
+                let _ = GlobalUnlock(med.u.hGlobal);
+                ReleaseStgMedium(&mut med);
+                if let Some(n) = n.filter(|n| *n > 0) { return Some(n); }
+            }
+        }
+        None
     }
 }
 

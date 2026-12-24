@@ -107,7 +107,11 @@ pub(super) struct Choices {
 }
 
 pub(super) unsafe fn populate(new: HMENU) -> Choices {
-    let new_kinds = kinds();
+    // a phone gets New folder alone: its registry has no ShellNew types, and a file made of nothing
+    // is not something every device accepts (patch 2)
+    let on_device = sh::is_portable(&cur_dir().to_path_buf());
+    let mut new_kinds = kinds();
+    if on_device { new_kinds.truncate(1); }
     let key = winrust_common::shortcuts::get(winrust_common::shortcuts::Action::ExplorerNewFolder);
     let mut new_icons = Vec::new();
     for (i, k) in new_kinds.iter().enumerate() {
@@ -121,8 +125,10 @@ pub(super) unsafe fn populate(new: HMENU) -> Choices {
             new_icons.push(bmp);
         }
     }
-    menu::sep(new);
-    menu::item(new, NEW_TYPE_ID as usize, "\u{E710}", t!("Добавить тип файла…", "Add new file type…", ja: "ファイルの種類を追加…", pt: "Adicionar tipo de arquivo…", zh: "新建文件类型…", es: "Agregar tipo de archivo…", de: "Dateityp hinzufügen…", fr: "Ajouter un type de fichier…", tr: "Dosya türü ekle…", tw: "新增檔案類型…", uk: "Додати новий тип файлу…"), false);
+    if !on_device {
+        menu::sep(new);
+        menu::item(new, NEW_TYPE_ID as usize, "\u{E710}", t!("Добавить тип файла…", "Add new file type…", ja: "ファイルの種類を追加…", pt: "Adicionar tipo de arquivo…", zh: "新建文件类型…", es: "Agregar tipo de archivo…", de: "Dateityp hinzufügen…", fr: "Ajouter un type de fichier…", tr: "Dosya türü ekle…", tw: "新增檔案類型…", uk: "Додати новий тип файлу…"), false);
+    }
     Choices { kinds: new_kinds, icons: new_icons }
 }
 

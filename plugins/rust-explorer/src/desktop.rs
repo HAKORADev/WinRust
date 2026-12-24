@@ -262,11 +262,16 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
     // One row per family: two kinds of "new", five ways to open a terminal here, six switches of how the desktop looks.
     // A column of nineteen equal rows is read from the top every time; each family is a submenu now.
     let disk = env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join(r"winrust-disk\wiztree.exe")).filter(|p| p.is_file());
-    let paste_lbl = t!("Вставить", "Paste", ja: "貼り付け", pt: "Colar", zh: "粘贴", es: "Pegar", de: "Einfügen", fr: "Coller", tr: "Yapıştır", tw: "貼上", uk: "Вставити");
+    // KDE's Dolphin says what Paste will do: how many items are waiting on the clipboard (patch 2)
+    let paste_lbl = match sh::clip_count() {
+        Some(1) => t!("Вставить один элемент", "Paste one item", ja: "1 個のアイテムを貼り付け", pt: "Colar um item", zh: "粘贴 1 个项目", es: "Pegar un elemento", de: "Ein Element einfügen", fr: "Coller un élément", tr: "Bir öğe yapıştır", tw: "貼上一個項目", ko: "항목 1개 붙여넣기", uk: "Вставити один елемент").to_string(),
+        Some(n) => tf!("Вставить {} шт.", "Paste {} items", ja: "{} 個のアイテムを貼り付け", pt: "Colar {} itens", zh: "粘贴 {} 个项目", es: "Pegar {} elementos", de: "{} Elemente einfügen", fr: "Coller {} éléments", tr: "{} öğe yapıştır", tw: "貼上 {} 個項目", ko: "항목 {}개 붙여넣기", uk: "Вставити {} елементів", n),
+        None => t!("Вставить", "Paste", ja: "貼り付け", pt: "Colar", zh: "粘贴", es: "Pegar", de: "Einfügen", fr: "Coller", tr: "Yapıştır", tw: "貼上", uk: "Вставити").to_string(),
+    };
     let new = CreatePopupMenu();
     let choices = newfile::populate(new);
     menu::submenu(m, "\u{E710}", new_label(), new);
-    if sh::can_paste() { menu::item(m, 3, "\u{E77F}", paste_lbl, false); } else { menu::item_off(m, 3, "\u{E77F}", paste_lbl); }
+    if sh::can_paste() { menu::item(m, 3, "\u{E77F}", &paste_lbl, false); } else { menu::item_off(m, 3, "\u{E77F}", &paste_lbl); }
     // Explorer's "Paste shortcut": a .lnk to each copied file or folder, right under Paste
     if sh::can_paste_link() && !in_zip() { menu::item(m, 48, "\u{E71B}", paste_shortcut_label(), false); } else { menu::item_off(m, 48, "\u{E71B}", paste_shortcut_label()); }
     if console_dir(&cur_dir()) {

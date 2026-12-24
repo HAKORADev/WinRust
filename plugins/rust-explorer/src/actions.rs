@@ -54,9 +54,10 @@ pub(super) fn new_text_label() -> &'static str { t!("Новый текстовы
 /// The name a new text document gets on disk.
 pub(super) fn new_text_name() -> &'static str { t!("Новый текстовый документ.txt", "New text document.txt", ja: "新しいテキスト ドキュメント.txt", pt: "Novo documento de texto.txt", zh: "新建文本文档.txt", es: "Nuevo documento de texto.txt", de: "Neues Textdokument.txt", fr: "Nouveau document texte.txt", tr: "Yeni metin belgesi.txt", tw: "新增文字文件.txt", ko: "새 텍스트 문서.txt", uk: "Новий текстовий документ.txt") }
 
-/// True when the current view can get new items: a real folder (not This PC, an archive, a phone or the Recycle Bin) and not search results.
+/// True when the current view can get new items: a real folder (not This PC, an archive or the Recycle Bin)
+/// and not search results. A phone counts too (patch 2): its folder is made through the device, not the file system.
 pub(super) fn can_create(dir: &Path) -> bool {
-    !ui::searching() && !this_pc(dir) && !is_bin(dir) && zipx::split_zip(dir).is_none() && !sh::is_portable(&dir.to_path_buf())
+    !ui::searching() && !this_pc(dir) && !is_bin(dir) && zipx::split_zip(dir).is_none()
 }
 
 /// The name a new item gets on try `n`: "New folder", "New folder (2)", ...; a file keeps its extension.
@@ -70,6 +71,12 @@ pub(super) fn creation_error(dir: &Path, name: &str, e: &std::io::Error) -> Stri
     tf!("Не удалось создать «{}» в папке {}: {}", "Couldn't create \"{}\" in {}: {}", ja: "{} を {} に作成できませんでした: {}", pt: "Não foi possível criar \"{}\" em {}: {}", zh: "无法创建“{}”（{}）：{}", es: "No se pudo crear \"{}\" en {}: {}", de: "\"{}\" konnte in {} nicht erstellt werden: {}", fr: "Impossible de créer « {} » dans {} : {}", tr: "\"{}\" {} klasöründe oluşturulamadı: {}", tw: "無法建立「{}」（{}）：{}", ko: "{}을(를) {}에 만들 수 없습니다: {}", uk: "Не вдалося створити «{}» у теці {}: {}", name, dir.display(), e)
 }
 
+/// The device refused (or could not) make the folder: the same box a disk creation shows, with the model name.
+fn device_creation_error(dir: &Path, name: &str, e: &windows::core::Error) -> String {
+    let device = dir.components().nth(1).map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+    tf!("Не удалось создать «{0}» на {1}: {2}", "Couldn't create \"{0}\" on {1}: {2}", ja: "「{0}」を {1} に作成できませんでした: {2}", pt: "Não foi possível criar \"{0}\" em {1}: {2}", zh: "无法在 {1} 上创建“{0}”：{2}", es: "No se pudo crear \"{0}\" en {1}: {2}", de: "\"{0}\" konnte auf {1} nicht erstellt werden: {2}", fr: "Impossible de créer « {0} » sur {1} : {2}", tr: "\"{0}\" öğesi {1} üzerinde oluşturulamadı: {2}", tw: "無法在 {1} 上建立「{0}」：{2}", ko: "{1}에 \"{0}\"을(를) 만들 수 없습니다: {2}", uk: "Не вдалося створити «{0}» на {1}: {2}", name, device, e.message())
+}
+
 /// New folder / new empty file with a free name ("New folder", "New folder (2)", ...); returns the name it got.
 /// An existing item is never opened or truncated: folders are made with mkdir, files with CREATE_NEW, and a name taken
 /// since the last try is simply the next number. Failures come back as a text for the user, never as a silent None.
@@ -80,6 +87,18 @@ pub(super) fn new_entry(dir: &PathBuf, base: &str, folder: bool) -> Result<Strin
 pub(super) fn new_entry_with(dir: &PathBuf, base: &str, folder: bool, mut fill: impl FnMut(&mut fs::File) -> std::io::Result<()>) -> Result<String, String> {
     if zipx::split_zip(dir).is_some() {
         return Err(t!("Эта папка находится внутри архива: здесь нельзя создавать файлы и папки", "This folder is inside an archive: new items cannot be created here", ja: "このフォルダーはアーカイブ内にあります: ここでは新しい項目を作成できません", pt: "Esta pasta está dentro de um arquivo: não é possível criar novos itens aqui", zh: "此文件夹位于压缩文件内：无法在此创建新项目", es: "Esta carpeta está dentro de un archivo: no se pueden crear elementos nuevos aquí", de: "Dieser Ordner liegt in einem Archiv: Hier können keine neuen Elemente erstellt werden", fr: "Ce dossier se trouve dans une archive : impossible d’y créer de nouveaux éléments", tr: "Bu klasör bir arşivin içinde: burada yeni öğe oluşturulamaz", tw: "此資料夾位於壓縮檔內：無法在此建立新項目", ko: "이 폴더는 압축 파일 안에 있어 새 항목을 만들 수 없습니다", uk: "Ця тека всередині архіву: тут не можна створювати файли й теки").to_string());
+    }
+    if sh::is_portable(dir) {
+        // A phone folder has no file-system path, so the disk loop below cannot make one: the folder goes
+        // through the device's own content API (sh::new_portable_folder). A device object is beyond WinRust's
+        // undo journal (it only knows file-system paths), so Ctrl+Z explains itself instead of guessing.
+        if !folder {
+            // only "New folder" is offered on a phone; this stands guard for anything that slips through
+            return Err(t!("На устройстве можно создать только папку", "Only a folder can be created on a device", ja: "デバイスに作成できるのはフォルダーのみです", pt: "Apenas uma pasta pode ser criada em um dispositivo", zh: "设备上只能创建文件夹", es: "Solo se puede crear una carpeta en un dispositivo", de: "Auf einem Gerät kann nur ein Ordner erstellt werden", fr: "Seul un dossier peut être créé sur un appareil", tr: "Bir cihazda yalnızca klasör oluşturulabilir", tw: "裝置上只能建立資料夾", ko: "장치에는 폴더만 만들 수 있습니다", uk: "На пристрої можна створити лише теку").to_string());
+        }
+        let made = sh::new_portable_folder(dir, base).map_err(|e| device_creation_error(dir, base, &e));
+        if made.is_ok() { record_unsupported(); }
+        return made;
     }
     let mut last = (new_entry_name(base, folder, 1), None);
     for n in 1..=9999u32 {
