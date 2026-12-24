@@ -66,6 +66,12 @@ every change of this patch is listed as it lands.
   switches — "Preview on hover", "Hidden items", "Navigation pane" and the "'Map network drive'
   row" switch — while the folder's own menu (right-click on empty space) no longer repeats them.
   The button's tooltip reads "See more" to match what it opens.
+- **A bare start opens This PC, not `C:\`** (patch 2): starting the explorer without a folder on its
+  command line — Win+R typing its name, the taskbar's File Explorer pin, any bare launch — took its
+  default from `C:\`, so the window (and the tab an open window gained from a bare launch) showed a
+  drive root where a home view belongs. The default is This PC now, the same place Win+E and the
+  address bar already land; an explicit folder on the command line still opens exactly what was
+  asked, and a bare start with a remembered tab session still restores the session.
 - **"Copy as path" now rides on a phone's menu too** (patch 2): right-clicking files or folders has
   had it since patch 1 — the row under "Copy", and Ctrl+Shift+C does the same anywhere — but an item
   on a portable device goes straight to the shell's own menu, which offers no path verb for MTP

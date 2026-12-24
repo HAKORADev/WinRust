@@ -71,11 +71,12 @@ fn parse_target_args(args: impl Iterator<Item = String>) -> ((PathBuf, Option<St
     }
     let explicit = !rest.is_empty();
     if rest.is_empty() {
-        return ((PathBuf::from("C:\\"), None), false);
+        // a bare start (Win+R, the taskbar's File Explorer pin, a bare `rust-explorer`) opens This PC, like a new window does
+        return ((PathBuf::from(THIS_PC), None), false);
     }
     let p = normalize_launch_path(&rest.join(" "));
     if p.as_os_str().is_empty() {
-        return ((PathBuf::from("C:\\"), None), false);
+        return ((PathBuf::from(THIS_PC), None), false);
     }
     if explicit_select {
         if let (Some(d), Some(name)) = (p.parent(), p.file_name()) {
