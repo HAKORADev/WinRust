@@ -66,6 +66,11 @@ every change of this patch is listed as it lands.
   switches — "Preview on hover", "Hidden items", "Navigation pane" and the "'Map network drive'
   row" switch — while the folder's own menu (right-click on empty space) no longer repeats them.
   The button's tooltip reads "See more" to match what it opens.
+- **"Copy as path" now rides on a phone's menu too** (patch 2): right-clicking files or folders has
+  had it since patch 1 — the row under "Copy", and Ctrl+Shift+C does the same anywhere — but an item
+  on a portable device goes straight to the shell's own menu, which offers no path verb for MTP
+  items. Our row now sits on top of that menu as well; the copied text is the address-bar path
+  ("Portable devices\Phone\…"), one per line when several are selected.
 
 ### rs-launcher (the Run box, Win+R)
 

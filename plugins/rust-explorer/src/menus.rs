@@ -279,16 +279,25 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
     if can_calc_folder_sizes(dir) && ST.with_borrow(|st| !folder_names_for(dir, &st.rows, paths).is_empty()) {
         extra.push((MENU_CALC_SIZE, calc_size_label()));
     }
-    let extra = if jobs::busy() || paths.iter().any(sh::is_portable) { &[][..] } else { &extra[..] };
+    let portable = paths.iter().any(sh::is_portable);
+    let busy = jobs::busy();
+    // A phone or a running job keeps the shell's own menu (its verbs know the device best). The shell has no path
+    // verb for MTP items, so our "Copy as path" rides on top of it (patch 2): the copied text is the address-bar path.
+    let portable_extra = [(MENU_COPY_PATH, copy_path_label())];
+    let extra: &[(u32, &str)] = if busy || portable {
+        if portable && !busy { &portable_extra } else { &[] }
+    } else {
+        &extra[..]
+    };
     // where the click was: the long menu opens at the same spot as the short one
     let at = at.or_else(|| unsafe {
         let mut pt: POINT = std::mem::zeroed();
         GetCursorPos(&mut pt);
         Some(pt)
     });
-    // Windows' menu waits for every extension before it shows. It comes first only when there is nothing of ours to offer
-    // (a phone, a running job) or with Shift, which asks for its extended verbs.
-    let picked = if extra.is_empty() || unsafe { GetKeyState(0x10) } < 0 {
+    // Windows' menu waits for every extension before it shows. It comes first when there is nothing of ours to offer
+    // (a running job empties the rows), on a phone, or with Shift, which asks for its extended verbs.
+    let picked = if portable || extra.is_empty() || unsafe { GetKeyState(0x10) } < 0 {
         sh::show(h, paths, extra, at, true)
     } else {
         let (id, share_entries) = quick_menu(h, paths, extra, at);
