@@ -475,6 +475,15 @@ patch is listed.
   covers. The window now re-lays the map on every size change and the hover starts clean. Pinned
   by `treemap_relays_out_into_every_window_size`.
 
+### rust-search (the issue window)
+
+- **"Report an issue" follows its window** (patch 2): the window was a 520×460 popup with a
+  hand-drawn caption — fixed on screen no matter the display, with the two edit fields pinned at
+  fixed coordinates. It has a real frame now (native title bar, resize edges, maximize), the title
+  moved into that frame, and the edits grow with the window while the submit row and the browser
+  note hang off the bottom edge; the window never shrinks below its original size
+  (`WM_GETMINMAXINFO`). Pinned by `issue_window_relays_out_into_every_client_size`.
+
 ### Still open in this patch (deliberately)
 
 - The This PC drives' context menu stays the two rows it has (open, properties) — the report calls

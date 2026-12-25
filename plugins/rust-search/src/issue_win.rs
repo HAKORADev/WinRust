@@ -5,9 +5,8 @@ use winrust_common::{t, tf};
 use windows_sys::Win32::Graphics::Gdi::{DrawTextW, DT_LEFT, DT_SINGLELINE, DT_VCENTER};
 use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, WS_BORDER, WS_CHILD, WS_VISIBLE, GetWindowTextW, GetWindowTextLengthW};
 
-const IW: i32 = 520;
+const IW: i32 = 520; // the default, and the smallest allowed, logical client size
 const IH: i32 = 460;
-const TITLE_H: i32 = 44;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit { Type(u8), Submit }
@@ -19,6 +18,8 @@ struct St {
     scale: f32,
     fonts: Vec<isize>,
     typ: u8,
+    min_w: i32, // smallest outer size, window units (frame included), from WM_GETMINMAXINFO
+    min_h: i32,
 }
 thread_local!(static S: RefCell<St> = RefCell::new(St::default()));
 fn ss<R>(f: impl FnOnce(&mut St) -> R) -> R { S.with(|s| f(&mut s.borrow_mut())) }
@@ -51,19 +52,23 @@ pub unsafe fn open(main: HWND) {
         (dpi as f32 / 96.0).max(0.5)
     } else { sc };
     let (w, h) = (((IW as f32 * sc) as i32).min(wa.right - wa.left), ((IH as f32 * sc) as i32).min(wa.bottom - wa.top));
+    let mut frame = RECT { left: 0, top: 0, right: w, bottom: h };
+    AdjustWindowRect(&mut frame, WS_OVERLAPPEDWINDOW, 0);
+    let (min_w, min_h) = (frame.right - frame.left, frame.bottom - frame.top);
     let title = wide(t!("Сообщить о проблеме", "Report an issue", ja: "問題を報告", pt: "Reportar problema", zh: "报告问题", cs: "Nahlásit problém", es: "Informar de un problema", de: "Problem melden", fr: "Signaler un problème", tr: "Sorun bildir", tw: "回報問題", ko: "문제 신고", uk: "Повідомити про проблему"));
-    let hw = CreateWindowExW(WS_EX_APPWINDOW, cls.as_ptr(), title.as_ptr(), WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
+    let hw = CreateWindowExW(WS_EX_APPWINDOW, cls.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW,
         wa.left + (wa.right - wa.left - w) / 2, wa.top + (wa.bottom - wa.top - h) / 2, w, h,
         null_mut(), null_mut(), GetModuleHandleW(null()), null());
     if hw.is_null() { return; }
-    ss(|s| *s = St { hwnd: hw as isize, _main: main as isize, scale: sc, typ: 0, ..Default::default() });
+    ss(|s| *s = St { hwnd: hw as isize, _main: main as isize, scale: sc, typ: 0, min_w, min_h, ..Default::default() });
     restyle(hw);
     let p = |v: i32| (v as f32 * sc).round() as i32;
-    let et = CreateWindowExW(0, wide("EDIT").as_ptr(), null(), (WS_CHILD | WS_VISIBLE | WS_BORDER) | ES_AUTOVSCROLL as u32,
-        p(24), p(150), p(IW - 48), p(28), hw, null_mut(), GetModuleHandleW(null()), null());
+    let (title_box, desc_box, _) = layout(IW, IH);
+    let box_ = |r: [i32; 4], multi: u32| CreateWindowExW(0, wide("EDIT").as_ptr(), null(), (WS_CHILD | WS_VISIBLE | WS_BORDER) | multi,
+        p(r[0]), p(r[1]), p(r[2] - r[0]), p(r[3] - r[1]), hw, null_mut(), GetModuleHandleW(null()), null());
+    let et = box_(title_box, ES_AUTOVSCROLL as u32);
     EDIT_TITLE.store(et as isize, std::sync::atomic::Ordering::Relaxed);
-    let ed = CreateWindowExW(0, wide("EDIT").as_ptr(), null(), (WS_CHILD | WS_VISIBLE | WS_BORDER) | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32,
-        p(24), p(190), p(IW - 48), p(160), hw, null_mut(), GetModuleHandleW(null()), null());
+    let ed = box_(desc_box, (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32);
     EDIT_DESC.store(ed as isize, std::sync::atomic::Ordering::Relaxed);
     ShowWindow(hw, SW_SHOW);
     winrust_common::fg::force(hw);
@@ -88,26 +93,60 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRES
     if m == winrust_common::style::msg() { restyle(h); InvalidateRect(h, null(), 0); return 0; }
     let pos = || ((lp & 0xffff) as i16 as i32, ((lp >> 16) & 0xffff) as i16 as i32);
     match m {
-        WM_NCHITTEST => {
-            let mut p = POINT { x: pos().0, y: pos().1 }; ScreenToClient(h, &mut p);
-            let top = (p.y as f32) < TITLE_H as f32 * ss(|s| s.scale);
-            if top { HTCAPTION as isize } else { HTCLIENT as isize }
+        WM_LBUTTONUP => {
+            let sc = ss(|s| s.scale);
+            let mut rc: RECT = zeroed();
+            GetClientRect(h, &mut rc);
+            let lh = (rc.bottom as f32 / sc).round() as i32;
+            let (x, y) = ((pos().0 as f32 / sc) as i32, (pos().1 as f32 / sc) as i32);
+            click(h, hit_at(x, y, lh));
+            0
         }
-        WM_LBUTTONUP => { click(h, hit_at(pos().0, pos().1)); 0 }
+        WM_SIZE => {
+            // the edits follow the window; the drawn rows re-anchor from the live client in paint
+            if wp != SIZE_MINIMIZED as usize && ss(|s| s.scale) > 0.0 {
+                let sc = ss(|s| s.scale);
+                let (cw, ch) = ((lp & 0xffff) as i16 as i32, ((lp >> 16) & 0xffff) as i16 as i32);
+                let lay = layout((cw as f32 / sc).round() as i32, (ch as f32 / sc).round() as i32);
+                let p = |v: i32| (v as f32 * sc).round() as i32;
+                for (e, r) in [(EDIT_TITLE.load(std::sync::atomic::Ordering::Relaxed), lay.0), (EDIT_DESC.load(std::sync::atomic::Ordering::Relaxed), lay.1)] {
+                    let e = e as HWND;
+                    if !e.is_null() {
+                        SetWindowPos(e, null_mut(), p(r[0]), p(r[1]), p(r[2] - r[0]), p(r[3] - r[1]), SWP_NOACTIVATE | SWP_NOZORDER);
+                    }
+                }
+                InvalidateRect(h, null(), 0);
+            }
+            0
+        }
+        WM_GETMINMAXINFO => {
+            let (w, hgt) = ss(|s| (s.min_w, s.min_h));
+            if w > 0 {
+                let mmi = lp as *mut MINMAXINFO;
+                (*mmi).ptMinTrackSize = POINT { x: w, y: hgt };
+            }
+            0
+        }
         WM_PAINT => { paint(h); 0 }
         WM_DESTROY => { for f in ss(|s| std::mem::take(&mut s.fonts)) { DeleteObject(f as _); } ss(|s| s.hwnd = 0); 0 }
         _ => DefWindowProcW(h, m, wp, lp),
     }
 }
 
-fn hit_at(x: i32, y: i32) -> Option<Hit> {
-    let sc = ss(|s| s.scale);
-    let (x, y) = ((x as f32 / sc) as i32, (y as f32 / sc) as i32);
+/// Client-space rects (logical 96-dpi units, left/top/right/bottom) of what moves with the window:
+/// the title edit, the description edit, the submit button. The description and the submit row hang
+/// off the bottom edge, the edits span the width; the chips, the labels and the footer note sit at
+/// their fixed offsets around them. At the default 520×460 this is the original fixed layout.
+fn layout(lw: i32, lh: i32) -> ([i32; 4], [i32; 4], [i32; 4]) {
+    ([24, 84, lw - 24, 112], [24, 144, lw - 24, lh - 110], [24, lh - 90, 160, lh - 58])
+}
+
+fn hit_at(x: i32, y: i32, lh: i32) -> Option<Hit> {
     for i in 0..4u8 {
         let l = 24 + i as i32 * 120;
-        if (l..l + 110).contains(&x) && (100..132).contains(&y) { return Some(Hit::Type(i)); }
+        if (l..l + 110).contains(&x) && (16..48).contains(&y) { return Some(Hit::Type(i)); }
     }
-    if (24..160).contains(&x) && (370..402).contains(&y) { return Some(Hit::Submit); }
+    if (24..160).contains(&x) && (lh - 90..lh - 58).contains(&y) { return Some(Hit::Submit); }
     None
 }
 
@@ -154,10 +193,11 @@ unsafe fn paint(h: HWND) {
     let old = SelectObject(dc, bmp);
     let sc = ss(|s| s.scale);
     let p = |v: i32| (v as f32 * sc).round() as i32;
+    let lw = (rc.right as f32 / sc).round() as i32;
+    let lh = (rc.bottom as f32 / sc).round() as i32;
+    let (_, _, sb) = layout(lw, lh);
     let (bg, txt, dim, acc) = (c_bg(), c_text(), c_dim(), c_accent());
     fill(dc, 0, 0, rc.right, rc.bottom, bg);
-    fill(dc, 0, 0, rc.right, p(TITLE_H), HEAD);
-    draw_text(dc, t!("Сообщить о проблеме", "Report an issue", ja: "問題を報告", pt: "Reportar problema", zh: "报告问题", cs: "Nahlásit problém", es: "Informar de un problema", de: "Problem melden", fr: "Signaler un problème", tr: "Sorun bildir", tw: "回報問題", ko: "문제 신고", uk: "Повідомити про проблему"), p(24), p(12), txt, 14, 700, sc);
     let types = [
         t!("Ошибка", "Bug", ja: "バグ", pt: "Erro", zh: "错误", cs: "Chyba", es: "Error", de: "Fehler", fr: "Bogue", tr: "Hata", tw: "錯誤", ko: "버그", uk: "Помилка"),
         t!("Идея", "Idea", ja: "アイデア", pt: "Ideia", zh: "想法", cs: "Nápad", es: "Idea", de: "Idee", fr: "Idée", tr: "Fikir", tw: "想法", ko: "아이디어", uk: "Ідея"),
@@ -166,18 +206,18 @@ unsafe fn paint(h: HWND) {
     ];
     let typ = ss(|s| s.typ);
     for i in 0..4u8 {
-        let l = p(24 + i as i32 * 120); let t_ = p(100); let r = l + p(110); let b = t_ + p(32);
+        let l = p(24 + i as i32 * 120); let t_ = p(16); let r = l + p(110); let b = t_ + p(32);
         let fillc = if typ == i { acc } else { c_menu_bg() };
         let br = CreateSolidBrush(rgb(fillc)); let rr = RECT { left: l, top: t_, right: r, bottom: b }; FillRect(dc, &rr, br); DeleteObject(br);
         let fg = if typ == i { bg } else { txt };
         draw_text(dc, types[i as usize], l + p(8), t_ + p(6), fg, 12, 600, sc);
     }
-    draw_text(dc, t!("Название", "Title", ja: "タイトル", pt: "Título", zh: "标题", cs: "Název", es: "Título", de: "Titel", fr: "Titre", tr: "Başlık", tw: "標題", ko: "제목", uk: "Назва"), p(24), p(132), dim, 11, 400, sc);
-    draw_text(dc, t!("Описание", "Description", ja: "説明", pt: "Descrição", zh: "描述", cs: "Popis", es: "Descripción", de: "Beschreibung", fr: "Description", tr: "Açıklama", tw: "描述", ko: "설명", uk: "Опис"), p(24), p(172), dim, 11, 400, sc);
-    let sb = (p(24), p(370), p(160), p(402));
+    draw_text(dc, t!("Название", "Title", ja: "タイトル", pt: "Título", zh: "标题", cs: "Název", es: "Título", de: "Titel", fr: "Titre", tr: "Başlık", tw: "標題", ko: "제목", uk: "Назва"), p(24), p(64), dim, 11, 400, sc);
+    draw_text(dc, t!("Описание", "Description", ja: "説明", pt: "Descrição", zh: "描述", cs: "Popis", es: "Descripción", de: "Beschreibung", fr: "Description", tr: "Açıklama", tw: "描述", ko: "설명", uk: "Опис"), p(24), p(124), dim, 11, 400, sc);
+    let sb = (p(sb[0]), p(sb[1]), p(sb[2]), p(sb[3]));
     let br = CreateSolidBrush(rgb(acc)); let rr = RECT { left: sb.0, top: sb.1, right: sb.2, bottom: sb.3 }; FillRect(dc, &rr, br); DeleteObject(br);
     draw_text(dc, t!("Отправить", "Submit", ja: "送信", pt: "Enviar", zh: "提交", cs: "Odeslat", es: "Enviar", de: "Absenden", fr: "Envoyer", tr: "Gönder", tw: "送出", ko: "제출", uk: "Надіслати"), sb.0 + p(8), sb.1 + p(6), bg, 12, 700, sc);
-    draw_text(dc, t!("Откроет GitHub в браузере. WinRust ничего не публикует за вас.", "Opens GitHub in your browser. WinRust never posts for you.", ja: "ブラウザーで GitHub を開きます。WinRust が代わりに投稿することはありません。", pt: "Abre o GitHub no navegador. A WinRust nunca publica por você.", zh: "在浏览器中打开 GitHub。WinRust 不会代你发布。", cs: "Otevře GitHub v prohlížeči. WinRust za vás nic nezveřejňuje.", es: "Abre GitHub en tu navegador. WinRust nunca publica por ti.", de: "Öffnet GitHub im Browser. WinRust veröffentlicht nie für dich.", fr: "Ouvre GitHub dans votre navigateur. WinRust ne publie jamais à votre place.", tr: "GitHub’ı tarayıcınızda açar. WinRust sizin adınıza hiçbir şey yayınlamaz.", tw: "在瀏覽器中開啟 GitHub。WinRust 不會代你發布。", ko: "브라우저에서 GitHub를 엽니다. WinRust는 대신 게시하지 않습니다.", uk: "Відкриє GitHub у браузері. WinRust ніколи не публікує за вас."), p(24), p(410), dim, 10, 400, sc);
+    draw_text(dc, t!("Откроет GitHub в браузере. WinRust ничего не публикует за вас.", "Opens GitHub in your browser. WinRust never posts for you.", ja: "ブラウザーで GitHub を開きます。WinRust が代わりに投稿することはありません。", pt: "Abre o GitHub no navegador. A WinRust nunca publica por você.", zh: "在浏览器中打开 GitHub。WinRust 不会代你发布。", cs: "Otevře GitHub v prohlížeči. WinRust za vás nic nezveřejňuje.", es: "Abre GitHub en tu navegador. WinRust nunca publica por ti.", de: "Öffnet GitHub im Browser. WinRust veröffentlicht nie für dich.", fr: "Ouvre GitHub dans votre navigateur. WinRust ne publie jamais à votre place.", tr: "GitHub’ı tarayıcınızda açar. WinRust sizin adınıza hiçbir şey yayınlamaz.", tw: "在瀏覽器中開啟 GitHub。WinRust 不會代你發布。", ko: "브라우저에서 GitHub를 엽니다. WinRust는 대신 게시하지 않습니다.", uk: "Відкриє GitHub у браузері. WinRust ніколи не публікує за вас."), p(24), p(lh - 50), dim, 10, 400, sc);
     BitBlt(dc0, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
     SelectObject(dc, old);
     DeleteObject(bmp);
@@ -196,4 +236,31 @@ unsafe fn draw_text(dc: HDC, s: &str, x: i32, y: i32, fg: Rgb, size: i32, weight
     DeleteObject(f);
 }
 
-const HEAD: Rgb = (16, 16, 16);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_window_relays_out_into_every_client_size() {
+        // The default client keeps the original geometry; growing the window widens the edits and
+        // hangs the submit row off the bottom edge; the 20px gap over the submit never closes.
+        let (title, desc, submit) = layout(520, 460);
+        assert_eq!(title, [24, 84, 496, 112]);
+        assert_eq!(desc, [24, 144, 496, 350]);
+        assert_eq!(submit, [24, 370, 160, 402]);
+        for (lw, lh) in [(800, 700), (1040, 900), (520, 460)] {
+            let (title, desc, submit) = layout(lw, lh);
+            assert_eq!(title[2] - title[0], lw - 48, "{lw}x{lh}");
+            assert_eq!(desc[2] - desc[0], lw - 48, "{lw}x{lh}");
+            assert_eq!(submit[1], lh - 90, "{lw}x{lh}"); // bottom-anchored
+            assert!(desc[3] + 20 <= submit[1], "{lw}x{lh}");
+            assert!(desc[3] > desc[1] && title[3] > title[1], "{lw}x{lh}");
+        }
+        // the hit zones move with the submit row; the chips stay put
+        assert!(matches!(hit_at(30, 440, 500), Some(Hit::Submit)));
+        assert!(hit_at(30, 460, 500).is_none());
+        assert!(matches!(hit_at(30, 20, 500), Some(Hit::Type(0))));
+        assert!(matches!(hit_at(150, 20, 500), Some(Hit::Type(1))));
+    }
+}
+
