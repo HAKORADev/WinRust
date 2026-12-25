@@ -79,6 +79,15 @@ pub(super) fn kinds() -> Vec<Kind> {
     out
 }
 
+/// What the New submenu offers on the folder the menu opened on: the full list on every
+/// file-system folder — a flash stick, an external drive, any plain disk keeps its whole menu —
+/// and the folder row alone on a portable device (patch 2).
+fn new_menu_kinds(all: Vec<Kind>, on_device: bool) -> Vec<Kind> {
+    let mut kinds = all;
+    if on_device { kinds.truncate(1); }
+    kinds
+}
+
 /// The 32-bit icon bitmap for a "New" row (the type's shell icon, or the folder icon); null when none. The caller deletes it.
 pub(super) unsafe fn icon_bitmap(kind: &Kind) -> HBITMAP {
     let (probe, attr) = if kind.is_folder() { ("Folder".to_string(), 0x10u32) } else { (format!("new{}", kind.ext), 0x80u32) }; // DIRECTORY / NORMAL
@@ -110,8 +119,7 @@ pub(super) unsafe fn populate(new: HMENU) -> Choices {
     // a phone gets New folder alone: its registry has no ShellNew types, and a file made of nothing
     // is not something every device accepts (patch 2)
     let on_device = sh::is_portable(&cur_dir().to_path_buf());
-    let mut new_kinds = kinds();
-    if on_device { new_kinds.truncate(1); }
+    let new_kinds = new_menu_kinds(kinds(), on_device);
     let key = winrust_common::shortcuts::get(winrust_common::shortcuts::Action::ExplorerNewFolder);
     let mut new_icons = Vec::new();
     for (i, k) in new_kinds.iter().enumerate() {
@@ -680,5 +688,25 @@ mod tests {
         assert_eq!(format!("{}{}", "New ", ".txt"), "New .txt");
         #[cfg(test)]
         assert!(kinds().iter().any(|k| k.is_folder()));
+    }
+
+    #[test]
+    fn a_flash_or_external_drive_keeps_the_full_new_menu_and_a_phone_the_folder_alone() {
+        let all = || vec![
+            Kind { label: "Folder".into(), ext: String::new(), base: String::new(), action: Action::Directory },
+            Kind { label: "Text document".into(), ext: ".txt".into(), base: "New Text document.txt".into(), action: Action::Empty },
+            Kind { label: "Bitmap image".into(), ext: ".bmp".into(), base: "New Bitmap image.bmp".into(), action: Action::Empty },
+        ];
+        // a phone: the folder row alone, the ShellNew types are gone
+        let on_phone = new_menu_kinds(all(), true);
+        assert_eq!(on_phone.len(), 1);
+        assert!(on_phone[0].is_folder());
+        // a flash stick on E:, an external disk on F: and any other file-system folder: the whole menu
+        for dir in [r"E:\", r"F:\", r"C:\Users\me\Downloads"] {
+            let on_drive = new_menu_kinds(all(), sh::is_portable(&PathBuf::from(dir)));
+            assert_eq!(on_drive.len(), 3, "{dir} keeps the full New menu");
+            assert!(on_drive.iter().any(|k| k.is_folder()));
+            assert!(on_drive.iter().any(|k| k.ext == ".txt"));
+        }
     }
 }

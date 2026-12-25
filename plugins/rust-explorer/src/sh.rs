@@ -133,6 +133,24 @@ thread_local! {
 
 pub fn is_portable(p: &PathBuf) -> bool { p.starts_with(PORTABLE) }
 
+/// Only paths under "Portable devices" are shell-item country: this one gate routes the paste
+/// destination, the New menu and the folder actions. A lettered drive — a flash stick, an external
+/// disk — and a network share are file-system country, and a name that merely starts with the same
+/// words is not the root.
+#[test]
+fn only_portable_device_paths_take_the_device_routes() {
+    assert!(is_portable(&PathBuf::from(PORTABLE)));
+    assert!(is_portable(&PathBuf::from(r"Portable devices\Pixel 9")));
+    assert!(is_portable(&PathBuf::from(r"Portable devices\Pixel 9\Internal storage\DCIM")));
+    // a flash stick, an external disk, a fixed drive and a share never route to a device
+    assert!(!is_portable(&PathBuf::from(r"E:\")), "a flash stick on E: pastes through the file system");
+    assert!(!is_portable(&PathBuf::from(r"E:\DCIM")));
+    assert!(!is_portable(&PathBuf::from(r"C:\Users\me\Documents")));
+    assert!(!is_portable(&PathBuf::from(r"\\server\share")));
+    // the prefix must be the whole first component: a lookalike root name is not the device root
+    assert!(!is_portable(&PathBuf::from(r"Portable devicesX\Phone")));
+}
+
 /// A WPD id as it is matched: the shell's parsing name and the manager's can end in different interface GUIDs
 /// (`#{...}`), so the match runs on the device part alone, in lower case.
 fn device_key(s: &str) -> String { s.split_once("#{").map_or(s, |(a, _)| a).to_lowercase() }
@@ -271,8 +289,11 @@ fn is_device_item(folder: bool, file_system: bool, parse: &str) -> bool {
 
 #[test]
 fn lettered_drives_stay_out_of_the_device_paths() {
-    // a lettered drive: a folder that carries file-system ancestry
+    // a lettered drive: a folder that carries file-system ancestry — a fixed disk, and a USB flash
+    // stick or an external disk just the same: the MTP work's own regression check (patch 2)
     assert!(!is_device_item(true, true, r"C:\"));
+    assert!(!is_device_item(true, true, r"E:\"), "a flash stick on E: is a drive, not a device");
+    assert!(!is_device_item(true, true, r"F:\"), "an external disk on F: is a drive, not a device");
     // a known folder and a mapped share carry file-system ancestry too, whatever they parse as
     assert!(!is_device_item(true, true, r"::{645FF040-5081-101B-9F08-00AA002F954E}"));
     assert!(!is_device_item(true, true, r"\\server\share"));
@@ -344,6 +365,18 @@ unsafe fn probe_transfer_mode(wpd: &str) -> u8 {
 /// The row under the portable-devices folder is a device itself, not one of its contents.
 pub fn is_device_row(parent: &Path, name: &str) -> bool {
     parent.as_os_str() == PORTABLE && DEVICES.with_borrow(|m| m.contains_key(name))
+}
+
+/// The device row is exactly the name the listing recorded under the portable-devices root: a
+/// folder inside the device is the device's own row, a drive is never one, and a device that
+/// left the map is not a row anymore.
+#[test]
+fn a_device_row_is_the_name_the_listing_recorded() {
+    DEVICES.with_borrow_mut(|m| { m.clear(); m.insert("Pixel 9".into(), "wpd-id".into()); });
+    assert!(is_device_row(Path::new(PORTABLE), "Pixel 9"));
+    assert!(!is_device_row(Path::new(PORTABLE), "A device that left"));
+    assert!(!is_device_row(&Path::new(PORTABLE).join("Pixel 9"), "Pixel 9"), "a folder inside the device is the device's row, not a device itself");
+    assert!(!is_device_row(Path::new(r"E:\"), "Pixel 9"), "a drive is never a device row");
 }
 
 /// The Type-column text of a device row: how the device exposes its storage (patch 2).

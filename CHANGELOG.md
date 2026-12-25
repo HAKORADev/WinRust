@@ -116,6 +116,14 @@ every change of this patch is listed as it lands.
   Paste row reads "Paste one item" or "Paste 3 items" — the count comes from the clipboard for
   real files, a phone's shell items and virtual files alike; where the count cannot be read the
   row keeps its plain "Paste".
+- **Flash and external drives stay plain drives** (patch 2): the MTP work's own regression check.
+  Everything device-shaped hangs on two gates, and both are pinned by tests now: a lettered drive
+  can never enter the device paths (`is_device_item` asks for no file-system ancestry, so a flash
+  stick on E: or an external USB disk is a drive exactly like C:), and `is_portable` sends only
+  paths under "Portable devices" to the shell-item routes — every lettered drive, a network share
+  and even a lookalike root name paste through the file system, and the device row itself is just
+  the name the listing recorded. The New submenu's gate became one pure function with a test: the
+  full list stays on any file-system folder, a phone keeps the folder row alone.
 
 ### rs-launcher (the Run box, Win+R)
 
