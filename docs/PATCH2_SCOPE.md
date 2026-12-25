@@ -135,14 +135,24 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
-- Tip at last green CI: `0babdc6` (run 51844265418, success). The flash/external-drive
-  regression check above is committed locally on top of it — **not pushed yet**: the sandbox was
-  recycled, the GitHub token file (`/home/z/my-project/.secrets/gh_token`) was wiped, and the
-  GitHub plugin channel did not execute this turn. Next tick: restore the token, push with
-  `git -c credential.helper='sh /home/z/my-project/scripts/gh-cred.sh' push origin patch-2`
-  (the commit is already made; `git status -sb` shows `ahead 1`), then watch CI and record the
-  hash + run id here.
-- The clone lives at `/home/z/my-project/winrust`. **Trap:** both a tag and a branch are named
+- Tip at last green CI: `5ee2e1c` (run 51866019693, success) — the M7 flash/external-drive
+  regression check is pushed and green; the MTP/portable-device batch (M1–M7) and the Round 3
+  window cluster (N) are fully closed. Provenance: the commit was first made locally as
+  `821dcd1`; the recycle wiped the clone, it was re-applied from
+  `upload/patch2-backup/0001-*.patch` and pushed as `5ee2e1c` — identical tree, different hash
+  because `git am` resets the committer date.
+- Next tick: pick the smallest unstarted queued item (tracker order). Leading candidates: D5
+  (Tinkers "What it does" hover hint), F1/F2 (remember explorer/notepad tabs), else the first
+  G row.
+- If the recycle wiped credentials again: the token comes from the user (never print or commit
+  it); store it at `/home/z/my-project/.secrets/gh_token` (mode 600) and recreate
+  `/home/z/my-project/scripts/gh-cred.sh` (echoes `username=x-access-token` plus the token
+  file's contents). Push form that works:
+  `git -c credential.helper='!sh /home/z/my-project/scripts/gh-cred.sh' push origin HEAD:refs/heads/patch-2`
+  — the `!` prefix is required (without it git parses `sh` as a credential subcommand and fails
+  with "could not read Username"), and the explicit `HEAD:refs/heads/patch-2` refspec dodges
+  the tag-vs-branch collision at push time.
+- The clone lives at `/home/z/my-project/WinRust`. **Trap:** both a tag and a branch are named
   `patch-2`; `git checkout patch-2` lands on the tag (detached). Use
   `git checkout -B patch-2 origin/patch-2`.
 - Toolchain (all under `/home/z/my-project/.toolchain/`): rustup with toolchain
