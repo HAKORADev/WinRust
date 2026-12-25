@@ -1,6 +1,7 @@
 //! Shell integration through COM (windows crate): file operations, context menu, drag and drop.
 
 use std::{cell::RefCell, ffi::c_void, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
+use winrust_common::t;
 use windows::{core::*, Win32::{Foundation::*, System::{Com::*, DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW}, Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock}, Ole::*, SystemServices::MODIFIERKEYS_FLAGS}, UI::{Shell::{Common::ITEMIDLIST, *}, WindowsAndMessaging::*}}};
 
 #[derive(Clone, Copy)]
@@ -324,7 +325,7 @@ unsafe fn functional_objects(caps: &windows::Win32::Devices::PortableDevices::IP
 }
 
 /// Opens the device by its WPD id and reads its storage and capture objects once.
-unsafe fn probe_transfer_mode(m: &windows::Win32::Devices::PortableDevices::IPortableDeviceManager, wpd: &str) -> u8 {
+unsafe fn probe_transfer_mode(wpd: &str) -> u8 {
     use windows::Win32::Devices::PortableDevices::{IPortableDevice, IPortableDeviceValues, WPD_FUNCTIONAL_CATEGORY_STILL_IMAGE_CAPTURE, WPD_FUNCTIONAL_CATEGORY_STORAGE};
     unsafe {
         let Ok(dev) = CoCreateInstance::<_, IPortableDevice>(&PORTABLE_DEVICE, None, CLSCTX_INPROC_SERVER) else { return 0 };
@@ -359,7 +360,7 @@ pub fn portable_devices() -> Vec<String> {
     unsafe {
         let Ok(pc) = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, None) else { return vec![] };
         let manager = CoCreateInstance::<_, windows::Win32::Devices::PortableDevices::IPortableDeviceManager>(&DEVICE_MANAGER, None, CLSCTX_INPROC_SERVER).ok();
-        let names = manager.as_ref().map_or_else(std::collections::HashMap::new, |m| portable_device_names(m));
+        let names = manager.as_ref().map_or_else(std::collections::HashMap::new, portable_device_names);
         let mut found = std::collections::HashMap::new();
         let mut modes = std::collections::HashMap::new();
         let rows = children(&pc).unwrap_or_default().iter().filter_map(|it| {
@@ -378,7 +379,7 @@ pub fn portable_devices() -> Vec<String> {
             };
             ITEMS.with_borrow_mut(|m| m.insert(PathBuf::from(PORTABLE).join(&shown), it.clone()));
             // the transfer mode is read from the device once per listing, never per painted row
-            let mode = manager.as_ref().map_or(0, |m| probe_transfer_mode(m, &wpd));
+            let mode = probe_transfer_mode(&wpd);
             modes.insert(shown.clone(), mode);
             found.insert(shown.clone(), wpd);
             Some(shown)
