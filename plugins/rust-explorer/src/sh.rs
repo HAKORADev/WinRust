@@ -1,6 +1,6 @@
 //! Shell integration through COM (windows crate): file operations, context menu, drag and drop.
 
-use std::{cell::RefCell, ffi::c_void, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
+use std::{cell::RefCell, ffi::c_void, os::windows::ffi::OsStrExt, path::{Path, PathBuf}, sync::atomic::Ordering::Relaxed};
 use winrust_common::t;
 use windows::{core::*, Win32::{Foundation::*, System::{Com::*, DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW}, Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock}, Ole::*, SystemServices::MODIFIERKEYS_FLAGS}, UI::{Shell::{Common::ITEMIDLIST, *}, WindowsAndMessaging::*}}};
 
@@ -12,7 +12,7 @@ pub enum Op { Copy, Move, Erase } // Erase: for good, the shell asks first
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome { Done, Cancelled, Failed(String) }
 
-fn failed(e: Error) -> Outcome {
+pub(crate) fn failed(e: Error) -> Outcome {
     if matches!(e.code(), COPYENGINE_E_USER_CANCELLED | COPYENGINE_E_CANCELLED | E_ABORT)
         || e.code() == ERROR_CANCELLED.to_hresult() { Outcome::Cancelled }
     else { Outcome::Failed(e.message()) }
@@ -719,13 +719,7 @@ pub fn fileop(h: *mut c_void, op: Op, from: &[PathBuf], to: &PathBuf) -> Outcome
             let dest = if matches!(op, Op::Erase) { None } else { Some(item(to)?) };
             let mut selected = None;
             if let Some(d) = dest.as_ref().filter(|_| matches!(op, Op::Copy) && is_portable(to)) {
-                if let Some(taken) = provider_conflicts(d, from) {
-                    let keep = super::copy_conflicts::prompt(h, from, to, &taken).map_err(|msg| {
-                        super::actions::warn(h, &msg);
-                        Error::from(E_ABORT)
-                    })?;
-                    selected = Some(keep.filter(|k| !k.is_empty()).ok_or(E_ABORT)?);
-                }
+                selected = portable_pick(h, d, from, to)?;
             }
             for (i, p) in from.iter().enumerate() {
                 if selected.as_ref().is_some_and(|keep| keep.binary_search(&i).is_err()) { continue; }
@@ -743,6 +737,168 @@ pub fn fileop(h: *mut c_void, op: Op, from: &[PathBuf], to: &PathBuf) -> Outcome
             Err(e) => failed(e),
         }
     }
+}
+
+/// Whether a finished copy or move counts as done: an item the user chose to skip (the engine answers
+/// COPYENGINE_S_USER_IGNORED) never happened and is not counted.
+fn item_done(hr: HRESULT) -> bool { hr.is_ok() && hr != COPYENGINE_S_USER_IGNORED }
+
+/// The provider's own conflict question for a copy into a portable device, and the user's answer: the
+/// indexes of `from` that stay. None = nothing was asked. Must run on the calling thread: dialogs cannot
+/// open on a job's worker thread.
+fn portable_pick(h: *mut c_void, d: &IShellItem, from: &[PathBuf], to: &PathBuf) -> Result<Option<Vec<usize>>> {
+    let Some(taken) = provider_conflicts(d, from) else { return Ok(None) };
+    let keep = super::copy_conflicts::prompt(h, from, to, &taken).map_err(|msg| {
+        super::actions::warn(h, &msg);
+        Error::from(E_ABORT)
+    })?;
+    Ok(Some(keep.filter(|k| !k.is_empty()).ok_or(E_ABORT)?))
+}
+
+/// The portable conflict prompt a shell paste would ask, resolved before the job starts (see `fileop_job`).
+/// A move and a copy into a real folder never prompt; an error is a real failure or the user stopping there.
+pub fn conflict_selection(h: *mut c_void, op: Op, from: &[PathBuf], to: &PathBuf) -> Result<Option<Vec<usize>>> {
+    if !matches!(op, Op::Copy) || !is_portable(to) { return Ok(None); }
+    let d = item(to)?;
+    portable_pick(h, &d, from, to)
+}
+
+fn folder_item(it: &IShellItem) -> bool {
+    use windows::Win32::System::SystemServices::SFGAO_FOLDER;
+    unsafe { it.GetAttributes(SFGAO_FOLDER) }.is_ok_and(|a| a.0 & SFGAO_FOLDER.0 != 0)
+}
+
+/// Feeds a paste's shell operation into the job progress: bytes and percent come from the engine's own
+/// UpdateProgress (the same numbers its dialog shows), file counts from the per-item callbacks (folders are
+/// not files: they are excluded, as in our own copier), and the file being worked on is named as it starts.
+/// Pause and Cancel reach the engine from the callbacks, as with Recycle-Bin deletes.
+#[implement(IFileOperationProgressSink)]
+struct PasteSink {
+    job: std::sync::Arc<super::jobs::Progress>,
+}
+
+impl PasteSink {
+    fn wait(&self) -> Result<()> {
+        if !self.job.wait() { return Err(E_ABORT.into()); }
+        Ok(())
+    }
+}
+
+impl IFileOperationProgressSink_Impl for PasteSink_Impl {
+    fn StartOperations(&self) -> Result<()> { Ok(()) }
+    fn FinishOperations(&self, _: HRESULT) -> Result<()> { Ok(()) }
+    fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> { Ok(()) }
+    fn PostRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: HRESULT, _: Ref<IShellItem>) -> Result<()> { Ok(()) }
+    fn PreDeleteItem(&self, _: u32, _: Ref<IShellItem>) -> Result<()> { self.wait() }
+    fn PostDeleteItem(&self, _: u32, _: Ref<IShellItem>, _: HRESULT, _: Ref<IShellItem>) -> Result<()> { self.wait() }
+    fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> { Ok(()) }
+    fn PostNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: &PCWSTR, _: u32, _: HRESULT, _: Ref<IShellItem>) -> Result<()> { Ok(()) }
+    fn PreCopyItem(&self, _: u32, it: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+        if let Ok(it) = it.ok() {
+            if !folder_item(it) { self.job.total_files.fetch_add(1, Relaxed); }
+            if let Some(name) = unsafe { name_of(it, SIGDN_PARENTRELATIVEPARSING) } {
+                if let Ok(mut s) = self.job.current.lock() { *s = name; }
+            }
+        }
+        self.wait()
+    }
+    fn PostCopyItem(&self, _: u32, it: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, hr: HRESULT, _: Ref<IShellItem>) -> Result<()> {
+        if item_done(hr) {
+            if let Ok(it) = it.ok() {
+                if !folder_item(it) { self.job.files.fetch_add(1, Relaxed); }
+            }
+        }
+        self.wait()
+    }
+    fn PreMoveItem(&self, _: u32, it: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+        if let Ok(it) = it.ok() {
+            if !folder_item(it) { self.job.total_files.fetch_add(1, Relaxed); }
+            if let Some(name) = unsafe { name_of(it, SIGDN_PARENTRELATIVEPARSING) } {
+                if let Ok(mut s) = self.job.current.lock() { *s = name; }
+            }
+        }
+        self.wait()
+    }
+    fn PostMoveItem(&self, _: u32, it: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, hr: HRESULT, _: Ref<IShellItem>) -> Result<()> {
+        if item_done(hr) {
+            if let Ok(it) = it.ok() {
+                if !folder_item(it) { self.job.files.fetch_add(1, Relaxed); }
+            }
+        }
+        self.wait()
+    }
+    fn UpdateProgress(&self, total: u32, done: u32) -> Result<()> {
+        self.job.total_bytes.store(total as u64, Relaxed);
+        self.job.bytes.store(done as u64, Relaxed);
+        self.wait()
+    }
+    fn ResetTimer(&self) -> Result<()> { Ok(()) }
+    fn PauseTimer(&self) -> Result<()> { Ok(()) }
+    fn ResumeTimer(&self) -> Result<()> { Ok(()) }
+}
+
+/// A paste's shell operation driven by `PasteSink`: the engine's own progress dialog is silenced
+/// (FOF_SILENT) and the job's dialog takes over, while the conflict and error boxes stay the shell's.
+/// `selected` is the portable conflict answer taken on the calling thread (see `conflict_selection`);
+/// the operation must run on a thread that has called `init`.
+pub fn fileop_job(h: *mut c_void, op: Op, from: &[PathBuf], to: &PathBuf, selected: Option<Vec<usize>>, job: std::sync::Arc<super::jobs::Progress>) -> Outcome {
+    unsafe {
+        let run = || -> Result<IFileOperation> {
+            let fo: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+            fo.SetOwnerWindow(HWND(h))?;
+            fo.SetOperationFlags(FOF_ALLOWUNDO | FOF_SILENT | FOF_NOCONFIRMMKDIR)?;
+            let dest = Some(item(to)?);
+            for (i, p) in from.iter().enumerate() {
+                if selected.as_ref().is_some_and(|keep| keep.binary_search(&i).is_err()) { continue; }
+                let it = item(p)?;
+                match op {
+                    Op::Copy => fo.CopyItem(&it, dest.as_ref().unwrap(), PCWSTR::null(), None)?,
+                    _ => fo.MoveItem(&it, dest.as_ref().unwrap(), PCWSTR::null(), None)?,
+                }
+            }
+            let sink: IFileOperationProgressSink = PasteSink { job }.into();
+            let cookie = fo.Advise(&sink)?;
+            let result = fo.PerformOperations();
+            let _ = fo.Unadvise(cookie);
+            result?;
+            Ok(fo)
+        };
+        match run() {
+            Ok(fo) => finish(&fo, Ok(())),
+            Err(e) => failed(e),
+        }
+    }
+}
+
+#[test]
+fn skipped_items_are_not_counted_and_plain_pastes_prompt_nothing() {
+    assert!(item_done(HRESULT(0)));
+    assert!(!item_done(HRESULT(-1)));
+    assert!(!item_done(COPYENGINE_S_USER_IGNORED));
+    // a plain folder and a move never reach the portable prompt, whatever the window handle
+    let dir = std::env::temp_dir();
+    assert!(conflict_selection(std::ptr::null_mut(), Op::Copy, std::slice::from_ref(&dir), &dir).unwrap().is_none());
+    let exe = std::env::current_exe().unwrap();
+    assert!(conflict_selection(std::ptr::null_mut(), Op::Move, std::slice::from_ref(&exe), &PathBuf::from(PORTABLE)).unwrap().is_none());
+}
+
+/// The sink-driven paste: a real copy through the engine (the CI machine runs it), counted by the job.
+#[test]
+fn a_shell_paste_shows_in_the_job_and_the_sink_counts_it() {
+    let tmp = std::env::temp_dir().join(format!("rx-sink-paste-{}", std::process::id()));
+    let (src, dst) = (tmp.join("from"), tmp.join("to"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    let body: Vec<u8> = (0..64u32).map(|i| i as u8).collect();
+    std::fs::write(src.join("sink.txt"), &body).unwrap();
+    let outcome = super::jobs::paste_modal(0, false, &[src.join("sink.txt")], &dst);
+    assert!(matches!(outcome, Outcome::Done), "{outcome:?}");
+    assert_eq!(std::fs::read(dst.join("sink.txt")).unwrap(), body);
+    let done = super::jobs::finished().unwrap();
+    assert_eq!((done.files, done.total_files), (1, 1));
+    assert!(!super::jobs::busy());
+    std::fs::remove_dir_all(&tmp).unwrap();
 }
 
 /// Moves one item to an exact destination path through the shell. Using the destination's name directly avoids

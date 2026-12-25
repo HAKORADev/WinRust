@@ -595,11 +595,16 @@ fn copy_file(src: &Path, dst: &Path, size: u64, unbuffered: bool, p: &Progress) 
     }
 }
 
+/// The progress dialog's title for a copy or a move.
+fn title_of(cut: bool) -> String {
+    if cut { t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动", es: "Moviendo", de: "Verschieben", fr: "Déplacement", tr: "Taşınıyor", tw: "正在移動", uk: "Переміщення") } else { t!("Копирование", "Copying", ja: "コピー中", pt: "Copiando", zh: "正在复制", es: "Copiando", de: "Kopieren", fr: "Copie", tr: "Kopyalanıyor", tw: "正在複製", uk: "Копіювання") }.to_string()
+}
+
 /// Copies `from` into `to` (names that exist there get " (2)"); `cut` (the clipboard sequence number) = a move across
 /// drives: the sources go away only when every file arrived.
 pub fn copy(h: isize, from: Vec<PathBuf>, to: PathBuf, cut: Option<u32>) -> bool {
     let then_delete = cut.is_some();
-    let what = if then_delete { t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动", es: "Moviendo", de: "Verschieben", fr: "Déplacement", tr: "Taşınıyor", tw: "正在移動", uk: "Переміщення") } else { t!("Копирование", "Copying", ja: "コピー中", pt: "Copiando", zh: "正在复制", es: "Copiando", de: "Kopieren", fr: "Copie", tr: "Kopyalanıyor", tw: "正在複製", uk: "Копіювання") }.to_string();
+    let what = title_of(then_delete);
     spawn(h, what, move |p| {
         let pairs = match copy_now(&from, &to, then_delete, p).map_err(|(message, invalidate_undo)| JobError { message, invalidate_undo })? {
             Copied::Done(pairs) => pairs,
@@ -991,6 +996,37 @@ pub(super) fn recycle_modal(h: isize, from: &[PathBuf]) -> Recycled {
     });
     complete(&p, matches!(result.outcome, super::sh::Outcome::Failed(_)));
     result
+}
+
+/// A shell paste (the flow in undo.rs) under the job's own progress dialog: the engine's sink feeds the
+/// counts, pause and cancel; its conflict and error boxes stay its own, and its progress dialog is
+/// silenced. Blocks the caller, which needs the outcome for the undo record — the dialog pumps its own
+/// messages meanwhile, as with a drop's recycle. When a background job already owns the disks, the shell
+/// keeps its own dialog, as before the sink.
+pub(super) fn paste_modal(h: isize, cut: bool, from: &[PathBuf], dir: &Path) -> super::sh::Outcome {
+    let op = if cut { super::sh::Op::Move } else { super::sh::Op::Copy };
+    if RUNNING.load(Relaxed) {
+        return super::sh::fileop(h as *mut _, op, from, &dir.to_path_buf());
+    }
+    // dialogs cannot open on the worker thread: the portable conflict prompt runs here, before the job
+    let selected = match super::sh::conflict_selection(h as *mut _, op, from, &dir.to_path_buf()) {
+        Ok(s) => s,
+        Err(e) => return super::sh::failed(e),
+    };
+    let Some(p) = begin(h, title_of(cut)) else {
+        return super::sh::fileop(h as *mut _, op, from, &dir.to_path_buf());
+    };
+    let pj = p.clone();
+    let outcome = std::thread::scope(|s| {
+        let worker = s.spawn(move || {
+            super::sh::init();
+            super::sh::fileop_job(h as *mut _, op, from, &dir.to_path_buf(), selected, pj)
+        });
+        super::progress::wait_for_result(|| worker.is_finished());
+        worker.join().unwrap()
+    });
+    complete(&p, matches!(outcome, super::sh::Outcome::Failed(_)));
+    outcome
 }
 
 // ---------- ZIP / 7z ----------

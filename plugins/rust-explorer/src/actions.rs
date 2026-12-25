@@ -281,8 +281,9 @@ pub(super) fn paste(h: HWND, dir: &PathBuf) {
         return;
     }
     // "Fast file transferring" is on (the task manager's Tinkers page, patch 2): the shell's copy engine
-    // (IFileOperation) takes the paste — its dialog, its conflict boxes, its undo. A same-drive cut stays
-    // the plain rename; WinRust's own copier is the stock behavior, used when the switch is off.
+    // (IFileOperation) takes the paste — its conflict boxes and undo stay its own, while the progress
+    // dialog is ours, driven by the engine's sink. A same-drive cut stays the plain rename; WinRust's own
+    // copier is the stock behavior, used when the switch is off.
     if crate::fastcopy::on() {
         if cut && folder_merge(&paths, dir) {
             if MOVING.with_borrow(Option::is_none) { start_move(h, paths, dir.clone(), clipboard); }

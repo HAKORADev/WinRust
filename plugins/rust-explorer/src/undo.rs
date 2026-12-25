@@ -181,7 +181,9 @@ pub(super) fn shell_paste(h: HWND, cut: bool, paths: &[PathBuf], dir: &Path) -> 
     } else {
         paths.iter().filter_map(|p| p.file_name().map(|n| (p.clone(), dir.join(n)))).collect()
     };
-    let outcome = sh::fileop(h, if cut { sh::Op::Move } else { sh::Op::Copy }, paths, &dir.to_path_buf());
+    // The shell does the work under the job's own progress dialog (its sink feeds the counts, pause and
+    // cancel); the shell keeps its conflict and error boxes and, when another job owns the disks, its dialog too.
+    let outcome = jobs::paste_modal(h as isize, cut, paths, dir);
     let done = matches!(outcome, sh::Outcome::Done);
     match outcome {
         sh::Outcome::Done => {

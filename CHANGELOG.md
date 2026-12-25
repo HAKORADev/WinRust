@@ -454,6 +454,17 @@ patch is listed.
   counts until the next click. The folder load invalidates the strip now (`ui::status_dirty` in
   `load_rows`), and every navigation — tabs, This PC, phones, zips, search — repaints it with the
   rows on screen.
+- **Shell pastes show WinRust's own progress dialog** (patch 2): every paste that the shell's copy
+  engine takes — a clash, a phone, a cross-drive move, the "Fast file transferring" switch — used
+  to run under the engine's own dialog. Now the engine's `IFileOperationProgressSink` (the sink
+  Recycle-Bin deletes already use) feeds the job's dialog: the same bytes-and-percent numbers the
+  engine would show, per-file counts without folders, the file being worked on, and Pause, Resume
+  and Cancel reaching the engine from the sink's callbacks. The shell keeps its conflict and error
+  boxes and its undo; its progress dialog is silenced (`FOF_SILENT`), and when a background job
+  already owns the disks, the shell keeps its own dialog as before. The portable conflict prompt
+  stays on the calling thread (dialogs cannot open on the job's worker), resolved before the
+  dialog opens. Pinned by `a_shell_paste_shows_in_the_job_and_the_sink_counts_it` and
+  `skipped_items_are_not_counted_and_plain_pastes_prompt_nothing`.
 
 ### Still open in this patch (deliberately)
 
