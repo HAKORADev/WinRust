@@ -9,6 +9,19 @@ pub(super) fn tool(name: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// A batch or PowerShell script runs when it is opened (patch 2), like a .bat in Explorer: cmd
+/// runs .bat/.cmd from its own folder, PowerShell runs .ps1 with a process-local Bypass so the
+/// default Restricted policy does not quietly refuse it. None for everything else, which keeps
+/// the shell's own "open" verb.
+pub(super) fn script_run(p: &Path) -> Option<(std::ffi::OsString, Vec<String>)> {
+    let ext = p.extension()?.to_string_lossy().to_lowercase();
+    match ext.as_str() {
+        "bat" | "cmd" => Some((env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()), vec!["/c".into(), p.to_string_lossy().into_owned()])),
+        "ps1" => Some(("powershell.exe".into(), vec!["-NoProfile".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-File".into(), p.to_string_lossy().into_owned()])),
+        _ => None,
+    }
+}
+
 /// Same list as photoview's EXTS.
 /// Windows' "single-click to open an item" folder option (#139): a click opens, a click on empty space goes up.
 pub(super) fn single_click() -> bool {
@@ -422,6 +435,7 @@ pub(super) unsafe fn activate(h: HWND, p: PathBuf, is_dir: bool) {
     else if sh::is_portable(&p) { let _ = sh::open_portable(h, &p); } // a file on a phone: the shell copies it out and opens it
     else if zip { load(h, p) } // a zip opens like a folder (on the desktop: in its own window, above, #738); "Extract here" is in its menu
     else if let Some(exe) = tool("photoview").filter(|_| is_pic(&p)) { let _ = std::process::Command::new(exe).arg(&p).spawn(); }
+    else if let Some((run, args)) = script_run(&p) { let _ = std::process::Command::new(run).args(args).current_dir(p.parent().unwrap_or_else(|| Path::new("."))).spawn(); }
     else {
         // On a worker: a handler can hold the call a long time (Media Player's "play" verb starts its COM
         // server, a phone or a slow network file), and the window's messages (right click, keys) must keep
@@ -462,6 +476,19 @@ mod tests {
         assert!(!folder_merge(&[], dest));
         from.push(PathBuf::from(r"\\server\share\other"));
         assert!(!folder_merge(&from, dest));
+    }
+
+    #[test]
+    fn scripts_run_when_opened_and_other_types_keep_their_verb() {
+        let (run, args) = script_run(Path::new(r"C:\d\run me.BAT")).unwrap(); // the extension matches case-insensitively
+        assert!(run.to_string_lossy().to_lowercase().ends_with("cmd.exe"));
+        assert_eq!(args[0], "/c");
+        assert!(args[1].contains("run me"));
+        let (run, args) = script_run(Path::new("script.ps1")).unwrap();
+        assert_eq!(run.to_string_lossy().to_lowercase(), "powershell.exe");
+        assert!(args.contains(&"-File".to_string()) && args.contains(&"Bypass".to_string()));
+        assert!(script_run(Path::new("notes.txt")).is_none());
+        assert!(script_run(Path::new("photo.jpg")).is_none());
     }
 
     #[test]

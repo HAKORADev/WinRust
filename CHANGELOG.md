@@ -442,6 +442,18 @@ patch is listed.
   file-system attribute and a `\\?\` device parsing name enter the MTP code paths, so lettered
   drives, mapped shares and known folders can never be picked up as devices
   (`lettered_drives_stay_out_of_the_device_paths`).
+- **Batch and PowerShell scripts run when they are opened** (patch 2): Enter or "Open" on a
+  .bat/.cmd runs it with cmd from its own folder, and a .ps1 runs with PowerShell
+  (`-NoProfile -ExecutionPolicy Bypass -File`, a process-local policy so the default Restricted
+  setting does not quietly refuse it) — the shell's own "open" verb for .ps1 opened Notepad
+  instead. A script's right-click menu carries an always-visible **Edit** row now (the registered
+  edit verb, Notepad when the type has none): the shell keeps its Edit verb for these types behind
+  Shift, where nobody looks for it. Everything else opens exactly as before.
+- **The status line follows the folder** (patch 2): "N items · M selected" repainted only on a
+  selection change, so after navigating from folder A to folder B the strip kept showing A's
+  counts until the next click. The folder load invalidates the strip now (`ui::status_dirty` in
+  `load_rows`), and every navigation — tabs, This PC, phones, zips, search — repaints it with the
+  rows on screen.
 
 ### Still open in this patch (deliberately)
 

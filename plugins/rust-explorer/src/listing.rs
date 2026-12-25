@@ -691,6 +691,9 @@ fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTime>, mut row
     if !desk() {
         maybe_auto_calc_folder_sizes(h, &dir);
         details::refresh(); // a new folder or a new selection: the details pane follows
+        unsafe { ui::status_dirty(h) }; // the counts strip repaints with the new folder's rows now: without
+                                        // this it keeps the pixels of the folder we came from until a
+                                        // selection repaints it
     }
 }
 

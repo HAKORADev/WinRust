@@ -66,6 +66,22 @@ pub(super) fn open_cmd(dir: &Path) {
     let _ = std::process::Command::new(comspec).current_dir(dir).spawn();
 }
 
+/// "Edit" on a batch or PowerShell script: the type's registered edit verb when it has one
+/// (Notepad for .bat), Notepad directly otherwise — new Windows has no ISE to point at.
+pub(super) fn open_editor(h: HWND, p: &Path) {
+    let hw = h as usize; // HWND is not Send
+    let path = p.to_path_buf();
+    std::thread::spawn(move || unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        let (file, dir) = (w(&path.to_string_lossy()), path.parent().map(|d| w(&d.to_string_lossy())));
+        let dir_ptr = dir.as_ref().map_or(ptr::null(), |d| d.as_ptr());
+        let r = ShellExecuteW(hw as HWND, w("edit").as_ptr(), file.as_ptr(), ptr::null(), dir_ptr, SW_SHOWNORMAL);
+        if (r as isize) <= 32 {
+            ShellExecuteW(hw as HWND, ptr::null(), w("notepad.exe").as_ptr(), file.as_ptr(), dir_ptr, SW_SHOWNORMAL);
+        }
+    });
+}
+
 /// A folder on disk a console can start in: not the Recycle Bin, a phone or the inside of an archive.
 pub(super) fn console_dir(dir: &Path) -> bool { dir.is_absolute() && dir.is_dir() && zipx::split_zip(dir).is_none() && !sh::is_portable(&dir.to_path_buf()) }
 
@@ -168,6 +184,8 @@ pub(super) fn path_text(paths: &[PathBuf]) -> String {
 
 pub(super) fn open_label() -> &'static str { t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开", es: "Abrir", de: "Öffnen", fr: "Ouvrir", tr: "Aç", tw: "開啟", ko: "열기", uk: "Відкрити") }
 
+pub(super) fn edit_label() -> &'static str { t!("Изменить", "Edit", ja: "編集", pt: "Editar", zh: "编辑", es: "Editar", de: "Bearbeiten", fr: "Modifier", tr: "Düzenle", tw: "編輯", ko: "편집", uk: "Змінити") }
+
 pub(super) fn copy_path_label() -> &'static str { t!("Копировать как путь", "Copy as path", pt: "Copiar como caminho", zh: "复制文件地址", es: "Copiar como ruta", de: "Als Pfad kopieren", fr: "Copier en tant que chemin d’accès", tw: "複製為路徑", uk: "Копіювати як шлях") }
 
 pub(super) fn properties_label() -> &'static str { t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性", es: "Propiedades", de: "Eigenschaften", fr: "Propriétés", tr: "Özellikler", tw: "內容", uk: "Властивості") }
@@ -216,6 +234,10 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: 
         if single && paths[0].is_file() {
             add(MENU_OPEN_WITH, "\u{E7AC}", t!("Открыть с помощью…", "Open with…", pt: "Abrir com…", zh: "打开方式…", es: "Abrir con…", de: "Öffnen mit…", fr: "Ouvrir avec…", tw: "開啟檔案…", uk: "Відкрити за допомогою…"));
         }
+        // batch and PowerShell scripts edit in place (patch 2): the shell hides its own Edit verb behind Shift
+        if single && paths[0].is_file() && actions::script_run(&paths[0]).is_some() {
+            add(MENU_EDIT, "\u{E70F}", edit_label());
+        }
         reuse(MENU_WALLPAPER, "\u{E7F4}");
         if single && link_target(&paths[0]).is_some() {
             add(MENU_LOCATION, "\u{E838}", t!("Открыть расположение файла", "Open file location", ja: "ファイルの場所を開く", pt: "Abrir local do arquivo", zh: "打开文件所在的位置", es: "Abrir ubicación del archivo", de: "Dateispeicherort öffnen", fr: "Ouvrir l’emplacement du fichier", tw: "開啟檔案位置", uk: "Відкрити розташування файлу"));
@@ -256,6 +278,11 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
     if !desk() && matches!(paths, [p] if p.is_dir()) { extra.insert(0, (MENU_OPEN_TAB, open_tab_label())); }
     if !paths.is_empty() && code().is_some() && (paths.len() == 1 || paths.iter().all(|p| p.is_file())) {
         extra.insert(1, (MENU_CODE, code_label()));
+    }
+    // batch and PowerShell scripts get an always-visible Edit row (patch 2): the shell keeps its
+    // own Edit verb for them behind Shift, where nobody looks for it
+    if matches!(paths, [p] if p.is_file() && actions::script_run(p).is_some()) {
+        extra.push((MENU_EDIT, edit_label()));
     }
     let here = match paths { [p] if p.is_dir() => p.as_path(), _ => dir };
     if console_dir(here) {
@@ -341,6 +368,7 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
         Ok(sh::MenuChoice::Custom(MENU_CMD_ADMIN)) => open_admin(h, here, false),
         Ok(sh::MenuChoice::Custom(MENU_PS_ADMIN)) => open_admin(h, here, true),
         Ok(sh::MenuChoice::Custom(MENU_CODE)) => open_code(h, paths),
+        Ok(sh::MenuChoice::Custom(MENU_EDIT)) => if let [p] = paths { open_editor(h, p) },
         Ok(sh::MenuChoice::Custom(MENU_PIN)) => { if let Some(action) = pin { edit_pin(h, &paths[0], action); } }
         Ok(sh::MenuChoice::Custom(MENU_RENAME)) | Ok(sh::MenuChoice::Rename) => unsafe {
             let (list, ..) = selected();
