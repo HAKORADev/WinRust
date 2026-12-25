@@ -432,6 +432,16 @@ patch is listed.
   `ms-settings:`, which maps to the home grid both in WinRust's own settings and in the Windows
   fallback; a Display page can only come from the desktop menu's explicit "Display settings" row.
   The installed build the report came from predates this.
+- **A phone's row names its transfer mode** (patch 2): the Type column of a device row reads
+  "File transfer (full storage)" when the device hands out a WPD storage object, "Media transfer
+  (media only)" when it answers with capture objects only (a camera, or a phone in photo-transfer
+  mode), and the plain "Portable device" when the manager does not open or answer. The mode is
+  probed once per device listing, never per painted row; charging-only devices show no row at all,
+  as in Explorer.
+- A regression pin for the device listing: only This PC children that are folders with no
+  file-system attribute and a `\\?\` device parsing name enter the MTP code paths, so lettered
+  drives, mapped shares and known folders can never be picked up as devices
+  (`lettered_drives_stay_out_of_the_device_paths`).
 
 ### Still open in this patch (deliberately)
 

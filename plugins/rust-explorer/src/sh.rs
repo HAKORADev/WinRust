@@ -232,11 +232,9 @@ fn shell_enumeration_keeps_partial_batches_and_restarts_on_failure() {
 /// What the Windows Portable Devices manager calls every connected device: its id and the model name
 /// ("Pixel 9"), keyed by `device_key`. The shell's own display name is whatever the driver registered and
 /// can be the generic "MTP USB Device" — Explorer shows the model, and so do we (patch 2).
-fn portable_device_names() -> std::collections::HashMap<String, (String, String)> {
-    use windows::Win32::Devices::PortableDevices::IPortableDeviceManager;
+fn portable_device_names(m: &windows::Win32::Devices::PortableDevices::IPortableDeviceManager) -> std::collections::HashMap<String, (String, String)> {
     let mut out = std::collections::HashMap::new();
     unsafe {
-        let Ok(m) = CoCreateInstance::<_, IPortableDeviceManager>(&DEVICE_MANAGER, None, CLSCTX_INPROC_SERVER) else { return out };
         let mut n = 0u32;
         if m.GetDevices(std::ptr::null_mut(), &mut n).is_err() || n == 0 { return out; }
         let mut ids = vec![PWSTR::null(); n as usize];
@@ -263,19 +261,114 @@ fn portable_device_names() -> std::collections::HashMap<String, (String, String)
     out
 }
 
+/// A This PC child is a portable device only when it is a folder with no file-system attribute of
+/// its own that names itself with a device path (`\\?\...`): lettered drives, mapped shares and
+/// known folders all carry file-system ancestry, so they can never enter the MTP code paths.
+fn is_device_item(folder: bool, file_system: bool, parse: &str) -> bool {
+    folder && !file_system && parse.contains(r"\\?\")
+}
+
+#[test]
+fn lettered_drives_stay_out_of_the_device_paths() {
+    // a lettered drive: a folder that carries file-system ancestry
+    assert!(!is_device_item(true, true, r"C:\"));
+    // a known folder and a mapped share carry file-system ancestry too, whatever they parse as
+    assert!(!is_device_item(true, true, r"::{645FF040-5081-101B-9F08-00AA002F954E}"));
+    assert!(!is_device_item(true, true, r"\\server\share"));
+    // a device: a folder with no file-system attribute and a \\?\ device parsing name
+    assert!(is_device_item(true, false, r"\\?\usb#vid_18d1&pid_4ee1#6&1f3f2f0d&0&2#{a5dcbf10-6530-11d2-901f-00c04fb951ed}"));
+    assert!(is_device_item(true, false, r"\\?\swd#wpdbusenum#123#{a5dcbf10-6530-11d2-901f-00c04fb951ed}"));
+    // and a non-folder never counts, whatever it names itself
+    assert!(!is_device_item(false, false, r"\\?\usb#…"));
+}
+
+// How a device exposes its storage, read from its WPD functional objects once per listing, never
+// per painted row: a storage object means the whole storage is open for read-write ("File
+// transfer"); a device answering only with capture objects (a camera, or a phone in photo-transfer
+// mode) is "Media transfer"; when the manager does not open or answer, the row keeps the plain
+// "Portable device" label. Charging-only devices expose no shell row at all, as in Explorer.
+const MODE_FULL: u8 = 1;
+const MODE_MEDIA: u8 = 2;
+
+thread_local! {
+    /// The transfer mode probed for each device at the last listing (0 = unknown), by shown name.
+    static MODES: RefCell<std::collections::HashMap<String, u8>> = RefCell::new(std::collections::HashMap::new());
+}
+
+const PORTABLE_DEVICE: GUID = GUID::from_u128(0x728a21c5_3d9e_48d7_9810_864848f0f404); // CLSID_PortableDevice
+const PORTABLE_DEVICE_VALUES: GUID = GUID::from_u128(0x0c15d503_d017_47ce_9016_7b3f978721cc); // CLSID_PortableDeviceValues
+
+/// The mode a device's WPD answer means: any storage functional object = full read-write; capture
+/// objects without storage = media transfer; an empty or failed answer leaves the mode unknown.
+fn mode_of(storage: u32, capture: u32) -> u8 {
+    if storage > 0 { MODE_FULL } else if capture > 0 { MODE_MEDIA } else { 0 }
+}
+
+#[test]
+fn storage_objects_mean_full_transfer_and_capture_means_media() {
+    assert_eq!(mode_of(3, 0), MODE_FULL);
+    assert_eq!(mode_of(0, 1), MODE_MEDIA);
+    assert_eq!(mode_of(0, 0), 0);
+    // storage wins over capture: a phone with both is a full-storage device
+    assert_eq!(mode_of(1, 1), MODE_FULL);
+}
+
+/// How many functional objects a category has on an open device (0 when it does not answer).
+unsafe fn functional_objects(caps: &windows::Win32::Devices::PortableDevices::IPortableDeviceCapabilities, category: &GUID) -> u32 {
+    unsafe {
+        let Ok(c) = caps.GetFunctionalObjects(category) else { return 0 };
+        let mut n = 0u32;
+        let _ = c.GetCount(std::ptr::from_mut(&mut n).cast_const());
+        n
+    }
+}
+
+/// Opens the device by its WPD id and reads its storage and capture objects once.
+unsafe fn probe_transfer_mode(m: &windows::Win32::Devices::PortableDevices::IPortableDeviceManager, wpd: &str) -> u8 {
+    use windows::Win32::Devices::PortableDevices::{IPortableDevice, IPortableDeviceValues, WPD_FUNCTIONAL_CATEGORY_STILL_IMAGE_CAPTURE, WPD_FUNCTIONAL_CATEGORY_STORAGE};
+    unsafe {
+        let Ok(dev) = CoCreateInstance::<_, IPortableDevice>(&PORTABLE_DEVICE, None, CLSCTX_INPROC_SERVER) else { return 0 };
+        let Ok(info) = CoCreateInstance::<_, IPortableDeviceValues>(&PORTABLE_DEVICE_VALUES, None, CLSCTX_INPROC_SERVER) else { return 0 };
+        let wide = wide_text(wpd);
+        if dev.Open(PCWSTR(wide.as_ptr()), &info).is_err() { return 0; }
+        let mode = match dev.Capabilities() {
+            Ok(caps) => mode_of(functional_objects(&caps, &WPD_FUNCTIONAL_CATEGORY_STORAGE), functional_objects(&caps, &WPD_FUNCTIONAL_CATEGORY_STILL_IMAGE_CAPTURE)),
+            Err(_) => 0,
+        };
+        let _ = dev.Close();
+        mode
+    }
+}
+
+/// The row under the portable-devices folder is a device itself, not one of its contents.
+pub fn is_device_row(parent: &Path, name: &str) -> bool {
+    parent.as_os_str() == PORTABLE && DEVICES.with_borrow(|m| m.contains_key(name))
+}
+
+/// The Type-column text of a device row: how the device exposes its storage (patch 2).
+pub fn device_kind(name: &str) -> String {
+    match MODES.with_borrow(|m| m.get(name).copied().unwrap_or(0)) {
+        MODE_FULL => t!("Передача файлов (весь накопитель)", "File transfer (full storage)", ja: "ファイル転送 (全ストレージ)", pt: "Transferência de arquivos (todo o armazenamento)", zh: "文件传输（完整存储）", es: "Transferencia de archivos (almacenamiento completo)", de: "Dateiübertragung (gesamter Speicher)", fr: "Transfert de fichiers (stockage complet)", tr: "Dosya aktarımı (tüm depolama)", tw: "檔案傳輸（完整儲存空間）", uk: "Передача файлів (усього накопичувача)").into(),
+        MODE_MEDIA => t!("Передача мультимедиа (только медиа)", "Media transfer (media only)", ja: "メディア転送 (メディアのみ)", pt: "Transferência de mídia (somente mídia)", zh: "媒体传输（仅媒体）", es: "Transferencia de multimedia (solo multimedia)", de: "Medienübertragung (nur Medien)", fr: "Transfert de médias (médias uniquement)", tr: "Medya aktarımı (yalnızca medya)", tw: "媒體傳輸（僅媒體）", uk: "Передача мультимедіа (лише мультимедіа)").into(),
+        _ => t!("Портативное устройство", "Portable device", ja: "ポータブル デバイス", pt: "Dispositivo portátil", zh: "便携设备", es: "Dispositivo portátil", de: "Tragbares Gerät", fr: "Périphérique portable", tr: "Taşınabilir aygıt", tw: "可攜式裝置", uk: "Портативний пристрій").into(),
+    }
+}
+
 /// The devices under This PC that are not drives (no file-system path): phones, cameras, media players.
 pub fn portable_devices() -> Vec<String> {
     unsafe {
         let Ok(pc) = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, None) else { return vec![] };
-        let names = portable_device_names();
+        let manager = CoCreateInstance::<_, windows::Win32::Devices::PortableDevices::IPortableDeviceManager>(&DEVICE_MANAGER, None, CLSCTX_INPROC_SERVER).ok();
+        let names = manager.as_ref().map_or_else(std::collections::HashMap::new, |m| portable_device_names(m));
         let mut found = std::collections::HashMap::new();
+        let mut modes = std::collections::HashMap::new();
         let rows = children(&pc).unwrap_or_default().iter().filter_map(|it| {
             use windows::Win32::System::SystemServices::{SFGAO_FILESYSANCESTOR, SFGAO_FILESYSTEM, SFGAO_FOLDER};
             let a = it.GetAttributes(SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_FILESYSANCESTOR).ok()?.0;
-            // drives and known folders carry a file-system path or contain one; a device has neither
-            if a & SFGAO_FOLDER.0 == 0 || a & (SFGAO_FILESYSTEM.0 | SFGAO_FILESYSANCESTOR.0) != 0 { return None; }
             let parse = name_of(it, SIGDN_DESKTOPABSOLUTEPARSING)?;
-            if !parse.contains(r"\\?\") { return None; } // device paths (\\?\usb#..., \\?\swd#wpdbusenum#...), not shell folders like Network
+            // drives and known folders carry a file-system path or contain one; a device has neither
+            // and names itself with a device path (\\?\usb#..., \\?\swd#wpdbusenum#...)
+            if !is_device_item(a & SFGAO_FOLDER.0 != 0, a & (SFGAO_FILESYSTEM.0 | SFGAO_FILESYSANCESTOR.0) != 0, &parse) { return None; }
             let shown = name_of(it, SIGDN_NORMALDISPLAY)?;
             // the model name the device itself reports wins ("Pixel 9"); the driver's "MTP USB Device" only stands in
             let (shown, wpd) = match names.get(&device_key(&parse)) {
@@ -284,10 +377,14 @@ pub fn portable_devices() -> Vec<String> {
                 None => (shown.clone(), parse.clone()),
             };
             ITEMS.with_borrow_mut(|m| m.insert(PathBuf::from(PORTABLE).join(&shown), it.clone()));
+            // the transfer mode is read from the device once per listing, never per painted row
+            let mode = manager.as_ref().map_or(0, |m| probe_transfer_mode(m, &wpd));
+            modes.insert(shown.clone(), mode);
             found.insert(shown.clone(), wpd);
             Some(shown)
         }).collect::<Vec<_>>();
         DEVICES.with_borrow_mut(|m| *m = found); // a device that left is not in the new map
+        MODES.with_borrow_mut(|m| *m = modes);
         rows
     }
 }
