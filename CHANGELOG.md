@@ -466,6 +466,15 @@ patch is listed.
   dialog opens. Pinned by `a_shell_paste_shows_in_the_job_and_the_sink_counts_it` and
   `skipped_items_are_not_counted_and_plain_pastes_prompt_nothing`.
 
+### wiztree (WinRust Disk)
+
+- **The treemap follows the window** (patch 2): the disk view laid itself out from the live client
+  rect but nothing asked it to repaint after a size change — dragging the frame or maximizing kept
+  the old layout on screen, the strips the resize exposed were never drawn at all (the window
+  erases nothing itself), and a hover highlight could survive the resize on a cell it no longer
+  covers. The window now re-lays the map on every size change and the hover starts clean. Pinned
+  by `treemap_relays_out_into_every_window_size`.
+
 ### Still open in this patch (deliberately)
 
 - The This PC drives' context menu stays the two rows it has (open, properties) — the report calls

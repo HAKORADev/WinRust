@@ -334,6 +334,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 0
             }
             WM_ERASEBKGND => 1,
+            WM_SIZE => {
+                // The map is laid out from the live client rect on every paint, but nothing asked
+                // for a paint: after a resize the old layout stood on screen and the strips the
+                // resize exposed were never drawn (the window erases nothing itself). The cell
+                // under the pointer is not where it was either.
+                APP.with_borrow_mut(|a| a.hot = None);
+                InvalidateRect(hwnd, null(), 0);
+                0
+            }
             WM_DONE => {
                 let r = *Box::from_raw(lp as *mut Result<Tree, String>);
                 if wp != APP.with_borrow(|a| a.scan) {
@@ -577,6 +586,21 @@ mod tests {
         let total: f64 = (1..=5).map(a).sum();
         assert!((total - 120_000.0).abs() < 1.0, "area {total}");
         assert!((a(1) / a(2) - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn treemap_relays_out_into_every_window_size() {
+        // What a resize asks of the map: the same items tile the new client rect (a maximize, a
+        // tall narrow half-screen, the default) and a zero rect lays nothing out.
+        let items = [(1, 600), (2, 300), (3, 200), (4, 100), (5, 100)];
+        for (w, h) in [(400.0, 300.0), (1600.0, 900.0), (700.0, 200.0), (200.0, 700.0)] {
+            let cells = squarify(&items, (0.0, 0.0, w, h));
+            assert_eq!(cells.len(), 5);
+            assert!(cells.iter().all(|(_, r)| r[0] >= 0.0 && r[1] >= 0.0 && r[2] > r[0] && r[3] > r[1] && r[2] <= w + 1e-9 && r[3] <= h + 1e-9), "{w}x{h}: {cells:?}");
+            let area: f64 = cells.iter().map(|(_, r)| (r[2] - r[0]) * (r[3] - r[1])).sum();
+            assert!((area - w * h).abs() < 1.0, "{w}x{h}: area {area}");
+        }
+        assert!(squarify(&items, (0.0, 0.0, 0.0, 0.0)).is_empty());
     }
 
     #[test]
