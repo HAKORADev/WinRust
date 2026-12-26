@@ -66,7 +66,7 @@ CPU cores menu, the undo pass knows the Tinkers rows.
 | F4 | Settings shortcut → Ctrl+Alt+I | done (`c21baeb` — new shortcut action `shell.open_winrust_settings`, default Ctrl+Alt+I, opens rust-settings whatever the "Win+I opens" choice; Win+I itself untouched) |
 | F5 | About icon's "?" glyph | done |
 | F6 | Apps tab search waits to be asked (click to focus) | done |
-| F7 | Apps list hitbox: no phantom hits outside the list | queued |
+| F7 | Apps list hitbox: no phantom hits outside the list | done (`ef6800e` — the sweep of rust-settings' click paths found the drop-down lists' window ignoring the unfold: mid-animation the not-yet-folded pixels resolved to invisible items while the page showed through; clicks now follow the drawn box via the shared `pick_view`; the rows/chip/tiles/confirm paths verified exact; pinned by a test) |
 | F8 | Settings animations stutter (perf investigation, sliders too) | queued |
 | F9 | Taskbar settings entry inside rust-settings | queued |
 
@@ -135,12 +135,14 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
-- Tip at last green CI: `c21baeb` (run in flight at write time) — F4: Ctrl+Alt+I opens WinRust
-  Settings via the new `shell.open_winrust_settings` action; Win+I keeps following the choice.
-  Local note: the 4 GB sandbox cannot compile the `windows` facade for topbar (rustc SIGKILLed
-  even with -j 1) — topbar compiles only on CI now; keep topbar-local diffs small and obvious.
-- Next tick: pick the smallest unstarted queued item (tracker order). Leading candidates: F7
-  (apps list hitbox), F8 (animations stutter), else the first G row (G1 tray menu layer).
+- Tip at last green CI: `ef6800e` (run in flight at write time) — F7: the open pick list only
+  takes clicks where it is drawn (`pick_view` shared by draw and hit-test); the page's own rows,
+  search chip, tiles and two-step uninstall verified exact. Sandbox notes: the cargo registry
+  cache can come back corrupt after a recycle ("failed to find adler2 … path source") — fix:
+  wipe `registry/` under CARGO_HOME and `cargo fetch` again; and there is no `dlltool` in the
+  sandbox, so local `cargo test --no-run` cannot link — tests run on CI only.
+- Next tick: pick the smallest unstarted queued item (tracker order). Leading candidates: F8
+  (animations stutter), F9 (taskbar settings entry), else the first G row (G1 tray menu layer).
 - The recycle can also eat a **toolchain component**: if `cargo` says "not applicable to the
   toolchain" while `rustc --version` works, the rustup state is inconsistent (manifest gone,
   binary gone). Fix: `rustup toolchain uninstall 1.101.0-...` + reinstall with `--profile
