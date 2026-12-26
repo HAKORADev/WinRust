@@ -157,7 +157,7 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
-- Tip at last green CI: `b33985b` (run in flight at write time) — round 10 shipped five: G5+G7
+- Tip at last green CI: `5f4ddfe` (green) — round 10 shipped five: G5+G7
   (the desktop-verb section of the Right-click menu page: cmd here + admin via the "runas" verb,
   the NVIDIA row gated on nvcplui.exe, the uninstaller deletes our three verb keys), G6 (the bin
   button: left opens the bin, right shows Open + Empty), H3 (the settings row's hint no longer
