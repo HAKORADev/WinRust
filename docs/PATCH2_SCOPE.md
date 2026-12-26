@@ -79,7 +79,16 @@ G1 tray menu layer — **done** (`6664d45` — right-click on an empty tray slot
 menu: Task Manager + Taskbar settings, the pair Windows 11 shows on the corner, on the same painted
 menu layer (`fly::menu`) as the bar's right-click menu; the tray icons' own menus and the chevron's
 icon manager are untouched; pinned by a test), G2 title-bar menu, G3/G4 "System menu" entry
-everywhere, G5 desktop open-cmd-here (admin area), G6 recycle bin menu, G7 Nvidia control panel row.
+everywhere, G5 desktop open-cmd-here (admin area) — **done** (`b33985b` — the Right-click menu
+page of WinRust Settings gained a desktop section: "Open command prompt here" and its administrator
+variant as plain HKCU shell\verb entries running cmd on the clicked folder, the admin row is the
+"runas" verb with an empty DelegateExecute and a HasLUAShield; toggle-off deletes the key whole;
+pinned by a test on the specs), G6 recycle bin menu — **done** (`b33985b` — the bar's bin button:
+left-click opens the bin itself, right-click shows Open + Empty Recycle Bin; the order is pinned by
+a test), G7 Nvidia control panel row — **done** (`b33985b` — the same desktop section carries a
+"NVIDIA Control Panel" row when nvcplui.exe of a stock driver install is on disk, launching it from
+the desktop's right-click; without the program the row is not offered; the uninstaller removes
+exactly our three verb keys).
 
 ## H. Topbar / tray area — queued
 
@@ -88,8 +97,14 @@ through `tile_caps`/`visible_order`: wifi, bluetooth, airplane, hotspot and the 
 by the radios this PC really has, in both the draw path and the click rects, the brightness slider is
 gated on `BRIGHT >= 0` — now pinned by a test), H2 gear opens WinRust settings — **done, verified**
 (the gear's click arm has launched WinRust Settings when installed and opened the bar's editor
-otherwise since #852; nothing left to build), H3 dynamic "Windows settings" name, H4 modular
-taskbar right-click, H5 bar settings scroller/keys, H6 taskbar icon appears late.
+otherwise since #852; nothing left to build), H3 dynamic "Windows settings" name — **done**
+(`b33985b` — the bar menu's settings row followed a rebind but fell back to the fixed "Win+I"
+when the shortcut was switched off, advertising a dead key: untouched now shows "Win+I" (the
+combo's own text), rebound shows the new combo, switched off shows no hint; the row still opens the
+settings; pinned by a test on all three states), H4 modular taskbar right-click — **done, verified**
+(the bar's menu already is a user-editable catalog: 13 items, order file with dividers, the editor's
+preview and reorder, the NoMenuHints switch), H5 bar settings scroller/keys, H6 taskbar icon
+appears late.
 
 ## I. Win+R — done
 
@@ -142,15 +157,19 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
-- Tip at last green CI: `69363d4` (run in flight at write time) — G1: right-click on an empty tray
-  slot opens the tray corner menu (Task Manager + Taskbar settings, `popups::tray_menu`); H2 closed
-  as verified-done (#852). Sandbox notes: the cargo registry cache can come back corrupt after a
+- Tip at last green CI: `b33985b` (run in flight at write time) — round 10 shipped five: G5+G7
+  (the desktop-verb section of the Right-click menu page: cmd here + admin via the "runas" verb,
+  the NVIDIA row gated on nvcplui.exe, the uninstaller deletes our three verb keys), G6 (the bin
+  button: left opens the bin, right shows Open + Empty), H3 (the settings row's hint no longer
+  advertises a dead key when the shortcut is off), H4 closed as verified-done (barmenu catalog).
+  Sandbox notes: the cargo registry cache can come back corrupt after a
   recycle ("failed to find adler2 … path source") — fix: wipe `registry/` under CARGO_HOME and
   `cargo fetch` again; and there is no `dlltool` in the sandbox, so local `cargo test --no-run`
   cannot link — tests run on CI only (clippy on the topbar OOMs the sandbox too: the `windows`
   crate gets SIGKILLed, so the topbar gates on CI).
-- Next tick: pick the smallest unstarted queued item (tracker order). Candidates: G2 (title-bar
-  menu), then G3/G4 or the remaining G rows.
+- Next tick: 6 items remain — G2 (title-bar menu), G3/G4 ("System menu" entry everywhere), H5
+  (bar settings scroller/keys), H6 (taskbar icon appears late). G3/G4's surface is unknown: recon
+  what "System menu" means in the tester's report before building.
 - The recycle can also eat a **toolchain component**: if `cargo` says "not applicable to the
   toolchain" while `rustc --version` works, the rustup state is inconsistent (manifest gone,
   binary gone). Fix: `rustup toolchain uninstall 1.101.0-...` + reinstall with `--profile
