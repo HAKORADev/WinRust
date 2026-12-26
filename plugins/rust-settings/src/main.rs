@@ -784,6 +784,30 @@ mod tests {
     }
 
     #[test]
+    fn the_open_list_takes_clicks_only_where_it_is_drawn() {
+        // An open pick list unfolds away from its row (the resolution list, the output device, the
+        // power plan…). Before the fold reaches a spot, those pixels show the page — often the rows
+        // beneath the list — and a click there must be the page's, not an invisible item's (F7).
+        // With animation effects off the list is whole from its first frame.
+        let mut a = App { dpi: 96, ..App::default() };
+        a.pick = Some(Pick { op: Op::Res, row: 1, items: vec!["1080p".into(), "720p".into()], cur: Some(0), hover: Some(0), top: 0, t0: std::time::Instant::now() });
+        let (pr, r, _, _, n) = pick_view(&a, 900, 700).unwrap();
+        assert_eq!(n, 2);
+        let top = r.top + 6;
+        // the first item is drawn from the first frame: its own slot takes the click, wherever the fold is
+        assert_eq!(pick_item(&a, 900, 700, pr.left + 10, top + 5), Some(0));
+        // under the fold edge (yet inside the final box) the list has not unfolded: no item there
+        let below_the_fold = pick_item(&a, 900, 700, pr.left + 10, top + PICK_ROW + 5);
+        if winrust_common::motion::enabled() {
+            assert_eq!(below_the_fold, None);
+        } else {
+            assert_eq!(below_the_fold, Some(1));
+        }
+        // and a click outside the box has never been the list's
+        assert_eq!(pick_item(&a, 900, 700, pr.left - 10, top + 5), None);
+    }
+
+    #[test]
     fn search_stays_in_the_title_area_at_different_scales() {
         for dpi in [96, 120, 144, 192] {
             for width in [560, 720, 940, 1600] {

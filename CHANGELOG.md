@@ -272,6 +272,18 @@ every change of this patch is listed as it lands.
   adds a way in, it takes nothing over. The shortcut editor lists it like any other row, and the
   shell-hotkey test pins both defaults: Win+I → Settings, Ctrl+Alt+I → WinRust Settings.
 
+### rust-settings (the open list only takes clicks where it is drawn)
+
+- **No more phantom picks from the unfold** (patch 2, F7): an open drop-down list (the resolution,
+  the output device, the power plan…) unfolds away from its row over the page, and while the fold
+  was still travelling, a click below its edge resolved to an item that was not drawn yet — on the
+  page behind the list, that felt like a hit on nothing. The click window now follows the picture:
+  draw and hit-test share one `pick_view`, so until the fold reaches a spot those pixels belong to
+  the page (the rows beneath included), and with animation effects off the list is whole from its
+  first frame, as before. The Apps page's own click paths (the rows, the search chip, the tiles,
+  the two-step uninstall) were swept at the same time and were already exact; a test pins the
+  drawn-only window.
+
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 
 Focus: the rough edges of daily use — clipboard, task manager numbers, keyboard handling, context

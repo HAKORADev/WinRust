@@ -678,15 +678,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 text(mem, body, m, RECT { left: r.left + p(36), right: r.right - p(18), ..r }, t.fg, DT_LEFT);
             }
             // the open drop-down list: unfolds away from its row, items fade in, the current value has a check mark
-            if let (Some((pr, n, down)), Some(pk)) = (pick_geom(a, cw, ch), a.pick.as_ref()) {
-                let k = if winrust_common::motion::enabled() {
-                    let k = (pk.t0.elapsed().as_secs_f32() / 0.18).min(1.0);
-                    k * k * (3.0 - 2.0 * k)
-                } else {
-                    1.0 // animation effects off: the list is open whole from its first frame
-                };
-                let hh = ((pr.bottom - pr.top) as f32 * (0.35 + 0.65 * k)) as i32;
-                let r = if down { RECT { bottom: pr.top + hh, ..pr } } else { RECT { top: pr.bottom - hh, ..pr } };
+            if let (Some((pr, r, k, off, n)), Some(pk)) = (pick_view(a, cw, ch), a.pick.as_ref()) {
                 let rad = rd(12) * 2;
                 let light = winrust_common::style::style().light();
                 shape(mem, RECT { left: r.left - p(2), top: r.top + p(4), right: r.right + p(2), bottom: r.bottom + p(10) }, mix(t.bg, 0, if light { 0.08 } else { 0.35 }), rad + p(8));
@@ -694,7 +686,6 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 shape(mem, inset(r, 1), t.card, rad);
                 let saved = SaveDC(mem);
                 IntersectClipRect(mem, r.left, r.top + p(2), r.right, r.bottom - p(2));
-                let off = if down { 0 } else { r.top - pr.top }; // unfolding upward: the items ride with the top edge
                 for j in 0..n {
                     let idx = pk.top + j;
                     let ir = RECT { left: pr.left + p(6), top: pr.top + off + p(6 + PICK_ROW * j as i32), right: pr.right - p(6), bottom: pr.top + off + p(6 + PICK_ROW * (j as i32 + 1)) };

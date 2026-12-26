@@ -269,12 +269,34 @@ pub(super) fn pick_geom(a: &App, cw: i32, ch: i32) -> Option<(RECT, usize, bool)
     Some((RECT { left, top, right: left + w, bottom: top + h }, n, down))
 }
 
-/// The list item under (x, y), as an index into its items.
+/// The open list as it is painted right now: the final rect, the visible (unfolded) box, the fade
+/// factor and the items' offset within it. draw.rs paints this picture, and clicks must follow it,
+/// not the final box — where the fold has not reached yet, the page behind it shows through, and
+/// those pixels are the page, not rows (patch 2, F7).
+pub(super) fn pick_view(a: &App, cw: i32, ch: i32) -> Option<(RECT, RECT, f32, i32, usize)> {
+    let (pr, n, down) = pick_geom(a, cw, ch)?;
+    let k = if winrust_common::motion::enabled() {
+        let k = a.pick.as_ref().map_or(1.0, |pk| (pk.t0.elapsed().as_secs_f32() / 0.18).min(1.0));
+        k * k * (3.0 - 2.0 * k)
+    } else {
+        1.0 // animation effects off: the list is open whole from its first frame
+    };
+    let hh = ((pr.bottom - pr.top) as f32 * (0.35 + 0.65 * k)) as i32;
+    let r = if down { RECT { bottom: pr.top + hh, ..pr } } else { RECT { top: pr.bottom - hh, ..pr } };
+    let off = if down { 0 } else { r.top - pr.top };
+    Some((pr, r, k, off, n))
+}
+
+/// The list item under (x, y), as an index into its items — only where the list is actually drawn:
+/// until the unfold reaches a spot it is the page behind the list, not an item (patch 2, F7).
 pub(super) fn pick_item(a: &App, cw: i32, ch: i32, x: i32, y: i32) -> Option<usize> {
-    let (r, n, _) = pick_geom(a, cw, ch)?;
+    let (_, r, _, _, n) = pick_view(a, cw, ch)?;
     let row = a.dpi * PICK_ROW / 96;
     let pad = a.dpi * 6 / 96;
-    (x >= r.left && x < r.right && y >= r.top + pad && y < r.top + pad + row * n as i32).then(|| a.pick.as_ref().unwrap().top + ((y - r.top - pad) / row) as usize)
+    let top = r.top + pad;
+    let bottom = (top + row * n as i32).min(r.bottom - a.dpi * 2 / 96);
+    (x >= r.left && x < r.right && y >= top && y < bottom)
+        .then(|| a.pick.as_ref().unwrap().top + ((y - top) / row) as usize)
 }
 
 pub(super) fn night_labels() -> Vec<String> {
