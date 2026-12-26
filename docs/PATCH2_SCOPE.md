@@ -79,7 +79,14 @@ G1 tray menu layer — **done** (`6664d45` — right-click on an empty tray slot
 menu: Task Manager + Taskbar settings, the pair Windows 11 shows on the corner, on the same painted
 menu layer (`fly::menu`) as the bar's right-click menu; the tray icons' own menus and the chevron's
 icon manager are untouched; pinned by a test), G2 title-bar menu, G3/G4 "System menu" entry
-everywhere, G5 desktop open-cmd-here (admin area) — **done** (`b33985b` — the Right-click menu
+everywhere — **done** (`4234ebe` — the system menu is reachable everywhere: every framed window of
+the suite, dialogs included, has it from Windows, and the two windows that paint their own title
+bars (the mod and the app store) now answer a right-click of the painted caption with the real
+system menu — Restore, Move, Size, Minimize, Maximize, Close, Windows' own labels and enable
+states — through `common/sysmenu.rs`, the pick traveling to the window as WM_SYSCOMMAND so its own
+handling minimizes and closes; Alt+Space keeps its way in; the recorder's pill and the clipboard
+panel keep the menus of their own by design; the pick's dispatch (a dismissed menu posts nothing)
+is pinned by a test), G5 desktop open-cmd-here (admin area) — **done** (`b33985b` — the Right-click menu
 page of WinRust Settings gained a desktop section: "Open command prompt here" and its administrator
 variant as plain HKCU shell\verb entries running cmd on the clicked folder, the admin row is the
 "runas" verb with an empty DelegateExecute and a HasLUAShield; toggle-off deletes the key whole;
@@ -103,7 +110,12 @@ when the shortcut was switched off, advertising a dead key: untouched now shows 
 combo's own text), rebound shows the new combo, switched off shows no hint; the row still opens the
 settings; pinned by a test on all three states), H4 modular taskbar right-click — **done, verified**
 (the bar's menu already is a user-editable catalog: 13 items, order file with dividers, the editor's
-preview and reorder, the NoMenuHints switch), H5 bar settings scroller/keys, H6 taskbar icon
+preview and reorder, the NoMenuHints switch), H5 bar settings scroller/keys — **done, verified**
+(`4234ebe` — the editor already scrolls with the wheel, a middle-button autoscroll anchor and
+home/end, and takes the full key set: Up/Down across the live rows with captions skipped and the
+ends held, Left/Right within a row of choices, Enter/Space to switch, Tab between the two sides,
+Esc clearing the search before closing, typed text searching; the scroll clamping and the
+focus-follows-keys are pinned by the editor's own tests, so nothing was built), H6 taskbar icon
 appears late.
 
 ## I. Win+R — done
@@ -157,19 +169,30 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
-- Tip at last green CI: `5f4ddfe` (green) — round 10 shipped five: G5+G7
+- Round 11 (this one): G2+G3/G4 and H5 shipped in `4234ebe` — the system menu is reachable
+  everywhere (the painted title bars of the mod and app store show the real system menu through
+  `common/sysmenu.rs`; H5's scroller/keys verified done with their existing pinning tests), plus
+  the changelog record repair (round 10's items lived only in the commit message;
+  `CHANGELOG.md` now carries the G5/G7, G6 and H3 entries). **The push is pending**: the recycle
+  wiped the credentials before this round could ship, so the tip of the local branch is ahead of
+  `origin/patch-2` (`653499f`, last green run 51966725501) by two commits — the first tick with a
+  restored token pushes and watches CI; until then the round is complete locally, clippy green on
+  `winrust-common` and `rs` (windows-gnu target), the new test logic verified by the host replica.
+- Next tick: 1 item remains — H6 (taskbar icon appears late). Its surface is still unknown: the
+  bar is a `WS_EX_TOOLWINDOW` by design (no taskbar button), so recon what "taskbar icon" means
+  in the tester's report before building (candidates: a tray icon's late appearance at startup,
+  or an app window's button arriving after the bar is up).
+- The tip at last green CI was `5f4ddfe` (green) — round 10 shipped five: G5+G7
   (the desktop-verb section of the Right-click menu page: cmd here + admin via the "runas" verb,
   the NVIDIA row gated on nvcplui.exe, the uninstaller deletes our three verb keys), G6 (the bin
   button: left opens the bin, right shows Open + Empty), H3 (the settings row's hint no longer
   advertises a dead key when the shortcut is off), H4 closed as verified-done (barmenu catalog).
   Sandbox notes: the cargo registry cache can come back corrupt after a
-  recycle ("failed to find adler2 … path source") — fix: wipe `registry/` under CARGO_HOME and
-  `cargo fetch` again; and there is no `dlltool` in the sandbox, so local `cargo test --no-run`
-  cannot link — tests run on CI only (clippy on the topbar OOMs the sandbox too: the `windows`
-  crate gets SIGKILLed, so the topbar gates on CI).
-- Next tick: 6 items remain — G2 (title-bar menu), G3/G4 ("System menu" entry everywhere), H5
-  (bar settings scroller/keys), H6 (taskbar icon appears late). G3/G4's surface is unknown: recon
-  what "System menu" means in the tester's report before building.
+  recycle ("failed to find adler2 … path source"; this time the same trap showed as "failed to
+  find zip v9.8.1 in path source" on a fresh install) — fix: wipe `registry/` under CARGO_HOME
+  and `cargo fetch` again; and there is no `dlltool` in the sandbox, so local `cargo test
+  --no-run` cannot link — tests run on CI only (clippy on the topbar OOMs the sandbox too: the
+  `windows` crate gets SIGKILLed, so the topbar gates on CI).
 - The recycle can also eat a **toolchain component**: if `cargo` says "not applicable to the
   toolchain" while `rustc --version` works, the rustup state is inconsistent (manifest gone,
   binary gone). Fix: `rustup toolchain uninstall 1.101.0-...` + reinstall with `--profile
@@ -183,14 +206,17 @@ inside a round tick.
   — the `!` prefix is required (without it git parses `sh` as a credential subcommand and fails
   with "could not read Username"), and the explicit `HEAD:refs/heads/patch-2` refspec dodges
   the tag-vs-branch collision at push time.
-- The clone lives at `/home/z/my-project/WinRust`. **Trap:** both a tag and a branch are named
+- The clone lives at `/home/z/my-project/WinRust` (any case works — this tick `winrust` was fine).
+  **Trap:** both a tag and a branch are named
   `patch-2`; `git checkout patch-2` lands on the tag (detached). Use
   `git checkout -B patch-2 origin/patch-2`.
 - Toolchain (all under `/home/z/my-project/.toolchain/`): rustup with toolchain
   `1.101.0-x86_64-unknown-linux-gnu` (rustc/cargo/clippy), std for
-  `x86_64-pc-windows-gnu` + host. If missing, reinstall rustup and add the windows-gnu std.
-  Set `RUSTUP_HOME=.toolchain/rustup` and use a **fresh** `CARGO_HOME` (e.g.
-  `.toolchain/cargo-reg`) — a restored registry cache can fail with "failed to find adler2".
+  `x86_64-pc-windows-gnu` + host — reinstalled exactly this way this tick (rustup-init downloaded
+  to `.toolchain/`, `-y --default-toolchain 1.101.0 --profile minimal --component clippy`, then
+  `rustup target add x86_64-pc-windows-gnu`). If missing, reinstall the same way.
+  Set `RUSTUP_HOME=.toolchain/rustup`; a **fresh** `CARGO_HOME` (e.g.
+  `.toolchain/cargo-reg`) avoids a restored registry cache failing with "failed to find adler2".
 - Host gates (this sandbox is Linux; CI runs the real Windows build + tests):
   1. `PATH=.toolchain/mingw-stub/bin:$PATH` — a stub `x86_64-w64-mingw32-windres` that emits an
      empty resource file, so `embed_resource`'s build script succeeds; clippy never links, the
