@@ -295,6 +295,16 @@ every change of this patch is listed as it lands.
   repaint blits it. A test pins the once-then-blit behavior; nothing visible changes — the same
   picture, just not re-painted every frame.
 
+### rust-settings and the taskbar (the taskbar's full settings, reachable from Settings)
+
+- **"All taskbar settings…" in Personalization** (patch 2, F9): the WinRust taskbar's own settings
+  window holds sections this page's cycles do not reach, and until now it opened only from the bar's
+  right-click. Personalization's taskbar rows now end with an entry that opens it: when the bar is
+  running, Settings wakes it over a registered message ("WinRustOpenBarSettings") and the bar shows
+  the editor or brings it to the front; with no running bar, the editor opens on its own from the
+  installed taskbar. The entry appears only when the taskbar is installed, and a test pins the row's
+  presence against the install check.
+
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 
 Focus: the rough edges of daily use — clipboard, task manager numbers, keyboard handling, context

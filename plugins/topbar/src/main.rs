@@ -395,6 +395,7 @@ thread_local! {
     static WIFI: Cell<i32> = const { Cell::new(-1) }; // signal quality 0..100, -1 = not on wifi
     static INET: Cell<bool> = const { Cell::new(true) }; // Windows sees a way to the internet (any adapter)
     static TB_MSG: Cell<u32> = const { Cell::new(0) }; // "TaskbarCreated"
+    static SB_MSG: Cell<u32> = const { Cell::new(0) }; // "WinRustOpenBarSettings": Settings' taskbar entry asks for the editor
     static EXP_TRAY: Cell<HWND> = const { Cell::new(null_mut()) }; // explorer's taskbar we registered with
     static OVERLAYS: RefCell<Vec<(HWND, HICON)>> = const { RefCell::new(Vec::new()) };
     static FLASH: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) }; // windows asking for attention (FlashWindowEx) until activated (#129)
@@ -1018,6 +1019,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             winrust_common::fg::take_foreground(hwnd);
             return 0;
         }
+        msg if msg != 0 && msg == SB_MSG.get() => {
+            // WinRust Settings' taskbar entry (patch 2, F9): the editor opens or comes to the front
+            settings::bar_settings();
+            return 0;
+        }
         WM_PAINT => paint(hwnd),
         WM_ERASEBKGND => return 1,
         WM_TIMER if wp == 41 => mac::width_step(hwnd),
@@ -1594,6 +1600,7 @@ fn main() {
         winrust_common::style::load_private_fonts(); // Inter for the macOS style, when it ships next to the exe
         TB_MSG.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
         SH_MSG.set(RegisterWindowMessageW(wide("SHELLHOOK").as_ptr()));
+        SB_MSG.set(RegisterWindowMessageW(wide("WinRustOpenBarSettings").as_ptr()));
         init_dpi_awareness();
         barmon::apply(); // the monitor chosen for the main bar (default: the primary one)
         let s = main_bar_scale();

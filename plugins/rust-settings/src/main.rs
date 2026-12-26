@@ -222,6 +222,8 @@ enum Cmd {
     AddExclusion,
     /// Removes a Defender path exclusion after a second click.
     RemoveExclusion(String),
+    /// The taskbar's own settings window (the full editor): where the Personalization row sends you.
+    BarSettings,
 }
 
 const CONFIRM_SECS: u32 = 15;

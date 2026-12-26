@@ -15,10 +15,15 @@ fn write_denied_note() {
 
 /// The icons' variant and the rows of the bar's settings, `Op::Look(N)`.
 pub(super) fn bar_rows() -> Vec<Row> {
+    bar_rows_in(crate::rows::topbar_installed())
+}
+
+/// The Personalization page's bar rows; with the taskbar installed, the entry to its full settings editor.
+fn bar_rows_in(installed: bool) -> Vec<Row> {
     fn row(label: &str, value: fn() -> String, id: u8) -> Row {
         Row::Cycle(label.into(), value, Op::Look(id))
     }
-    vec![
+    let mut rows = vec![
         row(t!("Значки программ", "App icons", ja: "アプリのアイコン", pt: "Ícones dos aplicativos", zh: "应用图标", es: "Iconos de las apps", de: "App-Symbole", fr: "Icônes des applications", tr: "Uygulama simgeleri", tw: "應用程式圖示", ko: "앱 아이콘", uk: "Значки програм"), value::<7>, 7),
         Row::Header(t!("Панель задач WinRust", "WinRust taskbar", ja: "WinRust タスクバー", pt: "Barra de tarefas WinRust", zh: "WinRust 任务栏", es: "Barra de WinRust", de: "WinRust-Taskleiste", fr: "Barre WinRust", tr: "WinRust görev çubuğu", tw: "WinRust 工作列", ko: "WinRust 작업 표시줄", uk: "Панель завдань WinRust").into()),
         row(t!("Положение", "Position", ja: "位置", pt: "Posição", zh: "位置", es: "Posición", tr: "Konum", tw: "位置", ko: "위치", uk: "Положення"), value::<0>, 0),
@@ -28,7 +33,28 @@ pub(super) fn bar_rows() -> Vec<Row> {
         row(t!("Непрозрачность панели", "Bar opacity", ja: "バーの不透明度", pt: "Opacidade da barra", zh: "任务栏不透明度", es: "Opacidad de la barra", de: "Deckkraft der Leiste", fr: "Opacité de la barre", tr: "Çubuk opaklığı", tw: "工作列不透明度", ko: "작업 표시줄 불투명도", uk: "Непрозорість панелі"), value::<4>, 4),
         row(t!("Кнопки программ", "App buttons", ja: "アプリのボタン", pt: "Botões dos aplicativos", zh: "应用按钮", es: "Botones de las apps", de: "App-Schaltflächen", fr: "Boutons des applications", tr: "Uygulama düğmeleri", tw: "應用程式按鈕", ko: "앱 버튼", uk: "Кнопки програм"), value::<5>, 5),
         row(t!("Кнопка Пуск", "Start button", ja: "スタート ボタン", pt: "Botão Iniciar", zh: "开始按钮", es: "Botón Inicio", de: "Start-Schaltfläche", fr: "Bouton Démarrer", tr: "Başlat düğmesi", tw: "「開始」按鈕", ko: "시작 버튼", uk: "Кнопка «Пуск»"), value::<6>, 6),
-    ]
+    ];
+    if installed {
+        // the editor holds the settings this page's cycles do not reach: sections, search, every flyout knob
+        rows.push(Row::Item(t!("Все настройки панели…", "All taskbar settings…", ja: "バーのすべての設定…", pt: "Todas as configurações da barra…", zh: "任务栏全部设置…", es: "Toda la configuración de la barra…", de: "Alle Einstellungen der Leiste …", fr: "Tous les paramètres de la barre…", tr: "Tüm çubuk ayarları…", tw: "工作列所有設定…", ko: "작업 표시줄의 모든 설정…", uk: "Усі настройки панелі…").into(), String::new(), Cmd::BarSettings));
+    }
+    rows
+}
+
+/// The entry's click: wake the running taskbar's editor, or open one on its own.
+pub(super) fn open_bar_settings() {
+    static SB: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let sb = *SB.get_or_init(|| unsafe { RegisterWindowMessageW(wide("WinRustOpenBarSettings").as_ptr()) });
+    let bar = unsafe { FindWindowW(wide("topbar").as_ptr(), null()) };
+    if !bar.is_null() {
+        unsafe { PostMessageW(bar, sb, 0, 0) }; // the bar creates the editor or brings it to the front
+        return;
+    }
+    // no running bar: the editor alone (`--preview settings`, the process closes with its window)
+    let exe = std::path::PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into())).join(r"topbar\topbar.exe");
+    if exe.is_file() {
+        let _ = std::process::Command::new(&exe).args(["--preview", "settings"]).spawn();
+    }
 }
 
 fn value<const N: u8>() -> String {
@@ -195,6 +221,17 @@ pub(super) unsafe fn swatches(dc: HDC, r: RECT, font: isize, t: &Theme, dpi: i32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_full_editor_row_follows_the_install() {
+        // without the taskbar on disk, the cycles only; with it, the entry to the full editor at the end
+        let base = bar_rows_in(false);
+        assert!(!base.iter().any(|r| matches!(r, Row::Item(_, _, Cmd::BarSettings))));
+        assert!(matches!(base.last(), Some(Row::Cycle(..))));
+        let full = bar_rows_in(true);
+        assert_eq!(full.len(), base.len() + 1);
+        assert!(matches!(full.last(), Some(Row::Item(_, _, Cmd::BarSettings))));
+    }
 
     #[test]
     fn columns_and_gallery() {

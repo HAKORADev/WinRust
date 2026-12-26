@@ -511,9 +511,14 @@ pub(super) fn pages() -> Vec<Page> {
     ]
 }
 
-/// The topbar is installed: only it reads the list of displays without a taskbar.
-fn topbar_installed() -> bool {
-    std::path::PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into())).join(r"topbar\topbar.exe").is_file()
+/// The topbar is installed: only it reads the list of displays without a taskbar, and Personalization sends you to its editor.
+pub(crate) fn topbar_installed() -> bool {
+    topbar_installed_in(std::env::var("ProgramFiles").ok().as_deref())
+}
+
+/// The same check against a given Program Files (the tests pass their own).
+pub(crate) fn topbar_installed_in(dir: Option<&str>) -> bool {
+    std::path::PathBuf::from(dir.unwrap_or(r"C:\Program Files")).join(r"topbar\topbar.exe").is_file()
 }
 
 #[derive(Clone, Default)]
