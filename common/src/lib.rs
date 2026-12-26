@@ -46,6 +46,7 @@ pub mod shortcuts;
 pub mod startup;
 pub mod store;
 pub mod style;
+pub mod sysmenu;
 pub mod tables;
 pub mod times;
 pub mod touch;

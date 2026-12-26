@@ -355,6 +355,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRES
             let top = (p.y as f32) < TITLE_H as f32 * ss(|s| s.scale);
             if top && !matches!(hit_at(p.x, p.y), Some(Hit::Close | Hit::Min)) { HTCAPTION as isize } else { HTCLIENT as isize }
         }
+        WM_NCRBUTTONUP if (wp as u32) == HTCAPTION => { winrust_common::sysmenu::open(h, lp); 0 } // the painted title answers like a real one
         WM_MOUSEMOVE => {
             let hv = hit_at(pos().0, pos().1);
             if ss(|s| std::mem::replace(&mut s.hover, hv)) != hv {

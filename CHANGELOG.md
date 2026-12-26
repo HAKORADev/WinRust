@@ -317,6 +317,44 @@ every change of this patch is listed as it lands.
   now pinned by a test — and H2 "gear opens WinRust settings" is verified done — the gear's click
   has opened WinRust Settings when installed, the bar's editor otherwise, since #852.)
 
+### rust-settings and topbar (the desktop menu, the bin button, the honest hint)
+
+- **"Open command prompt here" and its administrator variant on the desktop's right-click, plus a
+  "NVIDIA Control Panel" row** (patch 2, G5/G7): the Right-click menu page of WinRust Settings grew
+  a desktop section that writes plain shell verbs under
+  `HKCU\Software\Classes\Directory\Background\shell` — both rows run cmd on the folder that was
+  clicked, the administrator variant is the "runas" verb with an empty DelegateExecute (the
+  documented elevation recipe) and a HasLUAShield, and the NVIDIA row appears only when
+  nvcplui.exe of a stock driver install is on disk and launches it. Toggling off deletes the key
+  whole, and the uninstaller removes exactly our three verb keys. Pinned by a test on the specs.
+- **The bar's bin button answers its right-click** (patch 2, G6): left-click opens the Recycle
+  Bin (like its icon always did) and right-click shows Open and Empty Recycle Bin. The order is
+  pinned by a test.
+- **The bar menu's settings row no longer advertises a dead key** (patch 2, H3): it fell back to
+  the fixed "Win+I" hint even when the shortcut was switched off. Untouched shows "Win+I" (the
+  combo's own text), rebound shows the new combo, switched off shows no hint — and the row still
+  opens the settings. Pinned by a test on all three states.
+
+### rust-search (the stores), and the bar settings' record
+
+- **The painted title bars answer right-click with the system menu** (patch 2, G2/G3/G4): the mod
+  store and the app store draw their own title bars and answered nothing on a right-click of them
+  — the standard menu a real title bar offers was out of reach there, the one gap in "the system
+  menu is reachable everywhere" (every framed window of the suite, its dialogs included, has it
+  from Windows; the recorder's pill and the clipboard panel answer with menus of their own and
+  keep those). A right-click on the painted caption now shows the real system menu — Restore,
+  Move, Size, Minimize, Maximize and Close, Windows' own labels and enable states — and the pick
+  goes to the window as WM_SYSCOMMAND, so the window's own handling does the work: minimize and
+  close behave like their glyphs, and Alt+Space keeps its way in (`common/sysmenu.rs`, the pick's
+  dispatch pinned by a test).
+- **H5 "the bar settings' scroller and keys" is verified done, no change needed**: the editor
+  scrolls with the wheel, an autoscroll anchor on the middle button, and home/end; the keys are
+  Up/Down across the live rows (captions skipped, the ends held), Left/Right within a row of
+  choices, Enter/Space to switch, Tab between the two sides, Esc clearing the search before it
+  closes, and typed text searching — the scroll clamping and the focus-follows-keys are pinned by
+  the editor's own tests (`scrolling_keeps_the_focused_row_in_view`,
+  `keys_skip_captions_and_stop_at_the_ends`, `a_tall_note_pushes_the_rows_after_it_down`).
+
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 
 Focus: the rough edges of daily use — clipboard, task manager numbers, keyboard handling, context
