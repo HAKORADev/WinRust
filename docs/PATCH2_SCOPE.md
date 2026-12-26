@@ -40,7 +40,7 @@ of this patch or a following one), **deferred** (waiting on something outside th
 | D2 | Pause updates until 2070 (reversible) | done |
 | D3 | Defender off with double confirmation (honestly reported, reversible by policy delete) | done |
 | D4/L8 | Debloater on/off toggle (the user's own kill list → debloat.exe `services` group, installer row) | done |
-| D5 | Tinkers "What it does" hover hint (multiline infotip) | queued |
+| D5 | Tinkers "What it does" hover hint (multiline infotip) | done (`3446948` — the Boost page pointer handler asks for the row tip now; the wrapped overlay was already in place. The tracker had this queued by mistake.) |
 
 ## E. Task manager
 
@@ -60,8 +60,8 @@ CPU cores menu, the undo pass knows the Tinkers rows.
 
 | # | Request | State |
 |---|---------|-------|
-| F1 | Remember opened tabs (explorer) | queued |
-| F2 | Remember notepad tabs | queued |
+| F1 | Remember opened tabs (explorer) | done (`3446948` — `open-tabs.txt`, bare start restores the session; the tracker had this queued by mistake) |
+| F2 | Remember notepad tabs | done (`b40328d` — `%LOCALAPPDATA%\WinRust\notepad-tabs.txt`, same session pattern: gone files dropped, UNC kept without probing, untitled tabs not remembered) |
 | F3 | Settings must not replace system Settings; installer toggle | queued |
 | F4 | Settings shortcut → Ctrl+Alt+I | queued |
 | F5 | About icon's "?" glyph | done |
@@ -135,15 +135,17 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
-- Tip at last green CI: `5ee2e1c` (run 51866019693, success) — the M7 flash/external-drive
-  regression check is pushed and green; the MTP/portable-device batch (M1–M7) and the Round 3
-  window cluster (N) are fully closed. Provenance: the commit was first made locally as
-  `821dcd1`; the recycle wiped the clone, it was re-applied from
-  `upload/patch2-backup/0001-*.patch` and pushed as `5ee2e1c` — identical tree, different hash
-  because `git am` resets the committer date.
-- Next tick: pick the smallest unstarted queued item (tracker order). Leading candidates: D5
-  (Tinkers "What it does" hover hint), F1/F2 (remember explorer/notepad tabs), else the first
-  G row.
+- Tip at last green CI: `b40328d` (run 51870284787, success) — the notepad's tabs come back (F2);
+  all four new notepad session tests passed in CI, the patch-2 asset rebuilt. The F2 commit also
+  corrected the tracker: D5 and F1 had landed in `3446948` while still marked queued here.
+- Next tick: pick the smallest unstarted queued item (tracker order). Leading candidates: F3
+  (settings must not replace system Settings; installer toggle), F4 (settings shortcut →
+  Ctrl+Alt+I), F7 (apps list hitbox), else the first G row (G1 tray menu layer).
+- The recycle can also eat a **toolchain component**: if `cargo` says "not applicable to the
+  toolchain" while `rustc --version` works, the rustup state is inconsistent (manifest gone,
+  binary gone). Fix: `rustup toolchain uninstall 1.101.0-...` + reinstall with `--profile
+  minimal --component clippy` + `rustup target add x86_64-pc-windows-gnu`, then clear
+  `.toolchain/<cargo-home>/registry` (the stale "failed to find adler2" trap still applies).
 - If the recycle wiped credentials again: the token comes from the user (never print or commit
   it); store it at `/home/z/my-project/.secrets/gh_token` (mode 600) and recreate
   `/home/z/my-project/scripts/gh-cred.sh` (echoes `username=x-access-token` plus the token
