@@ -717,7 +717,12 @@ unsafe fn click(h: i32, left: bool, mid: bool) {
                 }
             } else {
                 let ti = bar_idx().get(slot - 1).and_then(|&i| TAPPS.with_borrow(|t| t.get(i).map(|x| (x.hwnd, x.uid, x.cb, x.ver))));
-                ti.into_iter().for_each(|ti| tray_click(ti, left));
+                match ti {
+                    Some(ti) => tray_click(ti, left),
+                    // an empty tray slot: the tray corner's own menu (patch 2, G1) — until now it answered nothing
+                    None if !left && !mid => tray_menu(),
+                    None => {}
+                }
             }
         }
         0 if left => fly::toggle_click(fly::Kind::Start),

@@ -241,6 +241,30 @@ pub(super) unsafe fn choose_shown() {
     });
 }
 
+/// The tray corner menu's entries in click order: the task manager, then the taskbar's settings —
+/// the same pair Windows 11 shows on the taskbar corner (patch 2, G1).
+fn tray_menu_labels() -> Vec<String> {
+    vec![
+        t!("Диспетчер задач", "Task Manager", ja: "タスク マネージャー", pt: "Gerenciador de Tarefas", zh: "任务管理器", es: "Administrador de tareas", de: "Task-Manager", fr: "Gestionnaire des tâches", tr: "Görev Yöneticisi", tw: "工作管理員", ko: "작업 관리자", uk: "Диспетчер задач").to_string(),
+        t!("Настройки панели задач", "Taskbar settings", ja: "タスクバーの設定", pt: "Configurações da barra de tarefas", zh: "任务栏设置", es: "Configuración de la barra de tareas", de: "Taskleisteinstellungen", fr: "Paramètres de la barre des tâches", tr: "Görev çubuğu ayarları", tw: "工作列設定", ko: "작업 표시줄 설정", uk: "Налаштування панелі завдань").to_string(),
+    ]
+}
+
+/// Right-click on an empty tray slot: the tray corner's own menu, on the same painted menu layer as the
+/// bar's right-click menu. Until now the empty slots of the tray strip answered nothing.
+pub(super) unsafe fn tray_menu() {
+    let items: Vec<fly::MItem> = tray_menu_labels().into_iter().map(fly::MItem::new).collect();
+    let bar = BAR.load(Relaxed) as HWND;
+    fly::menu(tip_cx(&bar_layout(bar), TAPP), None, items, |i| unsafe {
+        match i {
+            // with rtaskmgr-win32 installed this is our task manager; a full path because explorer.exe does not search PATH
+            0 => open(&wide(&format!(r"{}\System32\taskmgr.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())))),
+            1 => crate::settings::bar_settings(),
+            _ => {}
+        }
+    });
+}
+
 /// How far the tray flyout still is from its place at opening progress `e` (0..1): it rises toward the bar's far side.
 pub(super) unsafe fn tf_slide(e: f32) -> i32 {
     let d = ((1.0 - e) * sc(14) as f32) as i32;
@@ -1253,7 +1277,7 @@ pub(super) unsafe fn hide_tip(bar: HWND) {
 
 #[cfg(test)]
 mod vol_osd_tests {
-    use super::{vol_osd_fill_width, vol_osd_glyph, vol_osd_pos};
+    use super::{tray_menu_labels, vol_osd_fill_width, vol_osd_glyph, vol_osd_pos};
 
     #[test]
     fn speaker_glyph_matches_level_and_mute() {
@@ -1265,6 +1289,15 @@ mod vol_osd_tests {
         assert_eq!(vol_osd_glyph(66, false), "\u{E994}");
         assert_eq!(vol_osd_glyph(67, false), "\u{E995}");
         assert_eq!(vol_osd_glyph(100, false), "\u{E995}");
+    }
+
+    #[test]
+    fn the_tray_corner_menu_offers_the_task_manager_then_the_taskbar_settings() {
+        let l = tray_menu_labels();
+        assert_eq!(l.len(), 2);
+        assert!(!l[0].is_empty() && !l[1].is_empty() && l[0] != l[1]);
+        // the test default's locale (same as the bar settings window's title assert): the pair in Russian
+        assert_eq!((l[0].as_str(), l[1].as_str()), ("Диспетчер задач", "Настройки панели задач"));
     }
 
     #[test]
