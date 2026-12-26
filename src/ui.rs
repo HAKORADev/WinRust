@@ -131,6 +131,7 @@ const ID_TRY: usize = 13; // "try without installing" on the first page, nothing
 const ID_UPD_PAGE: usize = 15; // first page: "Update" lists the installed components to update (#539)
 const ID_SHORTCUTS: usize = 16; // opens rust-shortcuts.exe when installed
 const ID_DEFAULT_APPS: usize = 17; // done page: opens Default apps for WinRust Notepad
+const ID_SETTINGS_CHOICE: usize = 18; // first page: whether WinRust Settings replaces the system one (Win+I)
 const MODE_CARDS: [usize; 2] = [ID_RECOMMENDED, ID_CUSTOM];
 pub(crate) const ID_CHECK: usize = 100; // + plugin index: the whole row toggles it
 pub(crate) const STARTING: usize = usize::MAX - 1; // JOB before apply() picks its first step
@@ -244,6 +245,11 @@ fn card_box(k: usize) -> Box4 {
 /// "WinRust Notepad as default…": plain accent text at the bottom left of the done page, like "Remove WinRust" on the first.
 fn default_apps_box() -> Box4 {
     [X0 - 4.0, BTN_Y, back_box()[0] - 12.0, BTN_Y + BTN_H]
+}
+
+/// The Settings choice row of the first page, under the mode cards.
+fn settings_choice_box() -> Box4 {
+    [X0, 414.0, X1, 438.0]
 }
 
 thread_local! { static SHOW_DEFAULT: Cell<Option<bool>> = const { Cell::new(None) }; } // computed once per job
@@ -563,6 +569,15 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 ui.text(head, [b[0] + 46.0, b[1] + 14.0, b[2] - 16.0, b[1] + 38.0], 15.0, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
                 ui.text(text, [b[0] + 46.0, b[1] + 40.0, b[2] - 16.0, b[3] - 8.0], 12.5, 400, DIM, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
             }
+            // the Settings choice (F3): off by default, the system Settings keeps Win+I; the bar's gear keeps WinRust's either way
+            let own = !winrust_common::settings::native();
+            let sb = settings_choice_box();
+            let mid = (sb[1] + sb[3]) / 2.0;
+            if hot(ID_SETTINGS_CHOICE) {
+                ui.shape(sb, 0.0, argb(rgb(44, 44, 44), 255));
+            }
+            check(&ui, [X0 + 8.0, mid - 9.0, X0 + 26.0, mid + 9.0], own, false);
+            ui.text(t!("Параметры WinRust заменяют системные (Win+I)", "WinRust Settings replaces the system one (Win+I)", ja: "WinRust の設定が Windows の設定を置き換えます (Win+I)", pt: "As Configurações do WinRust substituem as do Windows (Win+I)", zh: "WinRust 设置替换系统设置 (Win+I)", es: "La Configuración de WinRust sustituye a la de Windows (Win+I)", de: "WinRust-Einstellungen ersetzen die Windows-Einstellungen (Win+I)", fr: "Les Paramètres WinRust remplacent ceux de Windows (Win+I)", tr: "WinRust Ayarları, Windows ayarlarının yerini alır (Win+I)", tw: "WinRust 設定取代系統設定 (Win+I)", ko: "WinRust 설정이 Windows 설정을 대체합니다 (Win+I)", uk: "Параметри WinRust замінюють системні (Win+I)"), [X0 + 32.0, sb[1], X1, sb[3]], 12.5, 400, if own { TEXT } else { DIM }, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             note(&ui, "");
             if n_inst == 0 {
                 ui.text(t!("Попробовать 15 минут без установки", "Try for 15 minutes without installing", ja: "インストールせずに 15 分間試す", pt: "Testar por 15 minutos sem instalar", zh: "免安装试用 15 分钟", es: "Probar 15 minutos sin instalar", de: "15 Minuten ohne Installation testen", fr: "Essayer pendant 15 minutes sans installer", tr: "Yüklemeden 15 dakika dene", tw: "免安裝試用 15 分鐘", ko: "설치 없이 15분 동안 사용해 보기", uk: "Спробувати 15 хвилин без встановлення"), try_box(), 13.0, 600, if hot(ID_TRY) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
@@ -848,6 +863,9 @@ pub(crate) unsafe fn hit(hwnd: HWND, lp: isize) -> Option<usize> {
                     return Some(id);
                 }
             }
+            if inside(settings_choice_box()) {
+                return Some(ID_SETTINGS_CHOICE);
+            }
             if n_inst && inside(rollback_box(w)) {
                 return Some(ID_ROLLBACK);
             }
@@ -1035,6 +1053,10 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
         }
         (0, ID_RECOMMENDED | ID_CUSTOM) => {
             INSTALL_MODE.set(id);
+            repaint();
+        }
+        (0, ID_SETTINGS_CHOICE) => {
+            winrust_common::settings::set_native(!winrust_common::settings::native());
             repaint();
         }
         (0, ID_MAIN) if INSTALL_MODE.get() == ID_CUSTOM => {

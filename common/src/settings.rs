@@ -371,20 +371,33 @@ pub(crate) fn own_exe() -> Option<std::path::PathBuf> {
     exe.is_file().then_some(exe)
 }
 
-/// `%APPDATA%\winrust-settings-native.txt`: when it exists, Win+I and every `ms-settings:` address open Windows' own
-/// Settings instead of rust-settings (the bar's "Win+I opens" choice).
-fn native_marker() -> Option<std::path::PathBuf> {
-    std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join("winrust-settings-native.txt"))
+/// `%APPDATA%\winrust-settings-own.txt`: when it exists, Win+I and every `ms-settings:` address open
+/// rust-settings instead of Windows' own Settings (the bar's "Win+I opens" choice and the installer's
+/// toggle). Without it the system Settings keeps its place (patch 2, F3): WinRust Settings lives on the
+/// bar's gear, but does not replace the system one unless asked.
+fn own_marker() -> Option<std::path::PathBuf> {
+    std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join("winrust-settings-own.txt"))
 }
 
-/// True when Windows' own Settings is chosen over rust-settings.
+/// The pre-patch-2 marker: under the old polarity it meant "Windows' own Settings", which is the default
+/// now, so the file says nothing anymore and is swept away wherever the choice is read.
+fn sweep_legacy_native_marker() {
+    if let Some(a) = std::env::var_os("APPDATA") {
+        let _ = std::fs::remove_file(std::path::PathBuf::from(a).join("winrust-settings-native.txt"));
+    }
+}
+
+/// True when Windows' own Settings is chosen over rust-settings. The default (nothing recorded, F3):
+/// WinRust Settings does not replace the system one until the user says so.
 pub fn native() -> bool {
-    native_marker().is_some_and(|f| f.exists())
+    sweep_legacy_native_marker();
+    !own_marker().is_some_and(|f| f.exists())
 }
 
 pub fn set_native(on: bool) {
-    if let Some(f) = native_marker() {
-        let _ = if on { std::fs::write(f, "1") } else { std::fs::remove_file(f) };
+    sweep_legacy_native_marker();
+    if let Some(f) = own_marker() {
+        let _ = if on { std::fs::remove_file(f) } else { std::fs::write(f, "1") };
     }
 }
 
@@ -519,5 +532,17 @@ mod tests {
             assert_eq!(own_page(super::native_uri(page)), Some(Own::Page(page)), "{page}");
         }
         assert_eq!(super::native_uri("nope"), "ms-settings:");
+    }
+
+    #[test]
+    fn the_settings_choice_defaults_to_windows_own_and_round_trips() {
+        // whatever the machine had comes back afterwards: the marker is the user's choice, not the test's
+        let had = super::native();
+        super::set_native(false);
+        assert!(!super::native(), "the own marker stands -> rust-settings opens");
+        super::set_native(true);
+        assert!(super::native(), "nothing recorded -> Windows' own Settings keeps Win+I (F3)");
+        super::set_native(had);
+        assert_eq!(super::native(), had);
     }
 }

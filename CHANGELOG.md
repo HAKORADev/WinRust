@@ -251,6 +251,18 @@ every change of this patch is listed as it lands.
   the task manager nor "Turn off the junk" put one anywhere, and the installer window grew one row
   for it (the layout assertion is compile-time).
 
+### the installer and winrust-common (the Settings choice)
+
+- **WinRust Settings no longer replaces the system one by default** (patch 2, F3): without an
+  explicit choice, Win+I and every `ms-settings:` address open Windows' own Settings. The choice
+  marker flipped meaning — `winrust-settings-own.txt` now stands for "rust-settings opens", and
+  the old `winrust-settings-native.txt` is swept away wherever the choice is read, because what it
+  said is the default now. The bar's gear keeps opening WinRust Settings either way, and the bar's
+  "Win+I opens" row keeps working unchanged (the same choice, written the other way round).
+- **The installer grew the toggle**: a check row under the mode cards on the first page — "WinRust
+  Settings replaces the system one (Win+I)", off by default, committing on click like the bar's
+  own row. A test pins the polarity: nothing recorded → Windows' own Settings.
+
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 
 Focus: the rough edges of daily use — clipboard, task manager numbers, keyboard handling, context
