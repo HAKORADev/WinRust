@@ -169,20 +169,18 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
-- Round 11 (this one): G2+G3/G4 and H5 shipped in `4234ebe` — the system menu is reachable
-  everywhere (the painted title bars of the mod and app store show the real system menu through
-  `common/sysmenu.rs`; H5's scroller/keys verified done with their existing pinning tests), plus
-  the changelog record repair (round 10's items lived only in the commit message;
-  `CHANGELOG.md` now carries the G5/G7, G6 and H3 entries). **The push is pending**: the recycle
-  wiped the credentials before this round could ship, so the tip of the local branch is ahead of
-  `origin/patch-2` (`653499f`, last green run 51966725501) by two commits — the first tick with a
-  restored token pushes and watches CI; until then the round is complete locally, clippy green on
-  `winrust-common` and `rs` (windows-gnu target), the new test logic verified by the host replica.
+- Round 11 shipped: G2+G3/G4 and H5 in `4234ebe`, green run **52013399187** on tip `1c2cd33` —
+  the system menu is reachable everywhere (the painted title bars of the mod and app store show
+  the real system menu through `common/sysmenu.rs`; H5's scroller/keys verified done with their
+  existing pinning tests), plus the changelog record repair (round 10's items lived only in the
+  commit message; `CHANGELOG.md` now carries the G5/G7, G6 and H3 entries). The release asset
+  rebuilt on green; clippy was green on `winrust-common` and `rs` (windows-gnu target) before
+  the push, and the new test logic was verified by the host replica.
 - Next tick: 1 item remains — H6 (taskbar icon appears late). Its surface is still unknown: the
   bar is a `WS_EX_TOOLWINDOW` by design (no taskbar button), so recon what "taskbar icon" means
   in the tester's report before building (candidates: a tray icon's late appearance at startup,
   or an app window's button arriving after the bar is up).
-- The tip at last green CI was `5f4ddfe` (green) — round 10 shipped five: G5+G7
+- Round 10 shipped five (for the record, tip was `653499f`, green run 51966725501): G5+G7
   (the desktop-verb section of the Right-click menu page: cmd here + admin via the "runas" verb,
   the NVIDIA row gated on nvcplui.exe, the uninstaller deletes our three verb keys), G6 (the bin
   button: left opens the bin, right shows Open + Empty), H3 (the settings row's hint no longer
