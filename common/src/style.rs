@@ -1210,7 +1210,6 @@ impl Backdrop {
                 return None;
             }
             let stock = SelectObject(mdc, bmp as _);
-            BACKDROP_BUILDS.set(BACKDROP_BUILDS.get() + 1);
             let argb = |c: u32, a: f32| ((a.clamp(0.0, 1.0) * 255.0) as u32) << 24 | (c & 255) << 16 | (c & 0xFF00) | (c >> 16 & 255);
             let mut g: *mut GpGraphics = std::ptr::null_mut();
             if GdipCreateFromHDC(mdc, &mut g) != 0 || g.is_null() {
@@ -1273,6 +1272,7 @@ impl Backdrop {
                 GdipDeleteBrush(br as *mut GpBrush);
                 GdipDeleteGraphics(g);
             }
+            BACKDROP_BUILDS.set(BACKDROP_BUILDS.get() + 1); // only a picture that finished counts
             Some(Backdrop { dc: mdc, bmp, stock, w, h, scale, style: s, accent: pal().accent })
         }
     }
@@ -1606,9 +1606,14 @@ mod tests {
     #[test]
     fn the_backdrop_is_painted_once_and_blitted_after() {
         use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject};
+        use windows_sys::Win32::Graphics::GdiPlus::{GdiplusShutdown, GdiplusStartup, GdiplusStartupInput};
         unsafe {
+            // the backdrop needs GDI+ started: a test process, unlike the programs, starts cold
+            let mut token: usize = 0;
+            let input = GdiplusStartupInput { GdiplusVersion: 1, DebugEventCallback: 0, SuppressBackgroundThread: 0, SuppressExternalCodecs: 0 };
+            assert_eq!(GdiplusStartup(&mut token, &input, std::ptr::null_mut()), 0);
             let was = style();
-            store(Style::Road); // memory only: no file written, no broadcast sent
+            set_style(Style::Road); // through the real path: the file is written, so the re-read agrees
             let hdc = GetDC(std::ptr::null_mut());
             let mdc = CreateCompatibleDC(hdc);
             let bmp = CreateCompatibleBitmap(hdc, 320, 200);
@@ -1625,7 +1630,8 @@ mod tests {
             DeleteObject(bmp as _);
             DeleteDC(mdc);
             ReleaseDC(std::ptr::null_mut(), hdc);
-            store(was);
+            set_style(was);
+            GdiplusShutdown(token);
         }
     }
 
