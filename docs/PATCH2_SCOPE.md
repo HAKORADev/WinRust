@@ -62,7 +62,7 @@ CPU cores menu, the undo pass knows the Tinkers rows.
 |---|---------|-------|
 | F1 | Remember opened tabs (explorer) | done (`3446948` — `open-tabs.txt`, bare start restores the session; the tracker had this queued by mistake) |
 | F2 | Remember notepad tabs | done (`b40328d` — `%LOCALAPPDATA%\WinRust\notepad-tabs.txt`, same session pattern: gone files dropped, UNC kept without probing, untitled tabs not remembered) |
-| F3 | Settings must not replace system Settings; installer toggle | queued |
+| F3 | Settings must not replace system Settings; installer toggle | done (`5829706` — default flipped to Windows' own; `winrust-settings-own.txt` is the opt-in now, the old `winrust-settings-native.txt` swept; installer check row under the mode cards, off by default) |
 | F4 | Settings shortcut → Ctrl+Alt+I | queued |
 | F5 | About icon's "?" glyph | done |
 | F6 | Apps tab search waits to be asked (click to focus) | done |
@@ -135,12 +135,13 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
-- Tip at last green CI: `b40328d` (run 51870284787, success) — the notepad's tabs come back (F2);
-  all four new notepad session tests passed in CI, the patch-2 asset rebuilt. The F2 commit also
-  corrected the tracker: D5 and F1 had landed in `3446948` while still marked queued here.
-- Next tick: pick the smallest unstarted queued item (tracker order). Leading candidates: F3
-  (settings must not replace system Settings; installer toggle), F4 (settings shortcut →
-  Ctrl+Alt+I), F7 (apps list hitbox), else the first G row (G1 tray menu layer).
+- Tip at last green CI: `5829706` (run 51877359900, success) — F3: WinRust Settings stops
+  replacing the system one; the choice is the installer's first-page toggle and the bar's
+  "Win+I opens" row (same marker, polarity flipped, legacy file swept). The polarity test passed
+  in CI; the patch-2 asset rebuilt.
+- Next tick: pick the smallest unstarted queued item (tracker order). Leading candidates: F4
+  (Settings shortcut → Ctrl+Alt+I), F7 (apps list hitbox), F8 (animations stutter), else the
+  first G row (G1 tray menu layer).
 - The recycle can also eat a **toolchain component**: if `cargo` says "not applicable to the
   toolchain" while `rustc --version` works, the rustup state is inconsistent (manifest gone,
   binary gone). Fix: `rustup toolchain uninstall 1.101.0-...` + reinstall with `--profile
