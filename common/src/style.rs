@@ -1161,76 +1161,161 @@ pub fn mix(a: u32, b: u32, t: f32) -> u32 {
     ch(0) | ch(8) << 8 | ch(16) << 16
 }
 
-/// The White road background over `r`: faceted ivory triangles, a few of them traced in gold.
-/// Does nothing in the other styles. Needs GDI+ started (GdiplusStartup) by the program.
+thread_local! {
+    // The backdrop as a finished picture, up to three surfaces' worth per process: rebuilt when the
+    // style, accent, size or scale changed, blitted otherwise. The Road lattice is thousands of
+    // anti-aliased polygons; every repaint used to redraw them all, which stuttered every animation,
+    // the sliders included (patch 2, F8).
+    static BACKDROP: std::cell::RefCell<Vec<Backdrop>> = const { std::cell::RefCell::new(Vec::new()) };
+    // How many pictures were drawn since the thread started: the tests' window into the cache.
+    static BACKDROP_BUILDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// One cached backdrop picture with the key it was drawn for.
+struct Backdrop {
+    dc: windows_sys::Win32::Graphics::Gdi::HDC, // holds `bmp` selected for good
+    bmp: windows_sys::Win32::Graphics::Gdi::HBITMAP,
+    stock: windows_sys::Win32::Graphics::Gdi::HGDIOBJ, // the DC's original bitmap, restored on drop
+    w: i32,
+    h: i32,
+    scale: f32,
+    style: Style,
+    accent: u32,
+}
+
+impl Drop for Backdrop {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Graphics::Gdi::{DeleteDC, DeleteObject, SelectObject};
+        unsafe {
+            SelectObject(self.dc, self.stock);
+            DeleteObject(self.bmp as _);
+            DeleteDC(self.dc);
+        }
+    }
+}
+
+impl Backdrop {
+    /// Draws the backdrop into a fresh picture, in the picture's own coordinates.
+    unsafe fn paint(dc: windows_sys::Win32::Graphics::Gdi::HDC, w: i32, h: i32, scale: f32, s: Style, ruby: bool) -> Option<Backdrop> {
+        use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, SelectObject};
+        use windows_sys::Win32::Graphics::GdiPlus::*;
+        unsafe {
+            let mdc = CreateCompatibleDC(dc);
+            if mdc.is_null() {
+                return None;
+            }
+            let bmp = CreateCompatibleBitmap(dc, w, h);
+            if bmp.is_null() {
+                DeleteDC(mdc);
+                return None;
+            }
+            let stock = SelectObject(mdc, bmp as _);
+            BACKDROP_BUILDS.set(BACKDROP_BUILDS.get() + 1);
+            let argb = |c: u32, a: f32| ((a.clamp(0.0, 1.0) * 255.0) as u32) << 24 | (c & 255) << 16 | (c & 0xFF00) | (c >> 16 & 255);
+            let mut g: *mut GpGraphics = std::ptr::null_mut();
+            if GdipCreateFromHDC(mdc, &mut g) != 0 || g.is_null() {
+                SelectObject(mdc, stock);
+                DeleteObject(bmp as _);
+                DeleteDC(mdc);
+                return None;
+            }
+            // under the picture: the palette's ground, so the anti-aliased edges blend with the same
+            // colour they always blended with (the callers used to fill the ground before this call)
+            let mut br0: *mut GpSolidFill = std::ptr::null_mut();
+            if GdipCreateSolidFill(argb(pal().bg, 1.0), &mut br0) == 0 {
+                GdipFillRectangleI(g, br0 as *mut GpBrush, 0, 0, w, h);
+                GdipDeleteBrush(br0 as *mut GpBrush);
+            }
+            if ruby {
+                // smooth: a vertical ruby gradient (lighter on top, near-black garnet below) and a soft gloss over the upper third
+                let gh = (h / 3).max(1);
+                let mut br: *mut GpLineGradient = std::ptr::null_mut();
+                GdipCreateLineBrushI(&Point { X: 0, Y: 0 }, &Point { X: 0, Y: h }, argb(mix(pal().bg, rgb(150, 18, 42), 0.62), 1.0), argb(mix(pal().bg, rgb(0, 0, 0), 0.25), 1.0), WrapModeTileFlipXY, &mut br);
+                GdipFillRectangleI(g, br as *mut GpBrush, 0, 0, w, h);
+                GdipDeleteBrush(br as *mut GpBrush);
+                GdipCreateLineBrushI(&Point { X: 0, Y: 0 }, &Point { X: 0, Y: gh }, argb(rgb(255, 255, 255), 0.09), argb(rgb(255, 255, 255), 0.0), WrapModeTileFlipXY, &mut br);
+                GdipFillRectangleI(g, br as *mut GpBrush, 0, 0, w, gh);
+                GdipDeleteBrush(br as *mut GpBrush);
+                GdipDeleteGraphics(g);
+            } else {
+                let step = 58.0 * scale.max(0.5);
+                let (cols, rows) = ((w as f32 / step) as i32 + 2, (h as f32 / (step * 0.866)) as i32 + 2);
+                // a lattice of equilateral-ish triangles; each vertex nudged by a hash so the facets look cut by hand
+                let pt = |i: i32, j: i32| {
+                    let (hx, hy) = (hash(i, j, 1) - 0.5, hash(i, j, 2) - 0.5);
+                    let off = if j & 1 == 1 { step * 0.5 } else { 0.0 };
+                    PointF { X: i as f32 * step - off + hx * step * 0.34, Y: j as f32 * step * 0.866 + hy * step * 0.3 - step * 0.4 }
+                };
+                let gold = pal().accent;
+                GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+                let mut br: *mut GpSolidFill = std::ptr::null_mut();
+                GdipCreateSolidFill(0, &mut br);
+                let mut pen: *mut GpPen = std::ptr::null_mut();
+                GdipCreatePen1(0, 1.0, UnitPixel, &mut pen);
+                for j in 0..rows {
+                    for i in 0..cols {
+                        let (a, b, c, d) = if j & 1 == 0 { (pt(i, j), pt(i + 1, j), pt(i, j + 1), pt(i + 1, j + 1)) } else { (pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i + 2, j + 1)) };
+                        for (k, tri) in [[a, b, c], [b, d, c]].iter().enumerate() {
+                            let v = hash(i, j, 3 + k as u32);
+                            // light from the top left: most facets near white, some a touch warmer or greyer
+                            let shade = if v < 0.5 { mix(pal().bg, rgb(255, 255, 255), 0.25 + v) } else { mix(pal().bg, rgb(226, 214, 190), (v - 0.5) * 0.45) };
+                            GdipSetSolidFillColor(br, argb(shade, 1.0));
+                            GdipFillPolygon(g, br as *mut GpBrush, tri.as_ptr(), 3, FillModeAlternate);
+                            // facet edges: a hairline of white; one triangle in nine traced in gold
+                            let (edge, wd) = if hash(i, j, 7 + k as u32) > 0.84 { (argb(gold, 0.6), 1.0 * scale) } else { (argb(rgb(255, 255, 255), 0.7), 0.6) };
+                            GdipSetPenColor(pen, edge);
+                            GdipSetPenWidth(pen, wd);
+                            GdipDrawPolygon(g, pen, tri.as_ptr(), 3);
+                        }
+                    }
+                }
+                GdipDeletePen(pen);
+                GdipDeleteBrush(br as *mut GpBrush);
+                GdipDeleteGraphics(g);
+            }
+            Some(Backdrop { dc: mdc, bmp, stock, w, h, scale, style: s, accent: pal().accent })
+        }
+    }
+}
+
+/// The White road background over `r`: faceted ivory triangles, a few of them traced in gold —
+/// drawn once into a cached picture and blitted from then on, so a repaint costs one copy instead
+/// of the lattice's thousands of anti-aliased polygons (the picture rebuilds when the style, accent,
+/// size or scale changed; the cache keeps the three most recent surfaces, since a process can paint
+/// several windows with different sizes). Does nothing in the other styles. Needs GDI+ started
+/// (GdiplusStartup) by the program.
 ///
 /// # Safety
-/// `dc` must be a valid device context for the whole call.
+///
+/// `dc` must be a valid device context that is current on the calling thread.
 pub unsafe fn backdrop(dc: windows_sys::Win32::Graphics::Gdi::HDC, r: windows_sys::Win32::Foundation::RECT, scale: f32) {
-    use windows_sys::Win32::Graphics::GdiPlus::*;
+    use windows_sys::Win32::Graphics::Gdi::{BitBlt, SRCCOPY};
     let s = style();
     let ruby = s == Style::Ruby;
     if !matches!(s, Style::Road | Style::Win98) && !ruby {
         return;
     }
-    let mut g: *mut GpGraphics = std::ptr::null_mut();
-    if unsafe { GdipCreateFromHDC(dc, &mut g) } != 0 || g.is_null() {
-        return;
-    }
-    let argb = |c: u32, a: f32| ((a.clamp(0.0, 1.0) * 255.0) as u32) << 24 | (c & 255) << 16 | (c & 0xFF00) | (c >> 16 & 255);
-    if ruby {
-        // smooth: a vertical ruby gradient (lighter on top, near-black garnet below) and a soft gloss over the upper third
-        let (x, y, w, h) = (r.left, r.top, (r.right - r.left).max(1), (r.bottom - r.top).max(1));
-        unsafe {
-            GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
-            let mut br: *mut GpLineGradient = std::ptr::null_mut();
-            GdipCreateLineBrushI(&Point { X: x, Y: y }, &Point { X: x, Y: y + h }, argb(mix(pal().bg, rgb(150, 18, 42), 0.62), 1.0), argb(mix(pal().bg, rgb(0, 0, 0), 0.25), 1.0), WrapModeTileFlipXY, &mut br);
-            GdipFillRectangleI(g, br as *mut GpBrush, x, y, w, h);
-            GdipDeleteBrush(br as *mut GpBrush);
-            let gh = (h / 3).max(1);
-            GdipCreateLineBrushI(&Point { X: x, Y: y }, &Point { X: x, Y: y + gh }, argb(rgb(255, 255, 255), 0.09), argb(rgb(255, 255, 255), 0.0), WrapModeTileFlipXY, &mut br);
-            GdipFillRectangleI(g, br as *mut GpBrush, x, y, w, gh);
-            GdipDeleteBrush(br as *mut GpBrush);
-            GdipDeleteGraphics(g);
-        }
-        return;
-    }
-    let (x0, y0, w, h) = (r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32);
-    let s = 58.0 * scale.max(0.5);
-    let (cols, rows) = ((w / s) as i32 + 2, (h / (s * 0.866)) as i32 + 2);
-    // a lattice of equilateral-ish triangles; each vertex nudged by a hash so the facets look cut by hand
-    let pt = |i: i32, j: i32| {
-        let (hx, hy) = (hash(i, j, 1) - 0.5, hash(i, j, 2) - 0.5);
-        let off = if j & 1 == 1 { s * 0.5 } else { 0.0 };
-        PointF { X: x0 + i as f32 * s - off + hx * s * 0.34, Y: y0 + j as f32 * s * 0.866 + hy * s * 0.3 - s * 0.4 }
-    };
-    let gold = pal().accent;
-    unsafe {
-        GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
-        let mut br: *mut GpSolidFill = std::ptr::null_mut();
-        GdipCreateSolidFill(0, &mut br);
-        let mut pen: *mut GpPen = std::ptr::null_mut();
-        GdipCreatePen1(0, 1.0, UnitPixel, &mut pen);
-        for j in 0..rows {
-            for i in 0..cols {
-                let (a, b, c, d) = if j & 1 == 0 { (pt(i, j), pt(i + 1, j), pt(i, j + 1), pt(i + 1, j + 1)) } else { (pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i + 2, j + 1)) };
-                for (k, tri) in [[a, b, c], [b, d, c]].iter().enumerate() {
-                    let v = hash(i, j, 3 + k as u32);
-                    // light from the top left: most facets near white, some a touch warmer or greyer
-                    let shade = if v < 0.5 { mix(pal().bg, rgb(255, 255, 255), 0.25 + v) } else { mix(pal().bg, rgb(226, 214, 190), (v - 0.5) * 0.45) };
-                    GdipSetSolidFillColor(br, argb(shade, 1.0));
-                    GdipFillPolygon(g, br as *mut GpBrush, tri.as_ptr(), 3, FillModeAlternate);
-                    // facet edges: a hairline of white; one triangle in nine traced in gold
-                    let (edge, wd) = if hash(i, j, 7 + k as u32) > 0.84 { (argb(gold, 0.6), 1.0 * scale) } else { (argb(rgb(255, 255, 255), 0.7), 0.6) };
-                    GdipSetPenColor(pen, edge);
-                    GdipSetPenWidth(pen, wd);
-                    GdipDrawPolygon(g, pen, tri.as_ptr(), 3);
+    let (w, h) = ((r.right - r.left).max(1), (r.bottom - r.top).max(1));
+    let accent = pal().accent;
+    let src = BACKDROP.with(|cache| {
+        let mut kept = cache.borrow_mut();
+        if let Some(i) = kept.iter().position(|b| b.w == w && b.h == h && b.scale == scale && b.style == s && b.accent == accent) {
+            let b = kept.remove(i);
+            kept.insert(0, b); // most recently used first
+            Some(kept[0].dc)
+        } else {
+            match unsafe { Backdrop::paint(dc, w, h, scale, s, ruby) } {
+                Some(b) => {
+                    kept.insert(0, b);
+                    kept.truncate(3);
+                    Some(kept[0].dc)
                 }
+                None => None,
             }
         }
-        GdipDeletePen(pen);
-        GdipDeleteBrush(br as *mut GpBrush);
-        GdipDeleteGraphics(g);
+    });
+    if let Some(src) = src {
+        unsafe { BitBlt(dc, r.left, r.top, w, h, src, 0, 0, SRCCOPY); }
     }
 }
 
@@ -1516,6 +1601,32 @@ mod tests {
         assert_eq!(parse_glass(&glass_text(&GlassCfg { look: 5, ..GLASS_DEFAULT })).look, 5);
         // the most opened apps fill Start's grid unless switched off
         assert!(old.mostused && !parse_glass(&glass_text(&GlassCfg { mostused: false, ..GLASS_DEFAULT })).mostused);
+    }
+
+    #[test]
+    fn the_backdrop_is_painted_once_and_blitted_after() {
+        use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject};
+        unsafe {
+            let was = style();
+            store(Style::Road); // memory only: no file written, no broadcast sent
+            let hdc = GetDC(std::ptr::null_mut());
+            let mdc = CreateCompatibleDC(hdc);
+            let bmp = CreateCompatibleBitmap(hdc, 320, 200);
+            let stock = SelectObject(mdc, bmp as _);
+            let frame = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 320, bottom: 200 };
+            backdrop(mdc, frame, 1.0); // the first frame draws the lattice
+            let after_first = BACKDROP_BUILDS.get();
+            assert!(after_first > 0);
+            backdrop(mdc, frame, 1.0); // the next frame blits the finished picture, nothing redrawn
+            assert_eq!(BACKDROP_BUILDS.get(), after_first);
+            backdrop(mdc, windows_sys::Win32::Foundation::RECT { right: 480, ..frame }, 1.0); // a new size repaints once
+            assert_eq!(BACKDROP_BUILDS.get(), after_first + 1);
+            SelectObject(mdc, stock);
+            DeleteObject(bmp as _);
+            DeleteDC(mdc);
+            ReleaseDC(std::ptr::null_mut(), hdc);
+            store(was);
+        }
     }
 
 

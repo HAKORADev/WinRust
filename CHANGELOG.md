@@ -284,6 +284,17 @@ every change of this patch is listed as it lands.
   the two-step uninstall) were swept at the same time and were already exact; a test pins the
   drawn-only window.
 
+### winrust-common and every window (the backdrop is a picture, not a per-frame redraw)
+
+- **The stutter under the animations is gone** (patch 2, F8): the painted styles' backdrop — the
+  Road lattice of hand-cut ivory triangles, the Ruby gloss — was redrawn from scratch on every
+  repaint that was not a wheel scroll: each slider drag move, each hover, every frame of the open
+  drop-down's unfold ran thousands of anti-aliased GDI+ polygons again. The backdrop is now drawn
+  once into a cached picture (keyed by style, accent, size and scale; the three most recent
+  surfaces stay warm, so the bar, its flyouts and the settings editor can share a process) and a
+  repaint blits it. A test pins the once-then-blit behavior; nothing visible changes — the same
+  picture, just not re-painted every frame.
+
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 
 Focus: the rough edges of daily use — clipboard, task manager numbers, keyboard handling, context
