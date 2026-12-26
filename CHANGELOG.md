@@ -305,6 +305,16 @@ every change of this patch is listed as it lands.
   installed taskbar. The entry appears only when the taskbar is installed, and a test pins the row's
   presence against the install check.
 
+### topbar (the tray corner menu)
+
+- **Right-click on an empty tray slot opens the tray corner menu** (patch 2, G1): the empty slots
+  of the tray strip answered nothing — the task manager and the taskbar's settings took a walk to
+  the start menu or the bar's right-click. An empty slot now shows the pair Windows 11 shows on the
+  taskbar corner — Task Manager and Taskbar settings — on the same painted menu layer as the bar's
+  right-click menu; the tray icons' own menus and the chevron's icon manager stay as they were. A
+  test pins the pair. (Tracker hygiene: H2 "gear opens WinRust settings" is verified done — the
+  gear's click has opened WinRust Settings when installed, the bar's editor otherwise, since #852.)
+
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 
 Focus: the rough edges of daily use — clipboard, task manager numbers, keyboard handling, context

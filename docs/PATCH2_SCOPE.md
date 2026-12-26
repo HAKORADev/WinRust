@@ -68,21 +68,25 @@ CPU cores menu, the undo pass knows the Tinkers rows.
 | F6 | Apps tab search waits to be asked (click to focus) | done |
 | F7 | Apps list hitbox: no phantom hits outside the list | done (`ef6800e` — the sweep of rust-settings' click paths found the drop-down lists' window ignoring the unfold: mid-animation the not-yet-folded pixels resolved to invisible items while the page showed through; clicks now follow the drawn box via the shared `pick_view`; the rows/chip/tiles/confirm paths verified exact; pinned by a test) |
 | F8 | Settings animations stutter (perf investigation, sliders too) | done (`36bb560` — the investigation: the painted styles' backdrop, the Road lattice of ~1600 anti-aliased GDI+ polygons at 1080p, was redrawn from scratch on every repaint that was not a wheel scroll — slider drag moves, hovers, unfold frames all paid it; it is drawn once into a cached picture now, keyed by style/accent/size/scale with the three most recent surfaces kept warm, and repaints blit it; pinned by a test) |
-| F9 | Taskbar settings entry inside rust-settings | done (`$(git log --format=%h -2 | tail -1)` — Personalization's taskbar rows end with "All taskbar settings…", shown when the taskbar is installed; the click wakes the running bar over the registered "WinRustOpenBarSettings" message and the bar shows/focuses its editor, with no running bar the editor opens alone from the installed exe; pinned by a test) |
+| F9 | Taskbar settings entry inside rust-settings | done (`a30c283` — Personalization's taskbar rows end with "All taskbar settings…", shown when the taskbar is installed; the click wakes the running bar over the registered "WinRustOpenBarSettings" message and the bar shows/focuses its editor, with no running bar the editor opens alone from the installed exe; pinned by a test) |
 
 Also landed: pick-list hover clears when the pointer leaves, window titles carry the mark,
 photo viewer title ends in "(WinRust)".
 
 ## G. Context menus / shell layer — queued
 
-G1 tray menu layer, G2 title-bar menu, G3/G4 "System menu" entry everywhere, G5 desktop
-open-cmd-here (admin area), G6 recycle bin menu, G7 Nvidia control panel row.
+G1 tray menu layer — **done** (`6664d45` — right-click on an empty tray slot opens the tray corner
+menu: Task Manager + Taskbar settings, the pair Windows 11 shows on the corner, on the same painted
+menu layer (`fly::menu`) as the bar's right-click menu; the tray icons' own menus and the chevron's
+icon manager are untouched; pinned by a test), G2 title-bar menu, G3/G4 "System menu" entry
+everywhere, G5 desktop open-cmd-here (admin area), G6 recycle bin menu, G7 Nvidia control panel row.
 
 ## H. Topbar / tray area — queued
 
-H1 wifi+sound menu hides what cannot work, H2 gear opens WinRust settings, H3 dynamic
-"Windows settings" name, H4 modular taskbar right-click, H5 bar settings scroller/keys,
-H6 taskbar icon appears late.
+H1 wifi+sound menu hides what cannot work, H2 gear opens WinRust settings — **done, verified**
+(the gear's click arm has launched WinRust Settings when installed and opened the bar's editor
+otherwise since #852; nothing left to build), H3 dynamic "Windows settings" name, H4 modular
+taskbar right-click, H5 bar settings scroller/keys, H6 taskbar icon appears late.
 
 ## I. Win+R — done
 
@@ -135,15 +139,15 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
-- Tip at last green CI: `$(git log --format=%h -2 | tail -1)` (run in flight at write time) — F9: Personalization ends its
-  taskbar rows with "All taskbar settings…" — the running bar wakes its editor via the registered
-  "WinRustOpenBarSettings" message (`SB_MSG` in topbar), no bar = the editor alone from the exe.
-  Sandbox notes: the cargo registry cache can come back corrupt after a recycle ("failed to find
-  adler2 … path source") — fix: wipe `registry/` under CARGO_HOME and `cargo fetch` again; and
-  there is no `dlltool` in the sandbox, so local `cargo test --no-run` cannot link — tests run on
-  CI only.
-- Next tick: pick the smallest unstarted queued item (tracker order). The F-section is done; the
-  next candidates are the G rows (G1 tray menu layer first).
+- Tip at last green CI: `69363d4` (run in flight at write time) — G1: right-click on an empty tray
+  slot opens the tray corner menu (Task Manager + Taskbar settings, `popups::tray_menu`); H2 closed
+  as verified-done (#852). Sandbox notes: the cargo registry cache can come back corrupt after a
+  recycle ("failed to find adler2 … path source") — fix: wipe `registry/` under CARGO_HOME and
+  `cargo fetch` again; and there is no `dlltool` in the sandbox, so local `cargo test --no-run`
+  cannot link — tests run on CI only (clippy on the topbar OOMs the sandbox too: the `windows`
+  crate gets SIGKILLed, so the topbar gates on CI).
+- Next tick: pick the smallest unstarted queued item (tracker order). Candidates: H1 (wifi+sound
+  menu hides what cannot work — small), then G2 (title-bar menu) or the remaining G rows.
 - The recycle can also eat a **toolchain component**: if `cargo` says "not applicable to the
   toolchain" while `rustc --version` works, the rustup state is inconsistent (manifest gone,
   binary gone). Fix: `rustup toolchain uninstall 1.101.0-...` + reinstall with `--profile
