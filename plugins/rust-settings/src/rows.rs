@@ -299,6 +299,14 @@ pub(super) fn menu_rows() -> Vec<Row> {
         Row::Info(t!("Когда подействует", "Takes effect", ja: "反映されるタイミング", pt: "Quando vale", zh: "生效时间", es: "Se aplica", de: "Wirksam", fr: "Prise en compte", tr: "Şu zaman uygulanır", tw: "生效時機", uk: "Коли подіє").into(), t!("после перезапуска проводника или входа", "after the file manager restarts or you sign in again", ja: "ファイル マネージャーの再起動か再サインイン後", pt: "após reiniciar o gerenciador de arquivos ou entrar de novo", zh: "重启文件管理器或重新登录后", es: "cuando se reinicia el administrador de archivos o vuelves a iniciar sesión", de: "nach einem Neustart des Dateimanagers oder erneuter Anmeldung", fr: "après le redémarrage du gestionnaire de fichiers ou une nouvelle ouverture de session", tr: "dosya yöneticisi yeniden başlayınca veya tekrar oturum açınca", tw: "重新啟動檔案管理器或重新登入後", uk: "після перезапуску Провідника або повторного входу").into()),
     ];
     rows.extend(list.into_iter().map(Row::Menu));
+    // the desktop background's own verbs (patch 2, G5 and G7): plain "shell\verb" entries, the kind the
+    // COM list above deliberately does not cover. The NVIDIA row is here only when its control panel is
+    // on disk; turning a row off deletes its key whole
+    rows.push(Row::Header(t!("На меню рабочего стола", "On the desktop menu", ja: "デスクトップのメニューに", pt: "No menu da área de trabalho", zh: "桌面菜单上", es: "En el menú del escritorio", de: "Im Desktopmenü", fr: "Dans le menu du bureau", tr: "Masaüstü menüsünde", tw: "在桌面選單上", ko: "바탕 화면 메뉴에", uk: "У меню робочого столу").into()));
+    rows.push(Row::Info(t!("Когда подействует", "Takes effect", ja: "反映されるタイミング", pt: "Quando vale", zh: "生效时间", es: "Se aplica", de: "Wirksam", fr: "Prise en compte", tr: "Şu zaman uygulanır", tw: "生效時機", uk: "Коли подіє").into(), t!("на следующем клике правой кнопкой, перезапуск не нужен", "on the next right-click, no restart needed", ja: "次の右クリックから（再起動は不要）", pt: "no próximo clique com o botão direito, sem reiniciar", zh: "下一次右键点击时生效，无需重启", es: "en el siguiente clic derecho, sin reiniciar", de: "beim nächsten Rechtsklick, kein Neustart nötig", fr: "au prochain clic droit, sans redémarrage", tr: "bir sonraki sağ tıklamada, yeniden başlatma gerekmez", tw: "下次右鍵點擊時生效，無需重新啟動", uk: "на наступному клацанні правою кнопкою, перезапуск не потрібен").into()));
+    for e in menu::verbs() {
+        rows.push(Row::Menu(e));
+    }
     rows
 }
 

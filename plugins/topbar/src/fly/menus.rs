@@ -178,10 +178,16 @@ pub(crate) fn available(i: crate::barmenu::Item) -> bool {
 }
 
 /// The keyboard hint of an item of the bar's menu, shown at its right end ("" = none).
+/// The hint of the settings row, from the binding as it is now (patch 2, H3): "Win+I" while untouched,
+/// the user's combo when rebound, and None when the shortcut is switched off — the old fixed hint kept
+/// pointing at a dead key. The row itself still opens the settings; only the key is off.
+pub(crate) fn settings_hint(k: i18n::shortcuts::Shortcut) -> Option<String> {
+    (!k.is_none()).then(|| k.format())
+}
+
 pub(crate) fn bar_menu_hint(i: crate::barmenu::Item) -> &'static str {
     use crate::barmenu::Item as B;
     match i {
-        B::WinSettings => "Win+I",
         B::ShowDesktop => "Win+D",
         B::TaskMgr => "Ctrl+Shift+Esc",
         _ => "",
@@ -215,11 +221,14 @@ pub fn context_menu(x: i32) {
         }
         if crate::opt(Opt::NoMenuHints) == 0 {
             if matches!(i, B::WinSettings) {
-                // the shortcut that opens Windows' settings is configurable (rust-shortcuts): show the user's binding,
-                // "Win+I" only while it is untouched — the fixed menu on main did the same. Bar menu's own switch
-                // (Keyboard shortcuts in the menu) can keep the whole lot off the menu
+                // the shortcut that opens Windows' settings is configurable (rust-shortcuts): show the user's binding —
+                // "Win+I" while it is untouched (the combo's own text, the same as the fixed hint), the new combo when
+                // it is rebound, and NO hint at all when the shortcut is switched off: the old fixed hint kept pointing
+                // at a dead key (patch 2, H3). The row itself still opens the settings — only the key is off
                 let k = i18n::shortcuts::get(i18n::shortcuts::Action::ShellOpenSettings);
-                it = if k.is_none() { it.hint(bar_menu_hint(i)) } else { it.hint(k.format()) };
+                if let Some(h) = settings_hint(k) {
+                    it = it.hint(h);
+                }
             } else if !bar_menu_hint(i).is_empty() {
                 it = it.hint(bar_menu_hint(i));
             }
@@ -403,4 +412,20 @@ pub(crate) unsafe fn output_menu(back: bool) {
             toggle(Kind::Quick);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::settings_hint;
+    use winrust_common::shortcuts::{Shortcut, MOD_CONTROL, MOD_WIN};
+
+    #[test]
+    fn the_settings_row_keeps_its_hint_honest() {
+        // untouched: the binding's own text is the old fixed hint
+        assert_eq!(settings_hint(Shortcut { mods: MOD_WIN, vk: 0x49 }).as_deref(), Some("Win+I"));
+        // rebound: the combo as it is now
+        assert_eq!(settings_hint(Shortcut { mods: MOD_CONTROL, vk: 0x53 }).as_deref(), Some("Ctrl+S"));
+        // switched off: no dead key is advertised (the row still opens the settings)
+        assert_eq!(settings_hint(Shortcut::default()), None);
+    }
 }

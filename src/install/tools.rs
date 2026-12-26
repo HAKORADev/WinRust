@@ -247,6 +247,13 @@ pub(crate) fn st_uninstall() -> Result<(), String> {
             let _ = run("reg", &["delete", blocked, "/v", id, "/f"]);
         }
     }
+    // the desktop verbs rust-settings wrote (patch 2, G5/G7): the fixed key names, so the uninstall
+    // removes exactly ours. The admin row is the "runas" verb itself — ours is the only writer of that
+    // key under the user's Directory\Background\shell, its MUIVerb is ours
+    let verbs = r"HKCU\Software\Classes\Directory\Background\shell";
+    for key in ["WinRustCmdHere", "WinRustNvCpl", "runas"] {
+        let _ = run("reg", &["delete", &format!(r"{verbs}\{key}"), "/f"]);
+    }
     Ok(())
 }
 

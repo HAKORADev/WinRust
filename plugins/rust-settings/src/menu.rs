@@ -70,6 +70,12 @@ pub fn entries() -> Vec<Entry> {
 }
 
 pub fn set(clsid: &str, on: bool) {
+    if !clsid.starts_with('{') {
+        // a desktop verb, not a COM handler: the page reuses the same row type, the ids of the verb rows
+        // are the verb keys (patch 2, G5 and G7)
+        set_verb(clsid, on);
+        return;
+    }
     unsafe {
         if on {
             RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(BLOCKED).as_ptr(), wide(clsid).as_ptr());
@@ -81,9 +87,98 @@ pub fn set(clsid: &str, on: bool) {
     }
 }
 
+/// The desktop background's plain shell verbs (patch 2, G5 and G7) — "Open command prompt here" and its
+/// administrator variant, plus the NVIDIA Control Panel when its program is on disk. These are the plain
+/// "shell\verb" entries the COM list above deliberately does not cover, written under HKCU so a
+/// toggle-off undoes them completely. The admin row's verb key is named "runas": that is the verb Windows
+/// runs elevated; its command carries an empty DelegateExecute so the command itself is what runs (pushd
+/// on the folder that was clicked), and HasLUAShield draws the shield.
+const VERB_ROOT: &str = r"Software\Classes\Directory\Background\shell";
+const CMD_HERE: &str = r#"cmd.exe /s /k pushd "%V""#;
+
+pub struct VerbSpec {
+    pub key: &'static str,
+    pub label: String,
+    pub command: String,
+    pub elevate: bool,
+}
+
+/// The NVIDIA Control Panel of a stock driver install; None keeps the row off the page.
+fn nvcpl_exe() -> Option<String> {
+    std::env::var_os("ProgramFiles")
+        .map(|p| Path::new(&p).join(r"NVIDIA Corporation\Control Panel Client\nvcplui.exe"))
+        .filter(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// The specs of every verb the page offers: the two prompt rows always, the NVIDIA row only when the
+/// control panel is installed. `nvcpl` is the exe's path (None = not installed).
+fn verb_specs(nvcpl: Option<String>) -> Vec<VerbSpec> {
+    let mut v = vec![
+        VerbSpec {
+            key: "WinRustCmdHere",
+            label: t!("Открыть командную строку здесь", "Open command prompt here", ja: "ここでコマンド プロンプトを開く", pt: "Abrir a linha de comando aqui", zh: "在此处打开命令提示符", es: "Abrir el símbolo del sistema aquí", de: "Eingabeaufforderung hier öffnen", fr: "Ouvrir l'invite de commandes ici", tr: "Komut istemini burada aç", tw: "在此開啟命令提示字元", ko: "여기서 명령 프롬프트 열기", uk: "Відкрити командний рядок тут").to_string(),
+            command: CMD_HERE.into(),
+            elevate: false,
+        },
+        VerbSpec {
+            key: "runas",
+            label: t!("Открыть командную строку здесь (от администратора)", "Open command prompt here as administrator", ja: "ここでコマンド プロンプトを開く (管理者として)", pt: "Abrir a linha de comando aqui como administrador", zh: "以管理员身份在此处打开命令提示符", es: "Abrir el símbolo del sistema aquí como administrador", de: "Eingabeaufforderung hier als Administrator öffnen", fr: "Ouvrir l'invite de commandes ici en tant qu'administrateur", tr: "Komut istemini burada yönetici olarak aç", tw: "以系統管理員身分在此開啟命令提示字元", ko: "여기서 관리자 권한으로 명령 프롬프트 열기", uk: "Відкрити командний рядок тут (від адміністратора)").to_string(),
+            command: CMD_HERE.into(),
+            elevate: true,
+        },
+    ];
+    if let Some(exe) = nvcpl {
+        v.push(VerbSpec {
+            key: "WinRustNvCpl",
+            label: t!("Панель управления NVIDIA", "NVIDIA Control Panel", ja: "NVIDIA コントロール パネル", pt: "Painel de controle da NVIDIA", zh: "NVIDIA 控制面板", es: "Panel de control de NVIDIA", de: "NVIDIA-Systemsteuerung", fr: "Panneau de configuration NVIDIA", tr: "NVIDIA kontrol paneli", tw: "NVIDIA 控制面板", ko: "NVIDIA 제어판", uk: "Панель керування NVIDIA").to_string(),
+            command: format!(r#""{exe}""#),
+            elevate: false,
+        });
+    }
+    v
+}
+
+/// Whether the verb key is written out (the row's switch on the page).
+fn verb_on(key: &str) -> bool {
+    sys::string(HKEY_CURRENT_USER, &format!(r"{VERB_ROOT}\{key}"), "MUIVerb").is_some()
+}
+
+/// The page's verb rows, for the toggle list.
+pub fn verbs() -> Vec<Entry> {
+    verb_specs(nvcpl_exe()).into_iter().map(|s| Entry { name: s.label, clsid: s.key.to_string(), on: verb_on(s.key) }).collect()
+}
+
+fn set_sz(path: &str, name: &str, value: &str) {
+    unsafe {
+        let data = wide(value);
+        let rc = RegSetKeyValueW(HKEY_CURRENT_USER, wide(path).as_ptr(), wide(name).as_ptr(), REG_SZ, data.as_ptr() as _, (data.len() * 2) as u32);
+        debug_assert_eq!(rc, ERROR_SUCCESS);
+    }
+}
+
+/// Turns a desktop verb on or off. On: the verb key with its label, the command beneath it and the
+/// elevation bookkeeping for "runas". Off: the whole key tree is deleted.
+pub fn set_verb(key: &str, on: bool) {
+    let path = format!(r"{VERB_ROOT}\{key}");
+    if !on {
+        unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&path).as_ptr()); }
+        return;
+    }
+    let Some(spec) = verb_specs(nvcpl_exe()).into_iter().find(|s| s.key == key) else { return };
+    set_sz(&path, "MUIVerb", &spec.label);
+    if spec.elevate {
+        set_sz(&path, "HasLUAShield", "");
+    }
+    set_sz(&format!(r"{path}\command"), "", &spec.command);
+    if spec.elevate {
+        set_sz(&format!(r"{path}\command"), "DelegateExecute", "");
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{clsid_of, server_path};
+    use super::{clsid_of, server_path, verb_specs, CMD_HERE};
 
     #[test]
     fn the_clsid_is_the_value_or_the_key_name() {
@@ -96,7 +191,26 @@ mod tests {
     #[test]
     fn the_server_path_is_the_bare_or_the_quoted_part() {
         assert_eq!(server_path(r"C:\Tools\7z.exe"), Some(r"C:\Tools\7z.exe"));
-        assert_eq!(server_path("\"C:\\Tools\\7z.exe\" /quick"), Some(r"C:\Tools\7z.exe"));
+        assert_eq!(server_path(r#""C:\Tools\7z.exe" /quick"#), Some(r"C:\Tools\7z.exe"));
         assert_eq!(server_path("\"unterminated"), None);
+    }
+
+    #[test]
+    fn the_desktop_verbs_are_the_two_prompts_and_the_nvidia_row_only_when_installed() {
+        // no NVIDIA Control Panel: the two prompt rows, distinct keys, distinct labels
+        let plain = verb_specs(None);
+        assert_eq!(plain.len(), 2);
+        assert_ne!(plain[0].key, plain[1].key);
+        assert_ne!(plain[0].label, plain[1].label);
+        // both prompts run cmd on the folder that was clicked; only the admin row is the runas verb
+        assert!(plain.iter().all(|s| s.command == CMD_HERE));
+        assert_eq!(plain.iter().filter(|s| s.elevate).count(), 1);
+        assert_eq!(plain.iter().find(|s| s.elevate).unwrap().key, "runas");
+        // installed: the NVIDIA row joins at the end, its command is the exe in quotes
+        let with = verb_specs(Some(r"C:\Program Files\NVIDIA Corporation\Control Panel Client\nvcplui.exe".into()));
+        assert_eq!(with.len(), 3);
+        assert_eq!(with[2].key, "WinRustNvCpl");
+        assert_eq!(with[2].command, r#""C:\Program Files\NVIDIA Corporation\Control Panel Client\nvcplui.exe""#);
+        assert!(!with[2].elevate);
     }
 }

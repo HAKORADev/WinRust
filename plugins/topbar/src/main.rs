@@ -614,6 +614,14 @@ const WINX_KEYS: [&str; 21] = ["b", "f", "o", "v", "y", "m", "w", "k", "g", "i",
 // ---------- window magnet (#133): a dragged window that ends near a screen edge or another window's edge sticks to it ----------
 
 
+/// The bin button's menu in click order (patch 2, G6): the bin itself, then emptying it.
+fn bin_menu_labels() -> Vec<String> {
+    vec![
+        t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开", es: "Abrir", de: "Öffnen", fr: "Ouvrir", tr: "Aç", tw: "開啟", ko: "열기", uk: "Відкрити").to_string(),
+        t!("Очистить корзину", "Empty Recycle Bin", ja: "ごみ箱を空にする", pt: "Esvaziar Lixeira", zh: "清空回收站", es: "Vaciar la Papelera", de: "Papierkorb leeren", fr: "Vider la Corbeille", tr: "Geri Dönüşüm Kutusunu boşalt", tw: "清理資源回收筒", ko: "휴지통 비우기", uk: "Очистити Кошик").to_string(),
+    ]
+}
+
 unsafe fn click(h: i32, left: bool, mid: bool) {
     liquid::note(&format!("click {h} left {left}"));
     match h {
@@ -687,12 +695,19 @@ unsafe fn click(h: i32, left: bool, mid: bool) {
         POW_R | POW_S | POW_H if left => power_click(h),
         POW_R => restart_menu(tip_cx(&bar_layout(BAR.load(Relaxed) as HWND), POW_R)),
         KEYB if left => fly::touch_keyboard(),
-        TRASH if left => { open(&wide("shell:RecycleBinFolder")); }
+        TRASH if left => open(&wide("shell:RecycleBinFolder")), // the bin itself, like clicking its icon (patch 2, G6)
         TRASH => {
-            let items = vec![fly::MItem::new(t!("Очистить корзину", "Empty Recycle Bin", ja: "ごみ箱を空にする", pt: "Esvaziar Lixeira", zh: "清空回收站", es: "Vaciar la Papelera", de: "Papierkorb leeren", fr: "Vider la Corbeille", tr: "Geri Dönüşüm Kutusunu boşalt", tw: "清理資源回收筒", ko: "휴지통 비우기", uk: "Очистити Кошик"))];
-            fly::menu(tip_cx(&bar_layout(BAR.load(Relaxed) as HWND), TRASH), None, items, |_| {
-                // Windows asks before it deletes; its own thread, a big bin takes a while
-                std::thread::spawn(|| unsafe { windows_sys::Win32::UI::Shell::SHEmptyRecycleBinW(null_mut(), null(), 0) });
+            let labels = bin_menu_labels();
+            let items: Vec<fly::MItem> = labels.into_iter().map(fly::MItem::new).collect();
+            fly::menu(tip_cx(&bar_layout(BAR.load(Relaxed) as HWND), TRASH), None, items, |i| unsafe {
+                match i {
+                    0 => open(&wide("shell:RecycleBinFolder")),
+                    1 => {
+                        // Windows asks before it deletes; its own thread, a big bin takes a while
+                        std::thread::spawn(|| unsafe { windows_sys::Win32::UI::Shell::SHEmptyRecycleBinW(null_mut(), null(), 0) });
+                    }
+                    _ => {}
+                }
             });
         }
         // WinRust Settings, as asked (#852); the bar's own settings are on right-click. Without it: the bar's.
@@ -1987,6 +2002,12 @@ mod tests {
             ("openmausbot.exe".into(), "OpenMausBot".into()),
             ("discord.exe".into(), "Discord".into()),
         ]);
+    }
+
+    #[test]
+    fn the_bin_button_opens_then_empties() {
+        // the click order of the bin's menu: open the bin first, empty it second
+        assert_eq!(super::bin_menu_labels(), ["Открыть", "Очистить корзину"]);
     }
 
     #[test]
