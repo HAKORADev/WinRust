@@ -703,8 +703,9 @@ unsafe fn click(h: i32, left: bool, mid: bool) {
                 match i {
                     0 => open(&wide("shell:RecycleBinFolder")),
                     1 => {
-                        // Windows asks before it deletes; its own thread, a big bin takes a while
-                        std::thread::spawn(|| unsafe { windows_sys::Win32::UI::Shell::SHEmptyRecycleBinW(null_mut(), null(), 0) });
+                        // Windows asks before it deletes; its own thread, a big bin takes a while.
+                        // The spawn's closure is nested in this arm's unsafe block, so the call needs no unsafe of its own
+                        std::thread::spawn(|| windows_sys::Win32::UI::Shell::SHEmptyRecycleBinW(null_mut(), null(), 0));
                     }
                     _ => {}
                 }
