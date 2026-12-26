@@ -1010,10 +1010,79 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_CLOSE => close_all(),
         WM_QUERYENDSESSION => return DOCS.with_borrow(|d| d.clone()).iter().all(|d| !modified(d.edit as HWND)) as LRESULT,
-        WM_DESTROY => unsafe { PostQuitMessage(0) },
+        // every real exit ends here (close_all, the last-tab cross): the tab bar is recorded once more
+        WM_DESTROY => {
+            save_session();
+            unsafe { PostQuitMessage(0) }
+        }
         _ => return unsafe { DefWindowProcW(h, msg, wp, lp) },
     }
     0
+}
+
+// The tab session, %LOCALAPPDATA%\WinRust\notepad-tabs.txt (patch 2): closing the window writes
+// `active=N` plus one `tab=path` line per tab in bar order; a bare start comes back as that
+// session — the same files in the same order with the same one active. Untitled tabs have no
+// file to come back to and are not remembered; tabs whose file is gone are dropped on read.
+
+fn tabs_file() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"WinRust\notepad-tabs.txt"))
+}
+
+fn render_tabs(paths: &[String], active: usize) -> String {
+    let mut t = format!("active={active}\n");
+    for p in paths {
+        if !p.is_empty() {
+            t += &format!("tab={p}\n");
+        }
+    }
+    t
+}
+
+/// A remembered tab still opens: network paths are kept without probing (a dead server must not
+/// slow the start), real files only while they exist.
+fn tab_opens(p: &Path) -> bool {
+    p.as_os_str().to_string_lossy().starts_with(r"\\") || p.is_file()
+}
+
+fn parse_tabs(s: &str) -> Option<(Vec<PathBuf>, usize)> {
+    let mut active = 0usize;
+    let mut ps: Vec<PathBuf> = vec![];
+    for line in s.lines() {
+        if let Some(a) = line.strip_prefix("active=") {
+            active = a.trim().parse().unwrap_or(0);
+        } else if let Some(p) = line.strip_prefix("tab=") {
+            if !p.trim().is_empty() {
+                ps.push(PathBuf::from(p));
+            }
+        }
+    }
+    let ps: Vec<PathBuf> = ps.into_iter().filter(|p| tab_opens(p)).collect();
+    (!ps.is_empty()).then(|| {
+        let last = ps.len() - 1;
+        (ps, active.min(last))
+    })
+}
+
+fn write_tabs(paths: &[String], active: usize) {
+    let Some(f) = tabs_file() else { return };
+    let _ = std::fs::create_dir_all(f.parent().unwrap_or(&f));
+    let _ = std::fs::write(f, render_tabs(paths, active));
+}
+
+fn read_tabs() -> Option<(Vec<PathBuf>, usize)> {
+    parse_tabs(&std::fs::read_to_string(tabs_file()?).ok()?)
+}
+
+/// Called at WM_DESTROY: both close_all and the last-tab cross end there, so every real exit
+/// records what the bar held. The active index follows the current tab's file wherever it lands
+/// in the saved order (case and slash spelling are compared through `norm_key`).
+fn save_session() {
+    let docs = DOCS.with_borrow(Clone::clone);
+    let cur = docs.get(CUR.get()).and_then(|d| d.path.as_ref()).map(|p| norm_key(&p.to_string_lossy()));
+    let paths: Vec<PathBuf> = docs.iter().filter_map(|d| d.path.clone()).collect();
+    let active = cur.as_deref().and_then(|k| paths.iter().position(|p| norm_key(&p.to_string_lossy()) == k)).unwrap_or(0);
+    write_tabs(&paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(), active);
 }
 
 pub fn run(path: Option<PathBuf>) {
@@ -1032,6 +1101,11 @@ pub fn run(path: Option<PathBuf>) {
             DOCS.with_borrow_mut(|d| d[0].path = Some(p));
             titles();
         }
+    } else if let Some((ps, cur)) = read_tabs() {
+        for p in ps {
+            open(p);
+        }
+        switch(cur.min(DOCS.with_borrow(Vec::len).saturating_sub(1)));
     }
     let ctrl = |k: u16, id| (true, k, id);
     crate::gui::run(h, &[
@@ -1109,5 +1183,51 @@ mod tests {
         assert_eq!(replace_all("Да да дА!", "да", "нет"), ("нет нет нет!".to_string(), 3));
         assert_eq!(replace_all("aaa", "aa", "b"), ("ba".to_string(), 1));
         assert_eq!(replace_all("abc", "", "x"), ("abc".to_string(), 0));
+    }
+
+    #[test]
+    fn the_tab_session_round_trips() {
+        // parse_tabs keeps only files that exist, so the fixtures have to: two real temp files
+        let (a, b) = (
+            std::env::temp_dir().join(format!("wr-notepad-tabs-a-{}.txt", std::process::id())),
+            std::env::temp_dir().join(format!("wr-notepad-tabs-b-{}.txt", std::process::id())),
+        );
+        std::fs::write(&a, "x").unwrap();
+        std::fs::write(&b, "y").unwrap();
+        let s = render_tabs(&[a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned()], 1);
+        let (ps, active) = parse_tabs(&s).expect("the file has tabs");
+        assert_eq!(ps[0], a);
+        assert_eq!(ps[1], b);
+        assert_eq!(active, 1);
+        let _ = std::fs::remove_file(&a);
+        let _ = std::fs::remove_file(&b);
+    }
+
+    #[test]
+    fn blank_lines_and_a_wild_active_index_are_tolerated() {
+        // the network path is kept without probing, so the fixture needs no real file
+        let (ps, active) = parse_tabs("active=9\ntab=\\\\dead-server\\share\\a.txt\n\njunk\n").expect("one kept tab");
+        assert_eq!(ps.len(), 1);
+        assert_eq!(active, 0); // clamped to the one tab that is really there
+    }
+
+    #[test]
+    fn files_that_vanished_are_dropped_but_network_paths_stay() {
+        let gone = std::env::temp_dir().join(format!("wr-notepad-tabs-gone-{}.txt", std::process::id()));
+        let live = std::env::temp_dir().join(format!("wr-notepad-tabs-live-{}.txt", std::process::id()));
+        std::fs::write(&live, "x").unwrap();
+        let s = format!("active=0\ntab={}\ntab={}\ntab={}\n", gone.display(), r"\\dead-server\share\f.txt", live.display());
+        let (ps, active) = parse_tabs(&s).expect("live and network tabs remain");
+        assert_eq!(ps.len(), 2);
+        assert_eq!(ps[0], PathBuf::from(r"\\dead-server\share\f.txt")); // kept without probing
+        assert_eq!(ps[1], live);
+        assert_eq!(active, 0);
+        let _ = std::fs::remove_file(&live);
+    }
+
+    #[test]
+    fn an_empty_or_garbage_session_restores_nothing() {
+        assert_eq!(parse_tabs(""), None);
+        assert_eq!(parse_tabs("active=1\n"), None);
     }
 }

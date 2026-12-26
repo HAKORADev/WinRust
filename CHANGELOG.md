@@ -292,6 +292,18 @@ patch is listed.
 - Event timestamps follow the system's short-time format: a 12-hour locale shows
   `2026-12-14 1:11:12 PM` instead of the hardcoded `13:11:12`. The date stays ISO.
 
+### wintools (notepad)
+
+- **The notepad's tabs come back** (patch 2): closing the window writes the tab bar to
+  `%LOCALAPPDATA%\WinRust\notepad-tabs.txt` (`active=` plus one `tab=` line per tab in bar
+  order), and a bare start reopens the same files in the same order with the same one active —
+  the pattern the explorer's tab session already uses. A launch that names a file keeps opening
+  what was asked; tabs whose file is gone are dropped at restore, network paths are kept
+  without probing (a dead server must not slow the start), and untitled tabs — no file behind
+  them — are not remembered. The session is recorded at `WM_DESTROY`, so every real exit (the
+  File menu, the last tab's cross, `close_all`) writes the bar the way it really was, with the
+  active tab tracked by its file even when the bar's spelling of the path differs.
+
 ### rtaskmgr-win32 (Task Manager)
 
 - The **App history** page shows its time column in the user's own time format instead of the
