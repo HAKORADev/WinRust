@@ -606,6 +606,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                                 // Show desktop: the shortcut alone may be primary-only (setting read on each press)
                                 ShellHook::Desktop => { std::thread::spawn(winrust_common::desktop::toggle_shortcut); }
                                 ShellHook::Settings => { std::thread::spawn(|| winrust_common::settings::open("ms-settings:")); }
+                                ShellHook::WinrustSettings => { std::thread::spawn(|| winrust_common::settings::open_own("ms-settings:")); }
                                 ShellHook::Terminal => { std::thread::spawn(|| unsafe { open_terminal(); }); }
                             }
                         }
@@ -785,13 +786,14 @@ fn touchpad_search_tap(win: bool, ctrl: bool, shift: bool, alt: bool) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ShellHook { Files, Desktop, Settings, Terminal }
+enum ShellHook { Files, Desktop, Settings, Terminal, WinrustSettings }
 
 fn match_shell_hook(table: &i18n::shortcuts::Table, cur: u32, vk: u32) -> Option<ShellHook> {
     [
         (Action::ShellOpenFiles, ShellHook::Files),
         (Action::ShellShowDesktop, ShellHook::Desktop),
         (Action::ShellOpenSettings, ShellHook::Settings),
+        (Action::ShellOpenWinrustSettings, ShellHook::WinrustSettings),
         (Action::ShellOpenTerminal, ShellHook::Terminal),
     ]
     .into_iter()
@@ -1061,6 +1063,7 @@ mod tests {
         assert_eq!(match_shell_hook(&t, MOD_WIN, b'E' as u32), Some(ShellHook::Files));
         assert_eq!(match_shell_hook(&t, MOD_WIN, b'D' as u32), Some(ShellHook::Desktop));
         assert_eq!(match_shell_hook(&t, MOD_WIN, b'I' as u32), Some(ShellHook::Settings));
+        assert_eq!(match_shell_hook(&t, MOD_CONTROL | MOD_ALT, b'I' as u32), Some(ShellHook::WinrustSettings));
         assert_eq!(match_shell_hook(&t, MOD_WIN, b'T' as u32), Some(ShellHook::Terminal));
         assert_eq!(match_shell_hook(&t, MOD_WIN | MOD_ALT, b'T' as u32), None);
         assert_eq!(match_shell_hook(&t, MOD_CONTROL | MOD_ALT, b'T' as u32), None);

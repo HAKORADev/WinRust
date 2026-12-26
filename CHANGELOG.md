@@ -263,6 +263,15 @@ every change of this patch is listed as it lands.
   Settings replaces the system one (Win+I)", off by default, committing on click like the bar's
   own row. A test pins the polarity: nothing recorded → Windows' own Settings.
 
+### winrust-common and topbar (WinRust Settings' own shortcut)
+
+- **Ctrl+Alt+I opens WinRust Settings** (patch 2, F4): a new shortcut action
+  `shell.open_winrust_settings` with that default, dispatched straight to rust-settings whatever
+  the "Win+I opens" choice says (when rust-settings is not installed, the usual fallbacks still
+  end at Windows' own Settings). Win+I itself keeps following the choice — the new action only
+  adds a way in, it takes nothing over. The shortcut editor lists it like any other row, and the
+  shell-hotkey test pins both defaults: Win+I → Settings, Ctrl+Alt+I → WinRust Settings.
+
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 
 Focus: the rough edges of daily use — clipboard, task manager numbers, keyboard handling, context

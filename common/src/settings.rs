@@ -427,6 +427,12 @@ pub fn open_native(uri: &str) {
     open_with(uri, false);
 }
 
+/// rust-settings at `uri`, whatever the "Win+I opens" choice is: Ctrl+Alt+I, the bar's gear. When
+/// rust-settings is not installed the usual fallbacks still end at Windows' own Settings.
+pub fn open_own(uri: &str) {
+    open_with(uri, true);
+}
+
 fn open_with(uri: &str, own: bool) {
     if let (true, Some(target), Some(exe)) = (own, own_page(uri), own_exe()) {
         let mut cmd = Command::new(exe);
