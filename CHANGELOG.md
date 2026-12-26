@@ -312,8 +312,10 @@ every change of this patch is listed as it lands.
   the start menu or the bar's right-click. An empty slot now shows the pair Windows 11 shows on the
   taskbar corner — Task Manager and Taskbar settings — on the same painted menu layer as the bar's
   right-click menu; the tray icons' own menus and the chevron's icon manager stay as they were. A
-  test pins the pair. (Tracker hygiene: H2 "gear opens WinRust settings" is verified done — the
-  gear's click has opened WinRust Settings when installed, the bar's editor otherwise, since #852.)
+  test pins the pair. (Tracker hygiene: H1 "wifi+sound menu hides what cannot work" is verified
+  done — the quick panel's tiles are filtered by this PC's radios via `tile_caps`/`visible_order`,
+  now pinned by a test — and H2 "gear opens WinRust settings" is verified done — the gear's click
+  has opened WinRust Settings when installed, the bar's editor otherwise, since #852.)
 
 ## Patch 1 — 2026-12-22 (open as PR #1515)
 

@@ -83,7 +83,10 @@ everywhere, G5 desktop open-cmd-here (admin area), G6 recycle bin menu, G7 Nvidi
 
 ## H. Topbar / tray area — queued
 
-H1 wifi+sound menu hides what cannot work, H2 gear opens WinRust settings — **done, verified**
+H1 wifi+sound menu hides what cannot work — **done, verified** (the quick panel's tiles already go
+through `tile_caps`/`visible_order`: wifi, bluetooth, airplane, hotspot and the vpn tile are filtered
+by the radios this PC really has, in both the draw path and the click rects, the brightness slider is
+gated on `BRIGHT >= 0` — now pinned by a test), H2 gear opens WinRust settings — **done, verified**
 (the gear's click arm has launched WinRust Settings when installed and opened the bar's editor
 otherwise since #852; nothing left to build), H3 dynamic "Windows settings" name, H4 modular
 taskbar right-click, H5 bar settings scroller/keys, H6 taskbar icon appears late.
@@ -146,8 +149,8 @@ inside a round tick.
   `cargo fetch` again; and there is no `dlltool` in the sandbox, so local `cargo test --no-run`
   cannot link — tests run on CI only (clippy on the topbar OOMs the sandbox too: the `windows`
   crate gets SIGKILLed, so the topbar gates on CI).
-- Next tick: pick the smallest unstarted queued item (tracker order). Candidates: H1 (wifi+sound
-  menu hides what cannot work — small), then G2 (title-bar menu) or the remaining G rows.
+- Next tick: pick the smallest unstarted queued item (tracker order). Candidates: G2 (title-bar
+  menu), then G3/G4 or the remaining G rows.
 - The recycle can also eat a **toolchain component**: if `cargo` says "not applicable to the
   toolchain" while `rustc --version` works, the rustup state is inconsistent (manifest gone,
   binary gone). Fix: `rustup toolchain uninstall 1.101.0-...` + reinstall with `--profile

@@ -281,3 +281,20 @@ pub(super) fn media_card(w: i32) -> RECT {
 pub(super) fn sliders() -> i32 {
     if BRIGHT.get() >= 0 { 2 } else { 1 }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_quick_panel_hides_what_cannot_work() {
+        let all = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        let full = |wifi, bt, air, hot, vpn| TileCaps { wifi, bluetooth: bt, airplane: air, hotspot: hot, vpn };
+        // a PC with every radio: the saved order survives whole
+        assert_eq!(visible_order(all, full(true, true, true, true, true)), all.to_vec());
+        // a desktop without radios or a VPN: only the always-usable tiles stay, in order
+        assert_eq!(visible_order(all, full(false, false, false, false, false)), vec![3, 4, 5, 7, 8]);
+        // wifi alone: it leads, the rest keep their relative order
+        assert_eq!(visible_order(all, full(true, false, false, false, false)), vec![0, 3, 4, 5, 7, 8]);
+    }
+}
