@@ -116,7 +116,12 @@ home/end, and takes the full key set: Up/Down across the live rows with captions
 ends held, Left/Right within a row of choices, Enter/Space to switch, Tab between the two sides,
 Esc clearing the search before closing, typed text searching; the scroll clamping and the
 focus-follows-keys are pinned by the editor's own tests, so nothing was built), H6 taskbar icon
-appears late.
+appears late — **done** (round 12: the bar's per-window meta reading (app id + icon) is kept 4 s
+because re-asking costs two 40 ms round trips; a reading taken while the app was still starting is
+incomplete — no icon yet, or a host window still without its app id — and such a reading sat wrong
+until the TTL ran out. Incomplete readings now go stale in a blink (700 ms), complete ones keep the
+full TTL; pinned by a test. The tester's wording read as: the button was first, its icon followed
+when the cache expired).
 
 ## I. Win+R — done
 
@@ -167,35 +172,45 @@ L7 Rust-colored branding — queued. L8 done (see D4).
 M1(p3) rustyfiles good parts; K WinRTerminal — its own dedicated sub-project, never started
 inside a round tick.
 
+## Q. Notepad batch (round 12 user asks) — done except the highlighter
+
+| # | Ask | State |
+|---|-----|-------|
+| Q1 | A file that is not text opened to a bare "not a text file" note and a blank tab; add "Open anyway" that forces the bytes as text | done (round 12 — the ask dialog offers "Open anyway"; the forced view is read-only: BOM branches lossy, the rest the ANSI code page, NULs as ␀; `decode_force` pinned by tests) |
+| Q2 | An option to render/view Markdown files in their normal look | done (round 12 — View → "Rendered view" (Ctrl+M) on `.md`/`.markdown`/`.mdown`/`.mkd`/`.mdwn` tabs renders the tab's own text through `md.rs` (Markdown → RTF, pure ASCII) into the read-only rich-text window; 12 tests pin the writer) |
+| Q3 | The coding-language parsers/highlighters ("not sure if done or not") | **not done** — verified this round: nothing syntax-aware exists anywhere in the suite (the only "parser" is calc.rs's own expression parser). The notepad is a plain RichEdit. This is a project of its own (per-language tokenizers, theme integration), queued for its own wave, never crammed into a round tick. |
+
 ## Handoff notes for the next tick
 
-- Round 11 shipped: G2+G3/G4 and H5 in `4234ebe`, green run **52013399187** on tip `1c2cd33` —
-  the system menu is reachable everywhere (the painted title bars of the mod and app store show
-  the real system menu through `common/sysmenu.rs`; H5's scroller/keys verified done with their
-  existing pinning tests), plus the changelog record repair (round 10's items lived only in the
-  commit message; `CHANGELOG.md` now carries the G5/G7, G6 and H3 entries). The release asset
-  rebuilt on green; clippy was green on `winrust-common` and `rs` (windows-gnu target) before
-  the push, and the new test logic was verified by the host replica.
-- Next tick: 1 item remains — H6 (taskbar icon appears late). Its surface is still unknown: the
-  bar is a `WS_EX_TOOLWINDOW` by design (no taskbar button), so recon what "taskbar icon" means
-  in the tester's report before building (candidates: a tray icon's late appearance at startup,
-  or an app window's button arriving after the bar is up).
-- Round 10 shipped five (for the record, tip was `653499f`, green run 51966725501): G5+G7
-  (the desktop-verb section of the Right-click menu page: cmd here + admin via the "runas" verb,
-  the NVIDIA row gated on nvcplui.exe, the uninstaller deletes our three verb keys), G6 (the bin
-  button: left opens the bin, right shows Open + Empty), H3 (the settings row's hint no longer
-  advertises a dead key when the shortcut is off), H4 closed as verified-done (barmenu catalog).
-  Sandbox notes: the cargo registry cache can come back corrupt after a
-  recycle ("failed to find adler2 … path source"; this time the same trap showed as "failed to
-  find zip v9.8.1 in path source" on a fresh install) — fix: wipe `registry/` under CARGO_HOME
-  and `cargo fetch` again; and there is no `dlltool` in the sandbox, so local `cargo test
-  --no-run` cannot link — tests run on CI only (clippy on the topbar OOMs the sandbox too: the
-  `windows` crate gets SIGKILLed, so the topbar gates on CI).
-- The recycle can also eat a **toolchain component**: if `cargo` says "not applicable to the
-  toolchain" while `rustc --version` works, the rustup state is inconsistent (manifest gone,
-  binary gone). Fix: `rustup toolchain uninstall 1.101.0-...` + reinstall with `--profile
-  minimal --component clippy` + `rustup target add x86_64-pc-windows-gnu`, then clear
-  `.toolchain/<cargo-home>/registry` (the stale "failed to find adler2" trap still applies).
+- Round 12 shipped: H6 and the notepad batch Q1+Q2 in `9e5fbc6` — the bar's incomplete per-window
+  meta readings (no icon yet, or a host window without its app id) re-probe in a blink instead of
+  after the 4 s TTL, so a starting app's real icon follows its button (~1 s) instead of the generic
+  picture (4 s+); the notepad asks "Open anyway" for bytes that refuse every decoding (read-only
+  forced view, `decode_force`) and gains View → "Rendered view" (Ctrl+M): `md.rs` writes the tab's
+  Markdown to RTF for the read-only rich-text window. The tracker's last report item H6 is closed;
+  the test-report list is now fully worked off (J and L stay queued as their own waves, Q3 — the
+  syntax highlighters — is verified NOT done and queued as its own project, see section Q).
+- **Push pending credentials**: this tick's recycle ate the token file again (`.secrets/gh_token`
+  is gone; `scripts/gh-cred.sh` survived). The commit is local; mirrors of the round's patch and
+  docs are in `upload/patch2-backup/`. When the user restores the token, push:
+  `git -c credential.helper='!sh /home/z/my-project/scripts/gh-cred.sh' push origin HEAD:refs/heads/patch-2`
+  then watch CI on the tip; the patch-2 release asset rebuilds on green.
+- Round 11 shipped (tip `1c2cd33`, green run 52013399187): G2+G3/G4 (the system menu through
+  `common/sysmenu.rs`) and H5 verified-done, plus the changelog record repair. Round 10 shipped
+  five (tip `653499f`, green run 51966725501): G5+G7, G6, H3, H4 verified-done.
+- Sandbox notes: the cargo registry cache can come back corrupt after a recycle ("failed to find
+  adler2 … path source"; variants: "failed to find zip v9.8.1 in path source") — fix: wipe
+  `registry/` under CARGO_HOME and `cargo fetch` again; and there is no `dlltool` in the sandbox,
+  so local `cargo test --no-run` cannot link — tests run on CI only (clippy/check on the topbar
+  OOMs the sandbox too: the `windows` crate gets SIGKILLed even at `-j 1`, so the topbar gates on
+  CI).
+- The recycle can also eat a **toolchain component**: this tick the host std's `libstd`/`libtest`
+  rlibs were gone while rustup still listed everything installed ("can't find crate for `std`" on a
+  plain hello-world) and `rustup component remove` fails on a missing file — the only fix is the
+  full toolchain reinstall: `rustup toolchain uninstall 1.101.0-...` (or delete the toolchain dir)
+  + `rustup-init -y --default-toolchain 1.101.0 --profile minimal --component clippy` +
+  `rustup target add x86_64-pc-windows-gnu`, then clear `.toolchain/<cargo-home>/registry` (the
+  stale "failed to find adler2" trap still applies).
 - If the recycle wiped credentials again: the token comes from the user (never print or commit
   it); store it at `/home/z/my-project/.secrets/gh_token` (mode 600) and recreate
   `/home/z/my-project/scripts/gh-cred.sh` (echoes `username=x-access-token` plus the token
@@ -222,7 +237,10 @@ inside a round tick.
   2. `cargo clippy -p rust-explorer --target x86_64-pc-windows-gnu --all-targets --all-features -- -D warnings`
   3. Tests cannot run on host (nothing in the workspace compiles for Linux — `os::windows`
      everywhere, no wine, no mingw linker): pre-verify new test logic with a host replica
-     (`/home/z/my-project/scripts/verify_replica.py` holds this round's, 18/18) and let CI's
+     (`/home/z/my-project/scripts/verify_replica_r12.rs` holds round 12's, 13 checks green).
+     Pure-std modules can run their real tests on the host: `rustc --test` on a copy with the
+     `//!` lines sed-ed out (bare rustc is edition 2015, so its panic-format warnings are noise);
+     round 12's `md.rs` went green this way (12 tests) before the push. Let CI's
      `scripts/check.ps1` run the real suite.
   4. Payload dummies must exist before any root-package build (`payload/` from `payload.txt`,
      skip the `#` comment line).
