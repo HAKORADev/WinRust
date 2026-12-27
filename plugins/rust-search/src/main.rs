@@ -688,7 +688,7 @@ fn ps(script: &str) -> Result<String, String> {
 }
 
 fn install_dir() -> std::path::PathBuf {
-    std::path::Path::new(&env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into())).join("rs-search")
+    std::path::Path::new(&env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into())).join("WinRust")
 }
 
 /// Registers and starts one boot task per drive. A drive whose task was disabled (Task Scheduler, `Disable-ScheduledTask`)
@@ -746,7 +746,19 @@ fn install() -> Result<(), String> {
 
 fn uninstall() -> Result<(), String> {
     ps(&format!("Get-ScheduledTask -TaskName '{TASK}*' -ErrorAction SilentlyContinue | ForEach-Object {{ Stop-ScheduledTask -InputObject $_; Unregister-ScheduledTask -InputObject $_ -Confirm:$false }}; Start-Sleep 1"))?;
-    let _ = std::fs::remove_dir_all(install_dir());
+    // the folder is shared since L4 (the launcher, the journal and the other plugins live in it):
+    // remove our exe and logs, and the folder only when the last of them left
+    let dir = install_dir();
+    let _ = std::fs::remove_file(dir.join("rs.exe"));
+    if let Ok(list) = std::fs::read_dir(&dir) {
+        for e in list.flatten() {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            if n.starts_with("serve-") && n.ends_with(".log") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(&dir);
     // the service's saved indexes live in SYSTEM's profile
     let _ = std::fs::remove_dir_all(PathBuf::from(env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join(r"System32\config\systemprofile\AppData\Local\rs-search"));
     println!("{}", winrust_common::t!("uninstalled", "uninstalled", tw: "已解除安裝", uk: "видалено"));
@@ -1180,12 +1192,12 @@ mod tests {
 
     #[test]
     fn reinstall_keeps_disabled_drive_tasks_off() {
-        let s = task_script(&['C', 'W'], r"C:\Program Files\rs-search\rs.exe", "S-1-5-21-1-2-3-1001");
+        let s = task_script(&['C', 'W'], r"C:\Program Files\WinRust\rs.exe", "S-1-5-21-1-2-3-1001");
         let (off, reg) = (s.find("$off = ").unwrap(), s.find("Register-ScheduledTask").unwrap());
         assert!(off < reg, "the disabled tasks are read before they are replaced");
         assert!(s[..reg].contains("Where-Object State -eq 'Disabled'"));
         assert!(s.contains("foreach ($d in 'C','W')"));
         assert!(s[reg..].contains("if ($off -contains $n) { Disable-ScheduledTask -TaskName $n"), "{s}");
-        assert!(s.contains(r#"-Execute 'C:\Program Files\rs-search\rs.exe' -Argument "-d $d --serve --allow S-1-5-21-1-2-3-1001""#), "{s}");
+        assert!(s.contains(r#"-Execute 'C:\Program Files\WinRust\rs.exe' -Argument "-d $d --serve --allow S-1-5-21-1-2-3-1001""#), "{s}");
     }
 }

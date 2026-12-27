@@ -8,7 +8,7 @@ pub(crate) const SB_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion
 pub(crate) const SH_KEY: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SearchHost.exe";
 
 pub(crate) fn prog_dir() -> PathBuf {
-    program_files().join("rs-search")
+    winrust_dir()
 }
 
 /// What this plugin changed in the system (journal.rs). An install by an older launcher is read from STATE: the Windows
@@ -77,7 +77,10 @@ pub(crate) fn uninstall() -> Result<(), String> {
     }
     // run the unpacked copy: an exe cannot delete itself, so the installed one would leave its folder behind
     let files = with_payload(&["rs.exe"], |src| run(src.join("rs.exe").to_str().unwrap(), &["--uninstall"]));
-    let _ = fs::remove_dir_all(prog_dir());
+    for f in ["rs.exe", "rs-launcher.exe"] {
+        let _ = retry(|| fs::remove_file(prog_dir().join(f)));
+    }
+    let _ = fs::remove_dir(prog_dir()); // only when empty: the WinRust folder is shared since L4
     // what the text search remembered about the user's files (the registry backups next to it stay)
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         let _ = fs::remove_file(std::path::Path::new(&local).join(r"rs-search\content.bin"));

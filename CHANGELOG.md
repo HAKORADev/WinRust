@@ -12,6 +12,29 @@ every change of this patch is listed as it lands.
 
 ### plugin-launcher (the installer)
 
+- **One `WinRust\` folder in Program Files** (patch 2, L4): the suite used to scatter a dozen folders
+  across Program Files — `rs-search`, `topbar`, `rtaskmgr`, `winrust-disk`, `photoview`,
+  `rust-settings`, `rust-shortcuts`, `winrust-files`, `wintools`, `debloat`, `purge` — one per
+  plugin, next to the launcher's own `WinRust` folder and its journal. Every plugin now installs
+  into that one **`Program Files\WinRust`** folder. Nothing is moved behind the user's back: a
+  plugin keeps running from its old folder until its next install (its registered tasks, IFEO
+  entries and shortcuts still point there), and every install click and update still reaches it
+  where it lives — the updater updates the old folder's copies in place, never resurrecting a file
+  a removal deliberately deleted. Each **install consolidates**: the freshly installed plugin's old
+  folder is removed (the new install re-registered everything from WinRust), as are the old folders
+  of not-installed plugins; the running ones move on their next install. With one shared folder the
+  dangerous parts were rewritten, not adapted: a removal deletes only the plugin's **own files** and
+  the folder only when the last one left (the launcher, the journal and the other plugins' exes
+  share it now); the **holder scan is per file** — a holder of a plugin is a process started from
+  one of that plugin's own exes, not "anything running from the folder", which since L4 is the whole
+  suite; the **installed checks see both places**, so an un-consolidated install is still shown
+  installed, updated, and removable (the honesty gate and the force removal complete an uninstall in
+  the old folder too). `rs.exe` (rust-search) got the same treatment in its own crate: it copies
+  itself into WinRust and its uninstall removes only its own exe and logs. The wiztree folder map
+  keeps its #410 guard: `Program Files\wiztree` may be the real WizTree's home, our old folder was
+  `winrust-disk`, and only our marked exe is ever taken out of the real one. Pinned by tests on the
+  layout (every plugin's files inside the one folder, complete old-folder file lists, the WizTree
+  guard) and on the per-file holder match.
 - **The trial is a real thing now, not a box that blocks** (patch 2, R17): the old trial showed one
   message box for the whole trial, took 1–120 minutes from the command line only, and if its process
   died — a closed installer window's parent, a crash, a reboot, a shutdown — the bar kept running

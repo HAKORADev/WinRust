@@ -13,7 +13,7 @@ use service_control::{change_start, current_state, ensure_state, is_stopped};
 use service_state::{ServiceState, restore_start_and_state};
 
 pub(crate) fn rx_dir() -> PathBuf {
-    program_files().join("rust-explorer")
+    winrust_dir()
 }
 
 // ---------- rust-explorer: file manager + Explorer replacement ----------
@@ -355,7 +355,9 @@ fn remove_dword((key, name): Dword<'_>) -> Result<(), String> {
 
 pub(crate) fn rx_installed() -> bool {
     // An interrupted or damaged installation can still have registry changes to undo.
+    // An install that has not been consolidated into the WinRust folder yet (L4) still counts.
     rx_dir().join("rust-explorer.exe").is_file()
+        || legacy_main("rust-explorer").is_some_and(|p| p.is_file())
         || !matches!(AUTO_RESTART_SHELL.load(trim_read), Ok(None))
 }
 
@@ -463,15 +465,27 @@ pub(crate) fn rx_install() -> Result<(), String> {
     r
 }
 
+/// The plugin's own files in the shared WinRust folder: the exes and the exported folder bindings.
+/// The folder itself is not ours to delete since L4 — the launcher and the other plugins live there
+/// too; it goes only when empty. Returns the first file that stayed (held by a running program).
+fn rx_drop_files() -> Option<String> {
+    let mut stayed: Option<String> = None;
+    for n in ["rust-explorer.exe", "rs-shell.exe", "folders-0.reg", "folders-1.reg", "folders-2.reg"] {
+        let f = rx_dir().join(n);
+        if let Err(e) = retry(|| fs::remove_file(&f)) {
+            stayed = stayed.or(Some(format!("{}: {e}", f.display())));
+        }
+    }
+    let _ = fs::remove_dir(rx_dir()); // only when empty
+    stayed
+}
+
 pub(crate) fn rx_uninstall() -> Result<(), String> {
     let has_snapshot = AUTO_RESTART_SHELL.load(trim_read)?.is_some();
     if !has_snapshot && trim_read(RX_SETUP_PENDING)? == Some(1) {
         // The installer writes the shell associations only after it captures the baseline.
-        let dir = rx_dir();
-        match fs::remove_dir_all(&dir) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{}: {e}", dir.display())),
+        if let Some(e) = rx_drop_files() {
+            return Err(e);
         }
         return remove_dword(RX_SETUP_PENDING);
     }
@@ -502,6 +516,6 @@ pub(crate) fn rx_uninstall() -> Result<(), String> {
     if has_snapshot {
         remove_snapshot?;
     }
-    let _ = fs::remove_dir_all(rx_dir());
+    let _ = rx_drop_files(); // a held file stays for the honesty gate to name and close
     Ok(())
 }

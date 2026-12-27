@@ -16,6 +16,13 @@ pub(crate) fn runs_from(path: &str, dir: &str) -> bool {
     p.starts_with(&want) && p.len() > want.len()
 }
 
+/// Whether the exe path IS `file` — the L4 holder scan. Every suite exe shares the one WinRust
+/// folder since L4, so "runs from the plugin's folder" would name the whole suite; a holder of a
+/// plugin is a process started from one of that plugin's own files.
+pub(crate) fn runs_as(path: &str, file: &str) -> bool {
+    path.trim_start_matches(r"\\?\").to_lowercase() == file.trim_start_matches(r"\\?\").to_lowercase()
+}
+
 /// "topbar.exe (1234), rust-explorer.exe (4567)" — how the holders go to the log and the error.
 pub(crate) fn holder_line(h: &[Holder]) -> String {
     h.iter().map(|x| format!("{} ({})", x.name, x.pid)).collect::<Vec<_>>().join(", ")
@@ -73,6 +80,17 @@ mod tests {
         assert!(!killable(&h(me, "topbar.exe"), me), "the uninstaller does not end itself");
         assert!(!killable(&h(8, "winlogon.exe"), me), "a system process is never ended");
         assert!(!killable(&h(9, "SVCHOST.EXE"), me), "the guard is case-insensitive");
+    }
+
+    #[test]
+    fn a_holder_of_one_file_is_a_process_started_from_exactly_it() {
+        let f = r"C:\Program Files\WinRust\topbar.exe";
+        assert!(runs_as(r"C:\Program Files\WinRust\topbar.exe", f));
+        assert!(runs_as(r"c:\PROGRAM FILES\WINRUST\TOPBAR.EXE", f), "Windows paths are case-insensitive");
+        assert!(runs_as(r"\\?\C:\Program Files\WinRust\topbar.exe", f), "the extended-length prefix may appear");
+        assert!(!runs_as(r"C:\Program Files\topbar\topbar.exe", f), "the old folder's copy is a different file");
+        assert!(!runs_as(r"C:\Program Files\WinRust\reshell.exe", f), "a suite sibling is not this file");
+        assert!(!runs_as(r"C:\Program Files\WinRust\topbar.exe.old", f), "a swap leftover is not the exe");
     }
 
     #[test]

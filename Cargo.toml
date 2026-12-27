@@ -53,6 +53,10 @@ name = "install-trial-state"
 path = "src/install/trial_state.rs"
 
 [[test]]
+name = "install-layout"
+path = "src/install/layout.rs"
+
+[[test]]
 name = "explorer-folder-backups"
 path = "src/install/explorer/folder_backup.rs"
 

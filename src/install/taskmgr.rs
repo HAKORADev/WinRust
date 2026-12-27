@@ -12,7 +12,7 @@ pub(crate) fn tm_installed() -> bool {
 }
 
 pub(crate) fn tm_dir() -> PathBuf {
-    program_files().join("rtaskmgr")
+    winrust_dir()
 }
 
 // Image File Execution Options "Debugger": Windows starts our exe instead of taskmgr.exe (the system file stays untouched, so this is fully reversible).

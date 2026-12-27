@@ -5,6 +5,7 @@ mod explorer;
 mod gone;
 mod holders;
 mod journal;
+mod layout;
 mod put;
 mod search;
 mod session;
@@ -14,7 +15,7 @@ mod topbar;
 mod trial;
 pub(crate) mod trial_state;
 mod wintools_links;
-pub(crate) use {explorer::*, gone::*, holders::*, journal::*, put::*, search::*, session::*, taskmgr::*, tools::*, topbar::*, trial::*};
+pub(crate) use {explorer::*, gone::*, holders::*, journal::*, layout::*, put::*, search::*, session::*, taskmgr::*, tools::*, topbar::*, trial::*};
 
 pub(crate) fn out(prog: &str, args: &[&str]) -> Result<String, String> {
     // reg.exe: HKCU means the signed-in user's, not the elevated account's (see session.rs)
@@ -124,6 +125,48 @@ pub(crate) fn program_files() -> PathBuf {
     PathBuf::from(winrust_common::launch::program_files_dir())
 }
 
+/// L4: the one folder every plugin installs into — the launcher's own `WinRust` folder, where the
+/// journal already lives. The old per-plugin folders are moved here by the next install of each.
+pub(crate) fn winrust_dir() -> PathBuf {
+    winrust_dir_for(&program_files())
+}
+
+/// The plugin's old pre-L4 folder (its name and files: layout.rs).
+pub(crate) fn legacy_dir(name: &str) -> Option<PathBuf> {
+    legacy_dir_for(&program_files(), name)
+}
+
+/// The plugin's main exe in its old pre-L4 folder — the installed checks that are more than a file
+/// lookup (the explorer's registry snapshot) see both places.
+pub(crate) fn legacy_main(name: &str) -> Option<PathBuf> {
+    legacy_main_for(&program_files(), name)
+}
+
+/// Whether an exe is installed: in the WinRust folder, or in the old pre-L4 folders. The exe names
+/// are unique across the suite, so the name pins the plugin everywhere it may live — an install that
+/// has not been consolidated yet still reads as installed.
+pub(crate) fn has_exe(exe: &str) -> bool {
+    winrust_dir().join(exe).is_file() || PLUGINS.iter().any(|p| legacy_dir(p.name).is_some_and(|d| d.join(exe).is_file()))
+}
+
+/// Runs a delete again for ~6 s while Windows or an antivirus still holds a file of a process that was just ended (#422).
+/// Gone already counts as done.
+pub(crate) fn retry(mut f: impl FnMut() -> std::io::Result<()>) -> Result<(), String> {
+    let mut r = f();
+    for _ in 0..30 {
+        match &r {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && matches!(e.raw_os_error(), Some(5 | 32 | 145)) => {}
+            _ => break,
+        }
+        thread::sleep(std::time::Duration::from_millis(200));
+        r = f();
+    }
+    match r {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
 // shortcut: Windows makes at most one restore point per 24 h and it needs System Protection on; failures are ignored.
 pub(crate) fn checkpoint() -> Result<(), String> {
     // a stuck System Restore must not hold the whole install (#331); powershell is left to finish on its own
@@ -163,6 +206,7 @@ pub(crate) fn install_plugin(i: usize) -> Result<String, String> {
         return Err(format!("{e} ({rollback})"));
     }
     updater_sync(); // first install: the WinRust-update task appears (a failure is a warning)
+    consolidate(i); // L4: the fresh install re-registered from the WinRust folder — the old copies go
     let w = WARN.lock().unwrap().clone();
     log(&format!("{}: {} {}", p.name, if was { t!("обновлён", "updated", ja: "更新済み", pt: "atualizado", zh: "已更新", es: "actualizado", de: "aktualisiert", fr: "mis à jour", tr: "güncellendi", tw: "已更新", uk: "оновлено") } else { t!("установлен", "installed", ja: "インストール済み", pt: "instalado", zh: "已安装", es: "instalado", de: "installiert", fr: "installé", tr: "yüklendi", tw: "已安裝", uk: "установлено") }, w.join(" | ")));
     let note = if w.is_empty() { String::new() } else { tf!(" Предупреждений: {} (см. %ProgramData%\\plugin-launcher\\install.log).", " Warnings: {} (see %ProgramData%\\plugin-launcher\\install.log).", ja: " 警告: {} 件 (%ProgramData%\\plugin-launcher\\install.log を参照)。", pt: " Avisos: {} (veja %ProgramData%\\plugin-launcher\\install.log).", zh: " 警告：{}（见 %ProgramData%\\plugin-launcher\\install.log）。", es: " Advertencias: {} (consulta %ProgramData%\\plugin-launcher\\install.log).", de: " Warnungen: {} (siehe %ProgramData%\\plugin-launcher\\install.log).", fr: " Avertissements : {} (voir %ProgramData%\\plugin-launcher\\install.log).", tr: " Uyarılar: {} (bkz. %ProgramData%\\plugin-launcher\\install.log).", tw: " 警告：{}（請參閱 %ProgramData%\\plugin-launcher\\install.log）。", uk: " Попереджень: {} (див. %ProgramData%\\plugin-launcher\\install.log).", w.len()) };
@@ -188,29 +232,32 @@ pub(crate) fn uninstall_plugin(i: usize) -> Result<String, String> {
     Ok(tf!("{} удалён.{note}", "{} removed.{note}", ja: "{} を削除しました。{note}", pt: "{} removido.{note}", zh: "{} 已移除。{note}", es: "{} quitado.{note}", de: "{} entfernt.{note}", fr: "{} supprimé.{note}", tr: "{} kaldırıldı.{note}", tw: "{} 已移除。{note}", uk: "{} видалено.{note}", p.name))
 }
 
-/// The folder a plugin's files live in — the holder scan (`force_removal`) looks here. None for the
-/// plugins that are registry and service work with no folder of their own: rtaskmgr's rs-du sits next
-/// to taskmgr.exe in System32, and a folder scan there would name half of Windows.
-pub(crate) fn plugin_dir(name: &str) -> Option<PathBuf> {
-    match name {
-        "rust-search" => Some(prog_dir()),
-        "topbar" => Some(bar_dir()),
-        "wiztree" => Some(wz_dir()),
-        "photoview" => Some(pv_dir()),
-        "rust-settings" => Some(st_dir()),
-        "rust-shortcuts" => Some(ks_dir()),
-        "rust-explorer-app" => Some(files_dir()),
-        "wintools" => Some(wt_dir()),
-        "debloat" => Some(db_dir()),
-        "purge" => Some(pu_dir()),
-        _ => None,
-    }
+/// Everything the plugin owns in Program Files: its exes in the WinRust folder plus whatever its old
+/// pre-L4 folder still holds. The holder scan, the honesty gate and the leftovers check look at this.
+pub(crate) fn plugin_files(name: &str) -> Vec<PathBuf> {
+    let mut v = plugin_files_for(&program_files(), name);
+    v.extend(legacy_files_for(&program_files(), name));
+    v
 }
 
-/// The running processes that run from `dir`: the removal's own taskkill knows the plugin's exe
-/// names, these are the copies started from another folder or ended under a different name. What
-/// cannot be opened (SYSTEM, another user's session) is skipped — the honesty gate still says what
-/// stayed.
+/// The plugin's files that are on the disk right now.
+pub(crate) fn live_files(name: &str) -> Vec<PathBuf> {
+    plugin_files(name).into_iter().filter(|f| f.is_file()).collect()
+}
+
+/// The running processes started from one of `files` — the L4 holder scan. Every suite exe shares
+/// the one WinRust folder now, so a folder scan would name the whole suite; a holder of a plugin is
+/// a process started from one of that plugin's own files. What cannot be opened (SYSTEM, another
+/// user's session) is skipped — the honesty gate still says what stayed.
+pub(crate) fn holders_of_files(files: &[PathBuf]) -> Vec<Holder> {
+    let want: Vec<String> = files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
+    winrust_common::proc::list().into_iter().filter_map(|(pid, name)| {
+        winrust_common::proc::exe_path(pid).filter(|p| want.iter().any(|f| runs_as(p, f))).map(|_| Holder { pid, name })
+    }).collect()
+}
+
+/// The running processes that run from `dir` (a folder only one component owns: a trial's payload
+/// folder) — the per-file scan above is the one the shared WinRust folder needs.
 pub(crate) fn holders_of(dir: &Path) -> Vec<Holder> {
     winrust_common::proc::list().into_iter().filter_map(|(pid, name)| {
         winrust_common::proc::exe_path(pid).filter(|p| runs_from(p, &dir.to_string_lossy())).map(|_| Holder { pid, name })
@@ -230,45 +277,69 @@ pub(crate) fn force_close(h: &[Holder]) {
 }
 
 /// L3: the removal ran and said done, the plugin's own check still says installed — its files are
-/// held. Name the holders of the plugin's folder, close the ones that are ours to close (they run
-/// the plugin's own files; the system set and the uninstaller itself are never ended), ask the
-/// removal to run once more — the uninstalls are repeatable by design, the gate's own remedy is
-/// "close it and remove again" — and let the honesty gate decide. Whoever still holds the files
-/// afterwards is named in the error.
+/// held. Name the holders of the plugin's own files (its exes in the WinRust folder and whatever its
+/// old pre-L4 folder still holds), close the ones that are ours to close (they run the plugin's own
+/// files; the system set and the uninstaller itself are never ended), ask the removal to run once
+/// more — the uninstalls are repeatable by design, the gate's own remedy is "close it and remove
+/// again" — and let the honesty gate decide. Whoever still holds the files afterwards is named in
+/// the error.
 pub(crate) fn force_removal(i: usize) -> Result<(), String> {
     let p = &PLUGINS[i];
     if !(p.installed)() {
         return Ok(()); // the removal succeeded: nothing to force
     }
     let first = confirm_gone(false).unwrap_err();
-    let Some(dir) = plugin_dir(p.name) else { return Err(first) }; // no folder, no holders to scan
-    let holders = holders_of(&dir);
+    let files = live_files(p.name);
+    let holders = holders_of_files(&files);
     if !holders.iter().any(|x| killable(x, std::process::id())) {
         return Err(first); // an antivirus or a service: nothing ours to end, the plain gate text stands
     }
-    log(&tf!("{}: файлы заняты {}", "{}: files are held by {}", ja: "{}: ファイルは {} が使用中です", pt: "{}: arquivos em uso por {}", zh: "{}：文件被 {} 占用", es: "{}: archivos en uso por {}", de: "{}: Dateien werden verwendet von {}", fr: "{} : fichiers utilisés par : {}", tr: "{}: dosyaları kullananlar {}", tw: "{}：檔案被 {} 占用", uk: "{}: файли утримують {}", p.name, holder_line(&holders)));
+    log(&tf!("{}: файлы заняты {}", "{}: files are held by {}", ja: "{}: ファイルは {} が使用中です", pt: "{}: arquivos em uso por {}", zh: "{}：文件被 {} 占用", es: "{}: archivos en uso por {}", de: "{}: Dateien werden verwendet von {}", fr: "{} : fichiers utilisés par : {}", tr: "{}: dosyaları kullananlar {}", tw: "{}：檔案被 {} 占用", uk: "{}: файли утримують {}", p.name, holder_line(&holders)));
     force_close(&holders);
     let Some((_, uninst)) = p.actions else { return Err(first) };
     uninst()?;
-    confirm_gone(!(p.installed)()).map_err(|again| still_held(again, &holders_of(&dir)))
+    legacy_drop(p.name); // the removal re-registered everything from the WinRust folder; the old copies go too
+    confirm_gone(!(p.installed)()).map_err(|again| still_held(again, &holders_of_files(&live_files(p.name))))
+}
+
+/// L4: the plugin's old pre-L4 folder. A fresh install registers everything from the WinRust folder,
+/// so the old copies are redundant; an uninstall's removal completes there the same way. Ends what
+/// still runs from the old files (ours to end, never the system set, never this process) and deletes
+/// our files; the folder goes only when empty — something in it that is not ours stays.
+pub(crate) fn legacy_drop(name: &str) {
+    let Some(dir) = legacy_dir(name) else { return };
+    let files: Vec<PathBuf> = legacy_files_for(&program_files(), name).into_iter().filter(|f| f.is_file()).collect();
+    if !files.is_empty() {
+        force_close(&holders_of_files(&files));
+        for f in &files {
+            soft(&f.display().to_string(), retry(|| fs::remove_file(f)));
+        }
+    }
+    let _ = fs::remove_dir(&dir); // only when empty: the launcher and the journal live in WinRust, other plugins may still be installed
+}
+
+/// L4, after every install: the plugin just installed is registered from the WinRust folder now, so
+/// its old folder goes; the old folders of not-installed plugins are leftovers and go too. Plugins
+/// still running from their old folder stay there for now — their registered paths (tasks, IFEO,
+/// shortcuts) still point at it, and moving the files would break them; their next install or update
+/// moves them.
+pub(crate) fn consolidate(installed_now: usize) {
+    for (j, p) in PLUGINS.iter().enumerate() {
+        let Some(d) = legacy_dir(p.name) else { continue };
+        if d.is_dir() && (j == installed_now || !(p.installed)()) {
+            legacy_drop(p.name);
+            log(&tf!("{}: старая папка убрана: {}", "{}: the old folder was removed: {}", ja: "{}: 古いフォルダーを削除しました: {}", pt: "{}: a pasta antiga foi removida: {}", zh: "{}：已移除旧文件夹：{}", es: "{}: se quitó la carpeta antigua: {}", de: "{}: der alte Ordner wurde entfernt: {}", fr: "{} : l’ancien dossier a été supprimé : {}", tr: "{}: eski klasör kaldırıldı: {}", tw: "{}：已移除舊資料夾：{}", uk: "{}: стару папку видалено: {}", p.name, d.display()));
+        }
+    }
 }
 
 /// Something of the plugin is still there although its main exe is gone (an antivirus took it): it must stay removable.
 pub(crate) fn leftovers(name: &str) -> bool {
-    let dir = match name {
-        // its uninstall replays the journal; a folder alone proves nothing
-        "rust-search" => return program_files().join(r"WinRust\journal\rust-search.txt").is_file(),
-        "topbar" => bar_dir(),
-        "wiztree" => wz_dir(),
-        "photoview" => pv_dir(),
-        "rust-settings" => st_dir(),
-        "rust-shortcuts" => ks_dir(),
-        "rust-explorer-app" => files_dir(),
-        "wintools" => wt_dir(), // Notepad and the rest are still redirected to the exe that is gone
-        "purge" => pu_dir(),
-        _ => return false,
-    };
-    dir.is_dir()
+    // its uninstall replays the journal; a folder alone proves nothing
+    if name == "rust-search" {
+        return program_files().join(r"WinRust\journal\rust-search.txt").is_file();
+    }
+    plugin_files(name).iter().any(|f| f.is_file())
 }
 
 pub(crate) fn rollback() -> Result<String, String> {

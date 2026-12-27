@@ -52,9 +52,34 @@ impl Drop for UpdateLock {
 }
 
 /// Where a released file lives once installed (debloat.exe in two places). Names are the ones in payload.txt.
+/// Since L4 the launcher's updates also reach an install that has not been consolidated yet: the old
+/// per-plugin folders still standing get their copies updated in place (only files that are there —
+/// a removal deliberately deleted must not be resurrected), because their registered paths still
+/// point at the old folder. The next install moves such a plugin into WinRust (consolidate).
+fn legacy_targets(name: &str) -> Vec<PathBuf> {
+    let pairs: &[(&str, &str)] = match name {
+        "rs.exe" | "rs-launcher.exe" => &[("rust-search", name)],
+        "Task manager.exe" => &[("rtaskmgr-win32", "rtaskmgr-win32.exe")],
+        "rs-du.exe" => &[("rtaskmgr-win32", name)],
+        "debloat.exe" => &[("rtaskmgr-win32", name), ("debloat", name)],
+        "topbar.exe" | "reshell.exe" | "oxid-settings.exe" => &[("topbar", name)],
+        "rust-explorer.exe" => &[("rust-explorer", name), ("rust-explorer-app", FILES_EXE)],
+        "rs-shell.exe" => &[("rust-explorer", name)],
+        "rs-wallpaper.exe" => &[("rust-settings", name)],
+        "wintools.exe" => &[("wintools", name)],
+        "wiztree.exe" => &[("wiztree", name)],
+        "photoview.exe" => &[("photoview", name)],
+        "rust-settings.exe" => &[("rust-settings", name)],
+        "rust-shortcuts.exe" => &[("rust-shortcuts", name)],
+        "purge.exe" => &[("purge", name)],
+        _ => &[],
+    };
+    pairs.iter().filter_map(|(p, f)| legacy_dir(p).map(|d| d.join(f))).filter(|p| p.is_file()).collect()
+}
+
 fn targets(name: &str) -> Vec<PathBuf> {
     let pf = program_files();
-    match name {
+    let mut v = match name {
         "WinRust.exe" => vec![self_exe()],
         "rs.exe" | "rs-launcher.exe" => vec![prog_dir().join(name)],
         "Task manager.exe" => vec![tm_dir().join("rtaskmgr-win32.exe")],
@@ -68,13 +93,29 @@ fn targets(name: &str) -> Vec<PathBuf> {
         "wiztree.exe" => vec![wz_dir().join(name)], // never Program Files\wiztree: that path is also the real WizTree.exe (#410)
         "photoview.exe" | "rust-settings.exe" | "rust-shortcuts.exe" | "purge.exe" => vec![pf.join(name.trim_end_matches(".exe")).join(name)],
         _ => vec![],
-    }
+    };
+    v.extend(legacy_targets(name));
+    v
 }
 
 /// The payload exes each updatable (`bulk: true`) plugin installs, with the paths they live at.
 /// Used to tell whether an installed component differs from the copy this installer carries (the Update page).
+/// The old per-plugin folders (L4 not consolidated yet) are checked too, so a current copy there does
+/// not read as stale; the new WinRust paths stay unfiltered — a missing file there IS stale (#1411).
+/// A legacy file's payload name: `Task manager.exe` is installed as rtaskmgr-win32.exe, the file
+/// manager exe is the explorer payload under another name. Files that are not payload files (the
+/// bar's topbar.cfg) keep their own name, and the stale check ignores names the payload does not
+/// carry (its `expected` maps payload names only, so they cannot loop).
+fn payload_name(file: &'static str) -> &'static str {
+    match file {
+        "rtaskmgr-win32.exe" => "Task manager.exe",
+        "rs-files.exe" => "rust-explorer.exe",
+        x => x,
+    }
+}
+
 fn plugin_files(plugin: &str) -> Vec<(&'static str, PathBuf)> {
-    match plugin {
+    let mut v = match plugin {
         "rust-search" => vec![("rs.exe", prog_dir().join("rs.exe")), ("rs-launcher.exe", prog_dir().join("rs-launcher.exe"))],
         "rtaskmgr-win32" => vec![("Task manager.exe", tm_dir().join("rtaskmgr-win32.exe")), ("rs-du.exe", tm_dir().join("rs-du.exe")), ("debloat.exe", tm_dir().join("debloat.exe"))],
         "topbar" => vec![("topbar.exe", bar_dir().join("topbar.exe")), ("reshell.exe", bar_dir().join("reshell.exe")), ("oxid-settings.exe", bar_dir().join("oxid-settings.exe")), ("rs-du.exe", tm_dir().join("rs-du.exe"))],
@@ -84,7 +125,15 @@ fn plugin_files(plugin: &str) -> Vec<(&'static str, PathBuf)> {
         "rust-settings" => vec![("rust-settings.exe", st_dir().join("rust-settings.exe")), ("rs-wallpaper.exe", st_dir().join("rs-wallpaper.exe"))],
         "rust-shortcuts" => vec![("rust-shortcuts.exe", ks_dir().join("rust-shortcuts.exe"))],
         _ => vec![],
+    };
+    for f in legacy_names(plugin) {
+        let Some(dir) = legacy_dir(plugin) else { break };
+        let path = dir.join(f);
+        if path.is_file() {
+            v.push((payload_name(f), path));
+        }
     }
+    v
 }
 
 fn embedded_hashes() -> &'static std::collections::HashMap<&'static str, String> {

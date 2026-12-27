@@ -176,7 +176,7 @@ pub(crate) fn trial(minutes: u64) -> Result<String, String> {
     if TRIAL.load(Relaxed) == 2 {
         let _ = trial_recover(); // an interrupted trial is finished before a new one starts
     }
-    if bar_dir().join("topbar.exe").is_file() || !winrust_common::proc::pids("topbar.exe").is_empty() {
+    if has_exe("topbar.exe") || !winrust_common::proc::pids("topbar.exe").is_empty() {
         return Err(t!("topbar уже установлен: пробный режим не нужен", "topbar is already installed: no trial needed", ja: "topbar は既にインストール済みです: 試用は不要です", pt: "o topbar já está instalado: não precisa de teste", zh: "topbar 已安装：无需试用", es: "topbar ya está instalado: no hace falta la prueba", de: "topbar ist bereits installiert: Kein Test nötig", fr: "topbar est déjà installé : aucun essai n’est nécessaire", tr: "topbar zaten yüklü: denemeye gerek yok", tw: "topbar 已安裝：無須試用", uk: "topbar уже встановлено: пробний режим не потрібен").into());
     }
     // the folder of with_payload: under Program Files, so a user process cannot swap the exe while it runs

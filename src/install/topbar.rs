@@ -2,7 +2,7 @@
 use crate::*;
 
 pub(crate) fn bar_dir() -> PathBuf {
-    program_files().join("topbar")
+    winrust_dir()
 }
 
 pub(crate) const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -101,7 +101,10 @@ pub(crate) fn bar_uninstall() -> Result<(), String> {
         winrust_common::settings::ensure_explorer_shell(); // with rust-explorer still there, rs-shell keeps the session
     }
     if r.is_ok() {
-        let _ = fs::remove_dir_all(bar_dir()); // a failed restore keeps the exe, so the uninstall can be repeated
+        for f in ["topbar.exe", "reshell.exe", "oxid-settings.exe", "topbar.cfg"] {
+            let _ = retry(|| fs::remove_file(bar_dir().join(f))); // a failed restore keeps the exe, so the uninstall can be repeated
+        }
+        let _ = fs::remove_dir(bar_dir()); // only when empty: the WinRust folder is shared since L4
     }
     cleaner_release(tm_dir().join("rtaskmgr-win32.exe").is_file());
     r

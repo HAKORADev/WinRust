@@ -1,14 +1,15 @@
-//! wiztree, photoview, rust-settings, debloat, purge: small stand-alone tools, one exe each in its own Program Files folder.
+//! wiztree, photoview, rust-settings, debloat, purge: small stand-alone tools, one exe each in the shared WinRust folder (L4).
 use crate::*;
 use super::wintools_links::{self, WT_LINKS};
 use winrust_common::assoc::{PV_APP, PV_EXTS, PV_PROG, WT_REPLACES, WT_TYPES};
 
-// ---------- wiztree, photoview, debloat: small stand-alone tools, one exe each in its own Program Files folder ----------
+// ---------- wiztree, photoview, debloat: small stand-alone tools, one exe each in the WinRust folder ----------
 
-/// WinRust Disk's own folder. It used to be Program Files\wiztree, which on a case-blind file system is the folder of the
+/// WinRust Disk's exe. It used to be Program Files\wiztree, which on a case-blind file system is the folder of the
 /// real WizTree: installing overwrote its WizTree.exe, the updater kept doing so, and removing deleted the folder (#410).
+/// It lived in its own winrust-disk folder until L4 moved it into WinRust with the rest.
 pub(crate) fn wz_dir() -> PathBuf {
-    program_files().join("winrust-disk")
+    winrust_dir()
 }
 
 /// Where v0.8.1 and older put WinRust Disk.
@@ -44,42 +45,24 @@ fn wz_drop_old() {
     }
 }
 
-/// Runs a delete again for ~6 s while Windows or an antivirus still holds a file of a process that was just ended (#422).
-/// Gone already counts as done.
-fn retry(mut f: impl FnMut() -> std::io::Result<()>) -> Result<(), String> {
-    let mut r = f();
-    for _ in 0..30 {
-        match &r {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound && matches!(e.raw_os_error(), Some(5 | 32 | 145)) => {}
-            _ => break,
-        }
-        thread::sleep(std::time::Duration::from_millis(200));
-        r = f();
-    }
-    match r {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-        _ => Ok(()),
-    }
-}
-
 pub(crate) fn pv_dir() -> PathBuf {
-    program_files().join("photoview")
+    winrust_dir()
 }
 
 pub(crate) fn st_dir() -> PathBuf {
-    program_files().join("rust-settings")
+    winrust_dir()
 }
 
 pub(crate) fn ks_dir() -> PathBuf {
-    program_files().join("rust-shortcuts")
+    winrust_dir()
 }
 
 pub(crate) fn pu_dir() -> PathBuf {
-    program_files().join("purge")
+    winrust_dir()
 }
 
 pub(crate) fn db_dir() -> PathBuf {
-    program_files().join("debloat")
+    winrust_dir()
 }
 
 /// Copies `exe` out of the payload into `dir` (an update: the running copy is killed first) and adds the Start Menu shortcut `lnk`.
@@ -96,18 +79,21 @@ pub(crate) fn tool_install(exe: &str, dir: &Path, lnk: Option<&str>) -> Result<(
     })
 }
 
-/// Ends the tool and deletes its folder (one of our own, nothing else lives there). Whatever is still held after the retries
-/// is reported instead of left behind silently (#422).
+/// Ends the tool and deletes its exe (the folder is shared since L4: the launcher, the journal and
+/// the other plugins' exes live in it too, so the folder goes only when the last of them left).
+/// Whatever is still held after the retries is reported instead of left behind silently (#422).
 pub(crate) fn tool_remove(exe: &str, dir: &Path, lnk: Option<&str>) {
     if let Some(n) = lnk {
         let _ = fs::remove_file(start_lnk(n));
     }
-    i18n::proc::kill_exe(&dir.join(exe));
-    soft(&dir.display().to_string(), retry(|| fs::remove_dir_all(dir)));
+    let dst = dir.join(exe);
+    i18n::proc::kill_exe(&dst);
+    soft(&dst.display().to_string(), retry(|| fs::remove_file(&dst)));
+    let _ = fs::remove_dir(dir); // only succeeds when empty
 }
 
 pub(crate) fn wt_dir() -> PathBuf {
-    program_files().join("wintools")
+    winrust_dir()
 }
 
 fn ifeo(exe: &str) -> String {
@@ -269,10 +255,8 @@ pub(crate) fn ks_uninstall() -> Result<(), String> {
 /// rust-explorer as a plain file manager next to the Windows taskbar (#196): nothing replaced, no topbar needed.
 /// The copy has its own name: installing or removing it must not end the rust-explorer that is the shell.
 pub(crate) fn files_dir() -> PathBuf {
-    program_files().join("winrust-files")
+    winrust_dir()
 }
-
-pub(crate) const FILES_EXE: &str = "rs-files.exe";
 
 pub(crate) fn files_install() -> Result<(), String> {
     with_payload(&["rust-explorer.exe"], |d| {
