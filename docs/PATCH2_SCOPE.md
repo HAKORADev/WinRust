@@ -187,7 +187,18 @@ L2 uninstall false success — **done** (round 15: an uninstall function can swa
 behind, the uninstaller scans the plugin's folder for running processes started from it, ends the
 ones that are ours to end (never the system set, never itself) and asks the removal to run once
 more — the uninstalls are repeatable by design; survivors are named in the error; the registry-only
-plugins (rtaskmgr, svckill) keep the plain gate), L4 one `WinRust\` folder,
+plugins (rtaskmgr, svckill) keep the plain gate), L4 one `WinRust\` folder — **done** (round 18:
+every plugin installs into the launcher's own `Program Files\WinRust` folder now instead of a
+per-plugin folder; nothing moves behind the user's back — an install keeps running from its old
+folder until its next install, the updater updates the old copies in place without resurrecting
+removed files, and every install click consolidates: the fresh install's old folder and the old
+folders of not-installed plugins go, running ones move on their next install; removals delete only
+the plugin's own files and the folder only when the last one left, the holder scan is per file
+(one folder = "runs from the folder" would name the whole suite), the installed checks see both
+places, and rs.exe copies itself into WinRust too with the same file-precision uninstall; the
+wiztree #410 guard stands — `Program Files\wiztree` may be the real WizTree's home, only our
+marked exe is ever taken out of it; `layout.rs` is the pure half, `[[test]]` install-layout, 5
+tests, host replica `scripts/verify_replica_r18.sh`, holders' `runs_as` 5 more),
 L5 auto-detect installed, L6 "Tools" rename, L7 Rust-colored branding — **done** (round 14: the
 launcher's single accent constant now carries the Rust Foundation's brand orange `#D34516`
 (rustfoundation.org/brand-guide); the wizard, the updater dialog and the notifications share it),
@@ -217,6 +228,28 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
+- Round 18 shipped: L4 — one `WinRust\` folder. Every plugin installs into the launcher's own
+  `Program Files\WinRust` folder (the journal's home) instead of a per-plugin folder. Migration is
+  conservative on purpose: a plugin keeps running from its old folder until its next install (its
+  tasks/IFEO/shortcuts still point there), `targets()`/`plugin_files()` in src/update/mod.rs keep the
+  old folders updated in place (`is_file`-filtered, so a removal's deletion is never resurrected), and
+  `consolidate(i)` (called from `install_plugin` after `updater_sync`) drops the freshly installed
+  plugin's old folder plus the old folders of not-installed plugins. Removals are file-precision now:
+  `tool_remove` deletes the exe (`retry`) and the folder only when empty; `bar_uninstall` and the two
+  `rx_uninstall` branches and rust-search's own uninstall delete their files, never `remove_dir_all`
+  on the shared folder. The holder scan is per file: `holders_of_files` + holders.rs `runs_as` (the
+  trial keeps `holders_of(dir)` — its payload folder is still exclusive). `force_removal` scans the
+  plugin's live files (new + legacy), ends their holders, re-runs the uninstall and calls
+  `legacy_drop(p.name)` before the honesty gate, so an uninstall completes in the old folder too.
+  The installed checks are `has_exe("topbar.exe")` — one string literal per PLUGINS row, the zh-TW
+  checker's line-based scan (src/main.rs PLUGINS group) flags two literals on one line; keep that
+  convention. `layout.rs` is the pure half (`[[test]]` install-layout, 5 tests; host replica
+  `scripts/verify_replica_r18.sh` covers it and holders' `runs_as`, 10/10). rs.exe (plugins/rust-search)
+  installs into WinRust too and its pinned task-XML tests moved with the path. Gates green: clippy
+  windows-gnu all-targets `-D warnings` (two misses found and fixed: the missing `legacy_main` wrapper
+  and a tf! with two placeholders but one argument — the real tf! checks every language template at
+  compile time), replica 10/10, zh-TW 0 errors. Queued next: L5 (auto-detect installed), L6 ("Tools"
+  rename); J4/J6-folder-half/J7-J9 still need the report's wording.
 - Round 17 shipped (user request, one tick): the trial rework. The old trial blocked in one message
   box, took 1–120 minutes from the CLI only, and died messy — its process killed (crash, reboot,
   shutdown, closed installer) left the bar running from a payload folder nobody cleaned. Now: the
