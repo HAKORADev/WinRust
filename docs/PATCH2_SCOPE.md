@@ -183,7 +183,11 @@ L2 uninstall false success — **done** (round 15: an uninstall function can swa
   "remove everything" rollback, and the automatic rollback of a failed install — the plugin's own
   check is asked again, and files still on the disk are reported as an unfinished uninstall naming
   the holder and the remedy; the services debloater says so too when its undo tool is gone; pinned
-  by a test), L3 force uninstall with process detection, L4 one `WinRust\` folder,
+  by a test), L3 force uninstall with process detection — **done** (round 16: after a removal that left files
+behind, the uninstaller scans the plugin's folder for running processes started from it, ends the
+ones that are ours to end (never the system set, never itself) and asks the removal to run once
+more — the uninstalls are repeatable by design; survivors are named in the error; the registry-only
+plugins (rtaskmgr, svckill) keep the plain gate), L4 one `WinRust\` folder,
 L5 auto-detect installed, L6 "Tools" rename, L7 Rust-colored branding — **done** (round 14: the
 launcher's single accent constant now carries the Rust Foundation's brand orange `#D34516`
 (rustfoundation.org/brand-guide); the wizard, the updater dialog and the notifications share it),
@@ -204,6 +208,19 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
+- Round 16 shipped: L3 — the force uninstall (`src/install/holders.rs`, `force_removal`): when a
+  removal says done but the plugin's own check still sees files, the holders of the plugin's folder
+  (processes whose exe path sits inside it — a renamed or relocated copy too) are logged and closed
+  (never the system set, never the uninstaller itself), the removal runs once more and the honesty
+  gate decides; survivors are named. Reaches the single uninstall, the "remove everything" rollback
+  and the automatic rollback of a failed install through one call. Queued next: L4 (one `WinRust\`
+  folder), L5/L6. Gate knowledge this tick: a fresh CARGO_HOME still hit the adler2 trap once —
+  wipe `registry/` and fetch again, it goes through; the `[[test]]` target is `install-holders`
+  (4 tests), host replica `scripts/verify_replica_r16.sh` (copies holders.rs, swaps tf! for a shim,
+  rustc --test, 4/4 green); the kill-guard test caught that the system names need their `.exe`
+  (only PID 4 "System" is bare). The token is still missing after this recycle — the push failed,
+  the round sits on the local tip, mirror patch in `upload/patch2-backup/`; push it next tick
+  (credential helper + refspec recipe below) before starting anything new.
 - Round 15 shipped: L2 — the uninstall honesty gate (`src/install/gone.rs`, `confirm_gone`): every
   path that reports a removal (single uninstall, rollback-all, a failed install's automatic rollback)
   re-asks the plugin's own check and refuses "removed" while files remain; svckill names its missing
