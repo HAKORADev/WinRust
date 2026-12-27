@@ -191,7 +191,16 @@ plugins (rtaskmgr, svckill) keep the plain gate), L4 one `WinRust\` folder,
 L5 auto-detect installed, L6 "Tools" rename, L7 Rust-colored branding — **done** (round 14: the
 launcher's single accent constant now carries the Rust Foundation's brand orange `#D34516`
 (rustfoundation.org/brand-guide); the wizard, the updater dialog and the notifications share it),
-L8 done (see D4).
+L8 done (see D4). R17 trial rework — **done** (round 17, user request: the trial is clicked
+(10 min … 6 h presets on a chip next to "Try without installing", the choice remembered in
+`trial.state`), the installer's button says "End trial" while a trial runs, a topbar
+install/uninstall/rollback finishes the trial quietly first (install-during-trial = the normal
+install's config steps, nothing fighting anything), the trial's state file makes a closed
+installer, crash, reboot and shutdown all end in the same removal step on the next start
+(`trial_refresh`/`trial_recover`, watcher thread, the next `try`, or the next topbar operation),
+and when the time is up a tray balloon plus a one-OK message box asks before the safe removal;
+`trial_state.rs` is the pure half (`[[test]]` install-trial-state, 9 tests; host replica
+`scripts/verify_replica_r17.sh`), `trial.rs` the Windows half, CLI range 10..=360).
 
 ## P. Deferred by design
 
@@ -208,6 +217,34 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
+- Round 17 shipped (user request, one tick): the trial rework. The old trial blocked in one message
+  box, took 1–120 minutes from the CLI only, and died messy — its process killed (crash, reboot,
+  shutdown, closed installer) left the bar running from a payload folder nobody cleaned. Now: the
+  duration is clicked (chip next to "Try without installing" cycles 10 min → 15 → 30 → 1 → 2 → 4 →
+  6 h, wraps, remembered in `%ProgramData%\plugin-launcher\trial.state`; CLI `try N` = 10..=360);
+  while a trial runs the installer's button says "End trial" (a 1 s watcher thread in the window
+  re-reads the state file, so CLI-started trials flip it too); a topbar install/uninstall/rollback
+  calls `trial_finish_if_active` first, so installing during a trial is just the normal install's
+  config steps; the state file (phase running/end, minutes, started, owner pid, payload dir) turns
+  a closed installer, a crash, a reboot and a shutdown into the same removal step on the next start
+  (`trial_refresh` computes the verdict, `trial_recover` runs it: end the folder's holders, restore
+  via the recorded payload's `topbar --restore` — unpacking a fresh one if the exe is gone — remove
+  the folder, keep only the chip's minutes); at the deadline a tray balloon (first
+  `Shell_NotifyIconW` use, new `Win32_UI_Shell` feature) plus a single-OK box ask before the safe
+  removal, and the #943 rule now only guards the box that asks, not the whole trial. Files:
+  `src/install/trial_state.rs` (pure: range 10..=360, presets, per-preset labels incl. an
+  invariant-`min` fallback for in-between CLI values, parse/serialize, verdict matrix) +
+  `[[test]] install-trial-state` (9 tests; host replica `scripts/verify_replica_r17.sh` — needs a
+  `t!` AND a `tf!` shim, the tf! one terminates on `k: v, expr`) + `trial.rs` (Windows half) +
+  hooks in `install_plugin`/`uninstall_plugin`/`rollback` + `ui.rs` (ID_TRY_DUR = 14, chip box, End
+  trial label) + `main.rs` watcher + CLI usage strings now say `[minutes 10-360]`. Gates green:
+  clippy windows-gnu all-targets `-D warnings`, replica 9/9, zh-TW 0 errors. **Trap found this
+  tick: a fresh clone's `git checkout patch-2` resolves the TAG `patch-2` (old Dec-22 history) in
+  detached HEAD — the doc's `git checkout -B patch-2 origin/patch-2` is the only right way; also
+  terminal output swallows `[m` (ANSI reset) so `try [minutes]` prints as `try inutes]` — the file
+  is fine, do not "fix" it.** The adler2 trap came back on the restored CARGO_HOME: wipe
+  `registry/cache` + `registry/src`, `cargo fetch`, green. Queued next: L4 (one `WinRust\` folder),
+  L5/L6.
 - Round 16 shipped: L3 — the force uninstall (`src/install/holders.rs`, `force_removal`): when a
   removal says done but the plugin's own check still sees files, the holders of the plugin's folder
   (processes whose exe path sits inside it — a renamed or relocated copy too) are logged and closed
