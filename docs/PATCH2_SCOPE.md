@@ -218,9 +218,10 @@ inside a round tick.
   wipe `registry/` and fetch again, it goes through; the `[[test]]` target is `install-holders`
   (4 tests), host replica `scripts/verify_replica_r16.sh` (copies holders.rs, swaps tf! for a shim,
   rustc --test, 4/4 green); the kill-guard test caught that the system names need their `.exe`
-  (only PID 4 "System" is bare). The token is still missing after this recycle — the push failed,
-  the round sits on the local tip, mirror patch in `upload/patch2-backup/`; push it next tick
-  (credential helper + refspec recipe below) before starting anything new.
+  (only PID 4 "System" is bare). Pushed: `9be7940` (code) + `a4fb057` (handoff), green run
+  **52169729626**; the release asset rebuilds on the green tip. The token came back mid-tick, and
+  the recreated credential helper must emit `password=<token>` — a bare token line is discarded by
+  git ("invalid credential line") and the push dies with "could not read Password".
 - Round 15 shipped: L2 — the uninstall honesty gate (`src/install/gone.rs`, `confirm_gone`): every
   path that reports a removal (single uninstall, rollback-all, a failed install's automatic rollback)
   re-asks the plugin's own check and refuses "removed" while files remain; svckill names its missing
