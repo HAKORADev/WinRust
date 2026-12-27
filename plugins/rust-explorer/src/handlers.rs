@@ -304,8 +304,15 @@ pub(super) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
                     let n = rows.len();
                     let r = rows.get_mut(i)?;
                     if it.mask & LVIF_TEXT != 0 && it.cchTextMax > 0 {
-                        let s = if drives { ui::drive_text(&r.name, it.iSubItem) }
-                            else if r.hdr { if it.iSubItem == 0 { r.name[1..].to_string() } else { String::new() } }
+                    let s = if drives {
+                        if it.iSubItem == 0 && *thumbs && !viewmode::small() {
+                            // the title wraps to two lines like every tile label (J3)
+                            if labels.len() != n { labels.resize(n, String::new()); }
+                            if labels[i].is_empty() { labels[i] = ui::thumb_label(list, &ui::drive_text(&r.name, 0)); }
+                            labels[i].clone()
+                        } else { ui::drive_text(&r.name, it.iSubItem) }
+                    }
+                        else if r.hdr { if it.iSubItem == 0 { r.name[1..].to_string() } else { String::new() } }
                             else { match it.iSubItem { 0 if *thumbs && !viewmode::small() => {
                                 // thumbnail labels are built only for the items the list asks for (visible ones)
                                 if labels.len() != n { labels.resize(n, String::new()); }
@@ -319,7 +326,8 @@ pub(super) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
                     if r.hdr { if it.mask & LVIF_IMAGE != 0 { it.iImage = I_IMAGENONE; } return None; }
                     // the thumbnail view's own drawing dims a cut file's picture (LVIS_CUT); the details rows are painted by hand (ui.rs)
                     if it.mask & LVIF_STATE != 0 && it.stateMask & LVIS_CUT != 0 && !drives && clipcue::state(&dir.join(&r.name)) == clipcue::CUT { it.state |= LVIS_CUT; }
-                    if it.mask & LVIF_IMAGE != 0 && *thumbs && !drives && !viewmode::small() {
+                    if it.mask & LVIF_IMAGE != 0 && *thumbs && !viewmode::small() {
+                        // drives too (J3): their big picture comes from the pipeline, the drive's own icon until it lands
                         if r.thumb < 0 { look_soon(list, i); }
                         ask_picture(dir, r, i);
                         it.iImage = if r.thumb >= 0 { r.thumb } else { I_IMAGENONE };

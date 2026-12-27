@@ -380,7 +380,10 @@ fn thumb_cell_w() -> i32 { (thumb() + sc(24)).max(sc(88)) }
 /// label over the row below.
 pub(crate) unsafe fn thumb_spacing(list: HWND) {
     // the plain thumbnail grid gets a gap between its cells; labels keep their own wrap width
-    let grid = ST.with(|c| c.try_borrow().is_ok_and(|st| st.thumbs && st.main_list == list && st.glist != list));
+    let (grid, drives_grid) = ST.with(|c| c.try_borrow().map_or((false, false), |st| {
+        let grid = st.thumbs && st.main_list == list && st.glist != list;
+        (grid, grid && this_pc(&st.dir) && !ui::searching()) // This PC's tiles carry a usage bar and its line (J6)
+    }));
     let cx = thumb_cell_w() + if grid { sc(GRID_GAP_X) } else { 0 };
     let dc = GetDC(list);
     let old = SelectObject(dc, SendMessageW(list, WM_GETFONT, 0, 0) as HGDIOBJ);
@@ -399,7 +402,8 @@ pub(crate) unsafe fn thumb_spacing(list: HWND) {
     });
     // the grouped icon view's pictures carry extra top padding for its date heading rows
     let pad = if ST.with(|c| c.try_borrow().is_ok_and(|st| st.glist == list)) { sc(GROUP_HEAD_PAD) } else { 0 };
-    let cy = thumb() + pad + line_h * 2 + sc(6) + if grid { sc(GRID_GAP_Y) } else { 0 };
+    let cy = thumb() + pad + line_h * 2 + sc(6) + if grid { sc(GRID_GAP_Y) } else { 0 }
+        + if drives_grid { line_h + sc(8) } else { 0 }; // the usage bar and its "free of total" line (J6)
     let want = ((cy as isize) << 16) | cx as isize;
     if put(list, LVM_GETITEMSPACING, 0, 0) != want { put(list, LVM_SETICONSPACING, 0, want); }
 }
@@ -632,6 +636,27 @@ pub(crate) unsafe fn clear_below_rows(list: HWND, dc: HDC, cr: RECT, count: isiz
     }
 }
 
+/// The usage bar and its "free of total" line under every visible drive tile (J6): the nav pane's bar, on tiles.
+unsafe fn draw_drive_bars(list: HWND, dc: HDC) {
+    let old = SelectObject(dc, SendMessageW(list, WM_GETFONT, 0, 0) as HGDIOBJ);
+    let mut tm: TEXTMETRICW = std::mem::zeroed();
+    GetTextMetricsW(dc, &mut tm);
+    let line_h = (tm.tmHeight + tm.tmExternalLeading).max(1);
+    let n = put(list, LVM_GETITEMCOUNT, 0, 0) as usize;
+    for i in 0..n {
+        if put(list, LVM_ISITEMVISIBLE, i, 0) == 0 { continue; }
+        let Some((free, total)) = ST.with(|c| c.try_borrow().ok()?.rows.get(i).and_then(|r| drive_info(&r.name).and_then(|d| d.2))) else { continue };
+        let mut ri: RECT = std::mem::zeroed();
+        if put(list, LVM_GETITEMRECT, i, &mut ri as *mut _ as isize) == 0 { continue; }
+        let bar = rc(ri.left + sc(6), ri.bottom - line_h - sc(7), ri.right - sc(6), ri.bottom - line_h - sc(3));
+        fill(dc, bar, mix(pal().bg, pal().text, 0.12), sc(4));
+        let fw = ((bar.right - bar.left) as f32 * bar_used(free, total)) as i32;
+        fill(dc, rc(bar.left, bar.top, bar.left + fw.max(sc(4)), bar.bottom), if bar_over(free, total) { winrust_common::style::BAD } else { pal().accent }, sc(4));
+        text(dc, &drive_usage_text(free, total), rc(bar.left, bar.bottom + sc(1), ri.right - sc(4), ri.bottom - sc(1)), pal().dim, DT_CENTER);
+    }
+    SelectObject(dc, old);
+}
+
 /// The details rows, painted by hand (NM_CUSTOMDRAW of the list): a rounded accent pill with a marker for the selection,
 /// a soft one under the pointer, the name bright and the rest dimmed. The thumbnail view keeps the list's own drawing.
 pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
@@ -648,6 +673,10 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
                 let list = cd.nmcd.hdr.hwndFrom;
                 let mut cr: RECT = std::mem::zeroed();
                 GetClientRect(list, &mut cr);
+                // This PC's tiles carry their usage bar and its line, before the drag box goes over them (J6)
+                if ST.with(|c| c.try_borrow().is_ok_and(|st| st.thumbs && st.main_list == list && st.glist != list && this_pc(&st.dir) && !searching())) && !viewmode::small() {
+                    draw_drive_bars(list, cd.nmcd.hdc);
+                }
                 if let Some(mr) = marquee_rect_for(list) { draw_marquee(cd.nmcd.hdc, cr, mr); }
                 CDRF_DODEFAULT as isize
             }
@@ -2903,13 +2932,32 @@ pub(crate) fn small_icons() -> isize {
 
 pub fn drive_rows() -> Vec<Row> {
     DRIVES.with_borrow(|drives| drives.iter().map(|d| {
-        Row { name: d.root.clone(), dir: true, size: 0, time: 0, icon: drive_icon(d), thumb: -1, hdr: false, grp: -1 }
+        // thumb: -2 lets the thumbnail pipeline ask for the big picture: GetImage falls back to the drive's
+        // own icon at the cell size, so medium and large views show it like every row (J3). A network drive
+        // stays without it: the shell's picture of a dead share can stall a worker, like the volume query above.
+        Row { name: d.root.clone(), dir: true, size: 0, time: 0, icon: drive_icon(d), thumb: if d.icon == SIID_DRIVENET { -1 } else { -2 }, hdr: false, grp: -1 }
     }).collect())
 }
 
 /// Title, kind and (free, total) bytes of the drive with root `root`, from the last drive_inventory.
 pub(super) fn drive_info(root: &str) -> Option<(String, &'static str, Option<(u64, u64)>)> {
     DRIVES.with_borrow(|drives| drives.iter().find(|d| d.root == root).map(|d| (d.title.clone(), d.kind, d.cap)))
+}
+
+/// How full a drive is, 0..1: the usage bar's fill.
+pub(crate) fn bar_used(free: u64, total: u64) -> f32 {
+    if total > 0 { 1.0 - free as f32 / total as f32 } else { 0.0 }
+}
+
+/// The bar goes red once the drive is more than 90 % full, like the nav pane's bar and Windows' own.
+pub(crate) fn bar_over(free: u64, total: u64) -> bool {
+    bar_used(free, total) > 0.9
+}
+
+/// The line under a drive's usage bar: "123 GB free of 456 GB", the words the nav pane uses.
+pub(crate) fn drive_usage_text(free: u64, total: u64) -> String {
+    let gb = |b: u64| b as f64 / 1_073_741_824.0;
+    tf!("Свободно {} ГБ из {} ГБ", "{} GB free of {} GB", ja: "空き {} GB / {} GB", pt: "{} GB livres de {} GB", zh: "可用 {} GB，共 {} GB", es: "{} GB libres de {} GB", de: "{} GB frei von {} GB", fr: "{} Go libres sur {} Go", tr: "{} GB boş / {} GB", tw: "可用 {} GB，共 {} GB", uk: "Вільно {} ГБ із {} ГБ", format!("{:.0}", gb(free)), format!("{:.0}", gb(total)))
 }
 
 pub fn drive_text(root: &str, column: i32) -> String {
@@ -3239,14 +3287,13 @@ unsafe fn paint_nav(hwnd: HWND) {
             }
             if let Some((free, total)) = it.cap {
                 // usage bar like Windows' "This PC": accent, red once the drive is more than 90 % full
-                let used = 1.0 - free as f32 / total as f32;
+                let used = bar_used(free, total);
                 let bar = rc(r.left + sc(48), y + sc(30), r.right - sc(14), y + sc(34));
                 fill(dc, bar, mix(pal().bg, pal().text, 0.12), sc(4));
                 let fw = ((bar.right - bar.left) as f32 * used) as i32;
-                fill(dc, rc(bar.left, bar.top, bar.left + fw.max(sc(4)), bar.bottom), if used > 0.9 { winrust_common::style::BAD } else { pal().accent }, sc(4));
+                fill(dc, rc(bar.left, bar.top, bar.left + fw.max(sc(4)), bar.bottom), if bar_over(free, total) { winrust_common::style::BAD } else { pal().accent }, sc(4));
                 SelectObject(dc, f_small);
-                let gb = |b: u64| b as f64 / 1_073_741_824.0;
-                text(dc, &tf!("Свободно {} ГБ из {} ГБ", "{} GB free of {} GB", ja: "空き {} GB / {} GB", pt: "{} GB livres de {} GB", zh: "可用 {} GB，共 {} GB", es: "{} GB libres de {} GB", de: "{} GB frei von {} GB", fr: "{} Go libres sur {} Go", tr: "{} GB boş / {} GB", tw: "可用 {} GB，共 {} GB", uk: "Вільно {} ГБ із {} ГБ", format!("{:.0}", gb(free)), format!("{:.0}", gb(total))), rc(bar.left, bar.bottom + sc(1), r.right - sc(8), y + hgt - sc(2)), pal().dim, DT_LEFT);
+                text(dc, &drive_usage_text(free, total), rc(bar.left, bar.bottom + sc(1), r.right - sc(8), y + hgt - sc(2)), pal().dim, DT_LEFT);
             }
             if is_pin(i) && gap == Some(i - FIRST_PIN) { gap_line(dc, y); }
             if is_pin(i) && gap == Some(i + 1 - FIRST_PIN) && !is_pin(i + 1) { gap_line(dc, y + hgt); } // below the last pin
@@ -3851,5 +3898,20 @@ mod link_ext_tests {
         assert_eq!(empty_below_top(28, Some(10), 400), Some(28));
         assert_eq!(empty_below_top(28, Some(400), 400), None);
         assert_eq!(empty_below_top(28, Some(460), 400), None);
+    }
+}
+
+#[cfg(test)]
+mod bar_tests {
+    #[test]
+    fn the_usage_bar_fill_and_its_red_line() {
+        assert_eq!(super::bar_used(500, 1000), 0.5);
+        assert_eq!(super::bar_used(1000, 1000), 0.0);
+        assert_eq!(super::bar_used(0, 1000), 1.0);
+        assert_eq!(super::bar_used(0, 0), 0.0); // a drive with an unknown size draws an empty track, not a red one
+        assert!(!super::bar_over(100, 1000)); // 10 % free
+        assert!(!super::bar_over(101, 1000)); // just above the line
+        assert!(super::bar_over(99, 1000)); // 9.9 % free: red, like the nav pane's bar
+        assert!(!super::bar_over(0, 0));
     }
 }

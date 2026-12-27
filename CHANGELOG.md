@@ -10,6 +10,28 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### rust-explorer (This PC)
+
+- **A drive's big picture follows the tile** (patch 2, J3): drive rows sat out the thumbnail
+  pipeline — their image was an index into the small 16 px list while the icon view reads the big
+  one, so medium and large icon sizes showed blank cells for every drive. Drives now join the
+  pipeline like every row: the drive's own icon shows until the pipeline's picture lands, and the
+  title wraps to two lines like the other tiles. A network drive stays out: the shell's picture of
+  a dead share can stall a worker, the same caution the volume query already takes.
+- **The tiles carry their usage** (patch 2, J6): the This PC grid's drive tiles now draw the
+  capacity bar and its "123 GB free of 456 GB" line — the same fill, the same red past 90 % and the
+  same words the nav pane's rows use (`bar_used`/`bar_over`/`drive_usage_text`, now shared), and the
+  tile grows the room the bar needs. The tester's "Folder usage" half stays open: This PC lists
+  drives only, so what the folder half meant needs the report's wording.
+
+### rtaskmgr (the task manager, numbers)
+
+- Tracker hygiene (no code): E5 "the monitor's own CPU/disk appetite" is verified done — the
+  monitor lists itself with its real CPU and disk numbers like every other row, pinned by the
+  model's own-process tests since #476. J4 "disks-side-by-side view" keeps its recon note: every
+  physical disk already has its own graph entry on the Performance page, so if the ask was an
+  all-graphs-at-once layout, that is new work and needs the report's wording.
+
 ### topbar (an app's icon follows its button)
 
 - **A starting app's real icon no longer waits out the cache** (patch 2, H6): the bar reads a
