@@ -178,7 +178,12 @@ entry point are fixed-size dialogs by design; rs-wallpaper is a child host, fine
 L1 installer idles at 10–100% of a core — **done** (round 14: the progress page's 40 ms timer
 repainted the whole window 25 times a second for the whole job while only the indeterminate sweep
 animates; the timer now ticks only when the sweep runs, counted steps repaint when each step ends),
-L2 uninstall false success, L3 force uninstall with process detection, L4 one `WinRust\` folder,
+L2 uninstall false success — **done** (round 15: an uninstall function can swallow a locked file (a
+  running program or an antivirus holds it) and still say done; after every removal — single,
+  "remove everything" rollback, and the automatic rollback of a failed install — the plugin's own
+  check is asked again, and files still on the disk are reported as an unfinished uninstall naming
+  the holder and the remedy; the services debloater says so too when its undo tool is gone; pinned
+  by a test), L3 force uninstall with process detection, L4 one `WinRust\` folder,
 L5 auto-detect installed, L6 "Tools" rename, L7 Rust-colored branding — **done** (round 14: the
 launcher's single accent constant now carries the Rust Foundation's brand orange `#D34516`
 (rustfoundation.org/brand-guide); the wizard, the updater dialog and the notifications share it),
@@ -199,6 +204,20 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
+- Round 15 shipped: L2 — the uninstall honesty gate (`src/install/gone.rs`, `confirm_gone`): every
+  path that reports a removal (single uninstall, rollback-all, a failed install's automatic rollback)
+  re-asks the plugin's own check and refuses "removed" while files remain; svckill names its missing
+  undo tool instead of a fake success. Queued next: L3 (force uninstall with process detection), L4
+  (one `WinRust\` folder), L5/L6. Gate knowledge this tick: the toolchain survives a recycle but
+  **clippy was eaten while rustup still listed it** — `rustup component remove clippy` fails on a
+  missing manifest and the manifest cannot be hand-written ("corrupt"); the working fix is unpacking
+  the dist tarball (`https://static.rust-lang.org/dist/<date>/clippy-1.101.0-x86_64-unknown-linux-gnu.tar.xz`,
+  dates in `channel-rust-1.101.0.toml`) into the toolchain's `bin/` + `share/`, then writing a
+  `:file:` manifest at `lib/rustlib/manifest-clippy-preview-x86_64-unknown-linux-gnu`. New `t!`
+  strings: French needs a literal NBSP before the colon (`\xa0` as an escape is "out of range hex
+  escape" in a normal string), and `t!` returns `&str` — wrap with `.to_string()` when a `String`
+  is needed. The dual-purpose test file follows `put.rs`: standalone `[[test]]` target in Cargo.toml
+  (`install-confirm-gone`), host replica in `scripts/verify_replica_r15.rs` (2/2 green).
 - Round 14 shipped: L1 (the wizard's progress timer repaints only while the sweep runs — the idle
   core burn is gone, pinned by a test on the sweep rule), L7 (the launcher's accent is the Rust
   Foundation's brand orange #D34516) and J5 verified-done. L2-L6 stay queued (installer waves).
