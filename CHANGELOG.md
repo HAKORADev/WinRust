@@ -10,6 +10,35 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### topbar (an app's icon follows its button)
+
+- **A starting app's real icon no longer waits out the cache** (patch 2, H6): the bar reads a
+  window's app id and icon once and keeps the reading for 4 seconds, because asking again costs two
+  40 ms message round trips per window — but a reading taken in the first moments of an app's life
+  is incomplete: the icon is missing (the generic "application" picture went up instead) and a Store
+  app's window may still be without its app id, so the wrong picture and the wrong grouping sat
+  there until the cache expired. An incomplete reading now goes stale in a blink (700 ms) instead of
+  the full TTL: the icon and the app id arrive when the app sets them, about a second after the
+  button instead of four; complete readings keep the 4-second cache. The TTL rule is pinned by a
+  test. (The tester's "taskbar icon appears late": the button was first, its icon followed when the
+  cache ran out.)
+
+### wintools (notepad: open anyway, rendered Markdown)
+
+- **"Open anyway" for files that are not text** (patch 2): a file whose bytes refuse every decoding
+  (an exe, a zip) opened to a bare "not a text file" note and an empty tab. The note now comes with
+  a question — show it as text anyway? — and "Open anyway" puts the bytes into a read-only window:
+  the BOM branches read lossily, the rest reads as the ANSI code page, NULs show as ␀. Read-only on
+  purpose: text that cannot survive a round trip through the code page is never written back over
+  the file. `decode_force` is pinned by tests.
+- **The View menu renders Markdown** (patch 2): a tab whose file is Markdown (`.md` and friends)
+  gains "Rendered view" (Ctrl+M): the tab's own text — unsaved edits included — goes through a new
+  small Markdown → RTF writer (`md.rs`) into the read-only rich-text window: headings in three
+  sizes, bold, italic and `code`, links by their text, images by their alt, bullet and numbered
+  lists, block quotes, fenced code in Consolas, a rule for `---`; anything the writer does not know
+  stays as its plain text, and the stream stays pure ASCII (`\uN` for the rest) so RichEdit takes it
+  through EM_SETTEXTEX. The writer is pinned by tests.
+
 ### rust-explorer
 
 - **The magnifier button closes search as well as opening it** (patch 2): pressed while the address

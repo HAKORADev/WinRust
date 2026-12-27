@@ -14,10 +14,12 @@ pub const EM_SETEVENTMASK: u32 = WM_USER + 69;
 pub const EM_SETUNDOLIMIT: u32 = WM_USER + 82;
 pub const EM_REDO: u32 = WM_USER + 84;
 pub const EM_SETTEXTMODE: u32 = WM_USER + 89;
+pub const EM_SETTEXTEX: u32 = WM_USER + 98;
 pub const EM_GETTEXTLENGTHEX: u32 = WM_USER + 95;
 pub const EM_FINDTEXTEXW: u32 = WM_USER + 124;
 pub const EM_SETZOOM: u32 = WM_USER + 225;
 pub const TM_PLAINTEXT: u32 = 1;
+pub const ST_DEFAULT: u32 = 0;
 pub const ENM_CHANGE: u32 = 1;
 pub const ENM_SELCHANGE: u32 = 0x8_0000;
 /// EN_SELCHANGE, sent as WM_NOTIFY.
@@ -53,6 +55,15 @@ pub struct FORMATRANGE {
 
 #[repr(C)]
 pub struct GETTEXTLENGTHEX {
+    pub flags: u32,
+    pub codepage: u32,
+}
+
+/// SETTEXTEX (richedit.h): EM_SETTEXTEX's parameters. A text that starts with the `{\rtf` header goes in as RTF;
+/// for RTF the code page is ignored, the stream is the plain ASCII my writer emits (`\uN` for the rest).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SETTEXTEX {
     pub flags: u32,
     pub codepage: u32,
 }

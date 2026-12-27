@@ -491,6 +491,9 @@ thread_local! {
 }
 
 const META_TTL: u64 = 4000;
+/// An incomplete reading (no icon yet, or a host window still without its app id) goes stale in a blink,
+/// so a starting app's real icon follows its button instead of the generic picture for seconds.
+const META_EMPTY_TTL: u64 = 700;
 
 // ---------- layout / hit-testing ----------
 

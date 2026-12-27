@@ -86,6 +86,25 @@ fn nul_preview(bytes: &[u8]) -> Option<String> {
     Some(s.replace('\0', "\u{2400}"))
 }
 
+/// "Open anyway": the same sniffing as decode, but nothing refuses. The BOM branches read lossily,
+/// everything else reads as the ANSI code page; NULs become ␀ so nothing hides. The forced view is
+/// read-only, so what cannot survive a round trip through the code page is never written back.
+pub fn decode_force(b: &[u8]) -> String {
+    let s = match b {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        [0xFF, 0xFE, rest @ ..] => {
+            let u: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            String::from_utf16_lossy(&u)
+        }
+        [0xFE, 0xFF, rest @ ..] => {
+            let u: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+            String::from_utf16_lossy(&u)
+        }
+        _ => ansi_to_string(b),
+    };
+    s.replace('\0', "\u{2400}")
+}
+
 pub fn encode(s: &str, e: Enc) -> Option<Vec<u8>> {
     Some(match e {
         Enc::Utf8 => s.as_bytes().to_vec(),
@@ -385,17 +404,20 @@ enum Choice {
 thread_local! {
     static ASK: Cell<i32> = const { Cell::new(0) }; // 0 open, else the picked button id
     static ASK_TEXT: RefCell<String> = const { RefCell::new(String::new()) };
+    static ASK_HEAD: RefCell<String> = const { RefCell::new(String::new()) }; // the heading line the proc paints
 }
 
 /// The file changed outside Notepad: a themed window with the four choices. Esc = cancel, Enter = reload.
 const ASK_COMPARE: i32 = 100;
 const ASK_SAVE_AS: i32 = 101;
+/// "Open anyway" of the not-a-text-file ask.
+const ASK_OPEN_ANYWAY: i32 = 102;
 
 unsafe extern "system" fn ask_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_COMMAND if lp != 0 && ((wp >> 16) as u32) == BN_CLICKED => {
             let id = (wp & 0xffff) as i32;
-            if id == IDOK || id == IDCANCEL || id == ASK_COMPARE || id == ASK_SAVE_AS {
+            if id == IDOK || id == IDCANCEL || id == ASK_COMPARE || id == ASK_SAVE_AS || id == ASK_OPEN_ANYWAY {
                 ASK.set(id);
             }
             0
@@ -407,12 +429,12 @@ unsafe extern "system" fn ask_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_PAINT => {
             let p = pal();
             let content = ASK_TEXT.with_borrow(Clone::clone);
+            let heading = ASK_HEAD.with_borrow(Clone::clone);
             draw::paint(h, |dc, r| {
                 draw::fill(dc, &r, p.bg);
                 let heading_font = draw::Font::new(theme::ui_face(), 12, 600);
                 let body_font = draw::Font::new(theme::ui_face(), 9, 400);
-                let heading = t!("Файл изменён вне Блокнота", "The file changed outside Notepad", tw: "檔案已在記事本外變更", uk: "Файл змінено поза межами Блокнота");
-                draw::text(dc, heading, RECT { left: px(20), top: px(18), right: r.right - px(20), bottom: px(44) }, p.text, &heading_font, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+                draw::text(dc, &heading, RECT { left: px(20), top: px(18), right: r.right - px(20), bottom: px(44) }, p.text, &heading_font, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
                 draw::text(dc, &content, RECT { left: px(20), top: px(52), right: r.right - px(20), bottom: r.bottom - px(64) }, p.dim, &body_font, DT_LEFT | DT_WORDBREAK);
             });
             0
@@ -424,6 +446,7 @@ unsafe extern "system" fn ask_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 /// The file changed on disk: ask what to do with the open tab.
 fn external_choice(owner: HWND, name: &str) -> Choice {
     let title = t!("Блокнот", "Notepad", tw: "記事本", uk: "Блокнот");
+    ASK_HEAD.with_borrow_mut(|h| *h = t!("Файл изменён вне Блокнота", "The file changed outside Notepad", tw: "檔案已在記事本外變更", uk: "Файл змінено поза межами Блокнота").to_string());
     let content = tf!(
         "«{name}» изменён на диске. Загрузить его, сравнить или сохранить в другой файл?",
         "'{name}' changed on disk. Reload it, compare, or save to another file?",
@@ -470,6 +493,51 @@ fn external_choice(owner: HWND, name: &str) -> Choice {
             ASK_SAVE_AS => Choice::SaveAs,
             _ => Choice::Cancel,
         }
+    }
+}
+
+/// The bytes are not text: one chance to see them anyway. true = open the forced read-only view.
+fn ask_open_anyway(owner: HWND, name: &str) -> bool {
+    let title = t!("Блокнот", "Notepad", tw: "記事本", uk: "Блокнот");
+    ASK_HEAD.with_borrow_mut(|h| *h = t!("Возможно, это не текстовый файл", "This may not be a text file", tw: "這可能不是文字檔案", uk: "Можливо, це не текстовий файл").to_string());
+    ASK_TEXT.with_borrow_mut(|c| *c = tf!(
+        "«{name}» не читается как текст. Показать его всё равно как текст (только чтение)?",
+        "'{name}' does not read as text. Show it as text anyway (read-only)?",
+        tw: "「{name}」無法讀取為文字。仍要以文字顯示嗎（唯讀）？", uk: "«{name}» не читається як текст. Показати його все одно як текст (лише читання)?"
+    ));
+    let h = window("wintools-ask", title, 540, 180, ask_proc, WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME);
+    let anyway = ctl(h, "BUTTON", t!("Всё равно открыть", "Open anyway", tw: "仍要開啟", uk: "Усе одно відкрити"), WS_TABSTOP | BS_DEFPUSHBUTTON as u32, 0, ASK_OPEN_ANYWAY as usize);
+    let cancel = ctl(h, "BUTTON", t!("Отмена", "Cancel", tw: "取消", uk: "Скасувати"), WS_TABSTOP, 0, IDCANCEL as usize);
+    set_kind(anyway, KIND_ACCENT);
+    let (cx, cy) = client(h);
+    let (y, bh) = (cy - px(42), px(30));
+    let mut right = cx - px(16);
+    for (b, w) in [(cancel, 92), (anyway, 128)] {
+        place(b, right - px(w), y, px(w), bh);
+        right -= px(w + 8);
+    }
+    theme::attach(h);
+    ASK.set(0);
+    unsafe {
+        let mut r: RECT = std::mem::zeroed();
+        GetWindowRect(owner, &mut r);
+        SetWindowPos(h, std::ptr::null_mut(), r.left + px(100), r.top + px(120), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        EnableWindow(owner, 0);
+        crate::anim::open(h);
+        ShowWindow(h, SW_SHOW);
+        SetFocus(anyway);
+        let mut m: MSG = std::mem::zeroed();
+        while ASK.get() == 0 && GetMessageW(&mut m, std::ptr::null_mut(), 0, 0) > 0 {
+            if IsDialogMessageW(h, &m) == 0 {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+        }
+        let picked = ASK.get();
+        EnableWindow(owner, 1);
+        DestroyWindow(h);
+        SetForegroundWindow(owner);
+        picked == ASK_OPEN_ANYWAY
     }
 }
 
@@ -571,18 +639,27 @@ fn compare_view(owner: HWND, file: &str, disk: &str, editor: &str) {
         body.push_str(&format!("{sign} {line}\r\n"));
     }
     let title = tf!("Сравнение — {file}", "Compare — {file}", tw: "比較 — {file}", uk: "Порівняння — {file}");
-    read_only_view(owner, &title, &body);
+    read_only_view(owner, &title, &body, false);
 }
 
-/// A scrollable view, deliberately outside DOCS and with no save or edit commands.
-fn read_only_view(owner: HWND, title: &str, body: &str) {
+/// A scrollable view, deliberately outside DOCS and with no save or edit commands. `rtf`: the body
+/// comes as RTF (pure ASCII, the rendered Markdown view) instead of plain text.
+fn read_only_view(owner: HWND, title: &str, body: &str, rtf: bool) {
     let h = window("wintools-read-only", title, 760, 540, read_only_proc, WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME);
     let e = ctl(h, "RICHEDIT50W", "", WS_VSCROLL | WS_HSCROLL | WS_TABSTOP | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL) as u32, WS_EX_CLIENTEDGE, 100);
-    send(e, EM_SETTEXTMODE, TM_PLAINTEXT as usize, 0);
-    let font = Font(crate::gui::font("Consolas", 10));
-    send(e, WM_SETFONT, font.0 as usize, 1);
-    crate::theme::colour(e);
-    set_text(e, body);
+    if rtf {
+        // EM_SETTEXTEX reads a {\rtf header as rich text (the code page does not apply to RTF)
+        let st = SETTEXTEX { flags: ST_DEFAULT, codepage: 0 };
+        let mut bytes = body.as_bytes().to_vec();
+        bytes.push(0);
+        send(e, EM_SETTEXTEX, &st as *const SETTEXTEX as usize, bytes.as_ptr() as isize);
+    } else {
+        send(e, EM_SETTEXTMODE, TM_PLAINTEXT as usize, 0);
+        let font = Font(crate::gui::font("Consolas", 10));
+        send(e, WM_SETFONT, font.0 as usize, 1);
+        crate::theme::colour(e);
+        set_text(e, body);
+    }
     let close = ctl(h, "BUTTON", t!("Закрыть", "Close", tw: "關閉", uk: "Закрити"), WS_TABSTOP | BS_DEFPUSHBUTTON as u32, 0, IDOK as usize);
     let (cx, cy) = client(h);
     place(e, px(10), px(10), cx - px(20), cy - px(56));
@@ -751,10 +828,14 @@ fn open(p: PathBuf) {
         Err(e) => return info(main, &format!("{}: {e}", p.display())),
     };
     let Some((s, enc)) = decode(&bytes) else {
+        let file = p.file_name().unwrap_or(p.as_os_str()).to_string_lossy();
         if let Some(preview) = nul_preview(&bytes) {
-            let file = p.file_name().unwrap_or(p.as_os_str()).to_string_lossy();
             let title = tf!("Только чтение (␀ = NUL) - {file}", "Read-only preview (␀ = NUL) - {file}", tw: "唯讀預覽（␀ = NUL） - {file}", uk: "Лише читання (␀ = NUL) - {file}");
-            return read_only_view(main, &title, &preview);
+            return read_only_view(main, &title, &preview, false);
+        }
+        if ask_open_anyway(main, &file) {
+            let title = tf!("Только чтение (открыт принудительно) - {file}", "Read-only (opened anyway) - {file}", tw: "唯讀（強制開啟） - {file}", uk: "Лише читання (відкрито примусово) - {file}");
+            return read_only_view(main, &title, &decode_force(&bytes), false);
         }
         return info(main, &tf!("{}: это не текстовый файл", "{}: not a text file", tw: "{}: 這不是文字檔案", uk: "{}: це не текстовий файл", p.display()));
     };
@@ -941,6 +1022,18 @@ fn command(id: usize) {
             let n = DOCS.with_borrow(Vec::len);
             switch((CUR.get() + 1) % n);
         }
+        19 => {
+            // the rendered view of a Markdown tab: the tab's own text, so unsaved edits show too
+            let ext = doc().path.as_ref().and_then(|p| p.extension()).and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+            if !matches!(ext.as_deref(), Some("md" | "markdown" | "mdown" | "mkd" | "mdwn")) {
+                info(main_h(), t!("Текущая вкладка — не файл Markdown", "The current tab is not a Markdown file", tw: "目前索引標籤不是 Markdown 檔案", uk: "Поточна вкладка — не файл Markdown"));
+                return;
+            }
+            let name = doc().path.as_ref().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned()).unwrap_or_default();
+            let rtf = crate::md::md_to_rtf(&text(edit()));
+            let title = tf!("Markdown — {name}", "Markdown — {name}", tw: "Markdown 預覽 — {name}", uk: "Markdown — {name}");
+            read_only_view(main_h(), &title, &rtf, true);
+        }
         _ => {}
     }
 }
@@ -954,7 +1047,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             menu(h, &[
                 (t!("Файл", "File", tw: "檔案", uk: "Файл"), &[(1, t!("Новая вкладка\tCtrl+N", "New tab\tCtrl+N", tw: "新增索引標籤\tCtrl+N", uk: "Нова вкладка\tCtrl+N")), (2, t!("Открыть…\tCtrl+O", "Open…\tCtrl+O", tw: "開啟…\tCtrl+O", uk: "Відкрити…\tCtrl+O")), (3, t!("Сохранить\tCtrl+S", "Save\tCtrl+S", tw: "儲存\tCtrl+S", uk: "Зберегти\tCtrl+S")), (4, t!("Сохранить как…", "Save as…", tw: "另存新檔…", uk: "Зберегти як…")), (9, t!("Печать…\tCtrl+P", "Print…\tCtrl+P", tw: "列印…\tCtrl+P", uk: "Друк…\tCtrl+P")), (0, ""), (10, t!("Закрыть вкладку\tCtrl+W", "Close tab\tCtrl+W", tw: "關閉索引標籤\tCtrl+W", uk: "Закрити вкладку\tCtrl+W")), (5, t!("Выход", "Exit", tw: "結束", uk: "Вихід"))]),
                 (t!("Правка", "Edit", tw: "編輯", uk: "Редагування"), &[(11, t!("Отменить\tCtrl+Z", "Undo\tCtrl+Z", tw: "復原\tCtrl+Z", uk: "Скасувати\tCtrl+Z")), (12, t!("Повторить\tCtrl+Y", "Redo\tCtrl+Y", tw: "重做\tCtrl+Y", uk: "Повторити\tCtrl+Y")), (0, ""), (6, t!("Найти…\tCtrl+F", "Find…\tCtrl+F", tw: "尋找…\tCtrl+F", uk: "Знайти…\tCtrl+F")), (7, t!("Найти далее\tF3", "Find next\tF3", tw: "找下一個\tF3", uk: "Знайти далі\tF3")), (13, t!("Заменить…\tCtrl+H", "Replace…\tCtrl+H", tw: "取代…\tCtrl+H", uk: "Замінити…\tCtrl+H")), (8, t!("Выделить всё\tCtrl+A", "Select all\tCtrl+A", tw: "全選\tCtrl+A", uk: "Виділити все\tCtrl+A"))]),
-                (t!("Вид", "View", tw: "檢視", uk: "Вигляд"), &[(14, t!("Шрифт…", "Font…", tw: "字型…", uk: "Шрифт…")), (15, t!("Крупнее\tCtrl++", "Zoom in\tCtrl++", tw: "放大\tCtrl++", uk: "Збільшити\tCtrl++")), (16, t!("Мельче\tCtrl+-", "Zoom out\tCtrl+-", tw: "縮小\tCtrl+-", uk: "Зменшити\tCtrl+-")), (17, t!("Обычный размер\tCtrl+0", "Reset zoom\tCtrl+0", tw: "重設縮放\tCtrl+0", uk: "Звичайний розмір\tCtrl+0"))]),
+                (t!("Вид", "View", tw: "檢視", uk: "Вигляд"), &[(14, t!("Шрифт…", "Font…", tw: "字型…", uk: "Шрифт…")), (15, t!("Крупнее\tCtrl++", "Zoom in\tCtrl++", tw: "放大\tCtrl++", uk: "Збільшити\tCtrl++")), (16, t!("Мельче\tCtrl+-", "Zoom out\tCtrl+-", tw: "縮小\tCtrl+-", uk: "Зменшити\tCtrl+-")), (17, t!("Обычный размер\tCtrl+0", "Reset zoom\tCtrl+0", tw: "重設縮放\tCtrl+0", uk: "Звичайний розмір\tCtrl+0")), (0, ""), (19, t!("Показать Markdown\tCtrl+M", "Rendered view\tCtrl+M", tw: "顯示 Markdown\tCtrl+M", uk: "Показати Markdown\tCtrl+M"))]),
             ]);
             // the menus open from buttons under the tabs, not from a bar above them
             unsafe {
@@ -1110,7 +1203,7 @@ pub fn run(path: Option<PathBuf>) {
     let ctrl = |k: u16, id| (true, k, id);
     crate::gui::run(h, &[
         ctrl(b'N' as u16, 1), ctrl(b'O' as u16, 2), ctrl(b'S' as u16, 3), ctrl(b'F' as u16, 6), (false, VK_F3, 7), ctrl(b'A' as u16, 8), ctrl(b'P' as u16, 9),
-        ctrl(b'W' as u16, 10), ctrl(b'H' as u16, 13), ctrl(b'Y' as u16, 12), ctrl(VK_OEM_PLUS, 15), ctrl(VK_OEM_MINUS, 16), ctrl(b'0' as u16, 17), ctrl(VK_TAB, 18),
+        ctrl(b'W' as u16, 10), ctrl(b'H' as u16, 13), ctrl(b'Y' as u16, 12), ctrl(VK_OEM_PLUS, 15), ctrl(VK_OEM_MINUS, 16), ctrl(b'0' as u16, 17), ctrl(VK_TAB, 18), ctrl(b'M' as u16, 19),
     ]);
 }
 
@@ -1135,6 +1228,16 @@ mod tests {
         for rejected in [b"normal text\n".as_slice(), b"MZ\0\0", b"header\nbad \0\xFF payload", b"header\nbad \0\x01 payload", b"header\nbefore trailing \0", b"Header.\n\0\0tail\n"] {
             assert_eq!(nul_preview(rejected), None);
         }
+    }
+
+    #[test]
+    fn open_anyway_reads_what_decode_refuses() {
+        assert_eq!(decode(&[0x4d, 0x5a, 0, 0]), None); // the exe header stays refused
+        assert_eq!(decode_force(&[0x4d, 0x5a, 0, 0]), "MZ\u{2400}\u{2400}"); // the NULs come out shown
+        assert_eq!(decode(&[0xFF, 0xFE, 0x41, 0x00, 0x00, 0xD8]), None); // a lone high surrogate
+        assert_eq!(decode_force(&[0xFF, 0xFE, 0x41, 0x00, 0x00, 0xD8]), "A\u{FFFD}");
+        assert_eq!(decode(&[0xFF, 0xFE, 0x41, 0x00, 0x42]), None); // an odd byte count
+        assert_eq!(decode_force(&[0xFF, 0xFE, 0x41, 0x00, 0x42]), "A"); // the lone tail byte cannot decode and is dropped
     }
 
     #[test]

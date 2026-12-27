@@ -6,9 +6,10 @@ use super::*;
 pub(super) static SHELL_EXPLORER: AtomicBool = AtomicBool::new(true); // Explorer is the shell, even without a taskbar of its own
 thread_local! {
     pub(super) static TICK: Cell<u32> = const { Cell::new(0) };
-    // hwnd -> (pid, when read, AppUserModelID, icon): the AUMID is a COM call and a host app's icon up to two 40 ms
-    // WM_GETICON round trips, too much for every refresh; re-read after META_TTL (apps set both shortly after start)
-    pub(super) static META: RefCell<HashMap<usize, (u32, u64, String, HICON)>> = RefCell::new(HashMap::new());
+    // hwnd -> (pid, when read, AppUserModelID, icon, complete): the AUMID is a COM call and a host app's icon up to two
+    // 40 ms WM_GETICON round trips, too much for every refresh; a complete read is kept for META_TTL, an incomplete
+    // one (a starting app: its icon or app id is still missing) is asked again in a blink, META_EMPTY_TTL
+    pub(super) static META: RefCell<HashMap<usize, (u32, u64, String, HICON, bool)>> = RefCell::new(HashMap::new());
 }
 
 pub(crate) fn refresh_buttons() {
@@ -247,25 +248,34 @@ pub(super) fn primary_n() -> usize {
     PRIMARY_N.get().min(BTNS.with_borrow(|b| b.len()))
 }
 
+/// How long a stored reading stays good: a complete one the full TTL (the round trips are too dear for every
+/// refresh), an incomplete one only a blink — an app sets its icon and its app id shortly after the window
+/// shows, so the reading is asked again soon and the button's real icon follows instead of a generic picture.
+pub(super) fn meta_fresh(when: u64, now: u64, complete: bool) -> bool {
+    now.saturating_sub(when) < if complete { META_TTL } else { META_EMPTY_TTL }
+}
+
 pub(super) unsafe fn win_meta(w: HWND) -> (String, HICON) {
     let mut pid = 0u32;
     GetWindowThreadProcessId(w, &mut pid);
     let now = now_ms();
-    if let Some(v) = META.with_borrow(|m| m.get(&(w as usize)).filter(|e| e.0 == pid && now.saturating_sub(e.1) < META_TTL).map(|e| (e.2.clone(), e.3))) {
+    if let Some(v) = META.with_borrow(|m| m.get(&(w as usize)).filter(|e| e.0 == pid && meta_fresh(e.1, now, e.4)).map(|e| (e.2.clone(), e.3))) {
         return v;
     }
+    let exe = exe_of(w);
     let aumid = match win_aumid(w) {
         id if !id.is_empty() => id,
-        id if is_app_frame(&exe_of(w)) => store_frame_aumid(w, "").map_or(id, |s| s.to_lowercase()),
+        id if is_app_frame(&exe) => store_frame_aumid(w, "").map_or(id, |s| s.to_lowercase()),
         id => id,
     };
     let v = (aumid.clone(), win_icon(w, &aumid));
+    let complete = !v.1.is_null() && (!is_host(&exe) || !v.0.is_empty());
     META.with_borrow_mut(|m| {
         if m.len() > 512 {
             m.clear(); // closed windows never leave on their own
             mac::forget_icons();
         }
-        m.insert(w as usize, (pid, now, v.0.clone(), v.1));
+        m.insert(w as usize, (pid, now, v.0.clone(), v.1, complete));
     });
     v
 }
@@ -703,5 +713,26 @@ mod seen_tests {
         super::note_seen(&mut seen, &[3, 2, 1]);
         super::note_seen(&mut seen, &[1, 4, 3]); // 1 came to the front, 2 closed, 4 is new
         assert_eq!(seen, [1, 3, 4]);
+    }
+}
+
+#[cfg(test)]
+mod meta_tests {
+    #[test]
+    fn a_complete_reading_stays_good_for_the_full_ttl() {
+        assert!(super::meta_fresh(1000, 1000 + super::META_TTL - 1, true));
+        assert!(!super::meta_fresh(1000, 1000 + super::META_TTL, true)); // the very next read goes out again
+    }
+
+    #[test]
+    fn an_incomplete_reading_is_asked_again_in_a_blink() {
+        assert!(super::meta_fresh(1000, 1000 + super::META_EMPTY_TTL - 1, false));
+        assert!(!super::meta_fresh(1000, 1000 + super::META_EMPTY_TTL, false)); // the app has set its icon by now
+    }
+
+    #[test]
+    fn zero_age_is_fresh_whatever_the_reading() {
+        assert!(super::meta_fresh(5, 5, true));
+        assert!(super::meta_fresh(5, 5, false));
     }
 }

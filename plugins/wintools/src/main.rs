@@ -9,6 +9,7 @@ mod disks;
 mod events;
 mod gui;
 mod look_order;
+mod md;
 mod notepad;
 mod notify;
 mod player;
