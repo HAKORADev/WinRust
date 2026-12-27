@@ -243,8 +243,9 @@ inside a round tick.
   detached HEAD — the doc's `git checkout -B patch-2 origin/patch-2` is the only right way; also
   terminal output swallows `[m` (ANSI reset) so `try [minutes]` prints as `try inutes]` — the file
   is fine, do not "fix" it.** The adler2 trap came back on the restored CARGO_HOME: wipe
-  `registry/cache` + `registry/src`, `cargo fetch`, green. Queued next: L4 (one `WinRust\` folder),
-  L5/L6.
+  `registry/cache` + `registry/src`, `cargo fetch`, green. Pushed: `df01685` (code) + `067e71b`
+  (handoff), green run **52177940726** (2026-12-27 22:13 UTC); the release asset rebuilds on the
+  green tip. Queued next: L4 (one `WinRust\` folder), L5/L6.
 - Round 16 shipped: L3 — the force uninstall (`src/install/holders.rs`, `force_removal`): when a
   removal says done but the plugin's own check still sees files, the holders of the plugin's folder
   (processes whose exe path sits inside it — a renamed or relocated copy too) are logged and closed
