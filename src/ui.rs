@@ -128,6 +128,7 @@ const ID_BACK: usize = 10;
 const ID_RECOMMENDED: usize = 11;
 const ID_CUSTOM: usize = 12;
 const ID_TRY: usize = 13; // "try without installing" on the first page, nothing installed yet
+const ID_TRY_DUR: usize = 14; // the trial's duration chip next to it: one click cycles 10 min … 6 h
 const ID_UPD_PAGE: usize = 15; // first page: "Update" lists the installed components to update (#539)
 const ID_SHORTCUTS: usize = 16; // opens rust-shortcuts.exe when installed
 const ID_DEFAULT_APPS: usize = 17; // done page: opens Default apps for WinRust Notepad
@@ -231,9 +232,16 @@ fn shortcuts_box() -> Box4 {
     [X0 + 172.0, BTN_Y, X0 + 254.0, BTN_Y + BTN_H]
 }
 
-/// "Try for 15 minutes": where "Remove WinRust" is once something is installed, a bit wider.
+/// "Try without installing": where "Remove WinRust" is once something is installed. The duration chip
+/// sits right of it (`try_dur_box`), so the sentence stays short and the clock has its own click.
 fn try_box() -> Box4 {
-    [X0 - 4.0, BTN_Y, X0 + 330.0, BTN_Y + BTN_H]
+    [X0 - 4.0, BTN_Y, X0 + 240.0, BTN_Y + BTN_H]
+}
+
+/// The trial's duration chip ("15 minutes", "1 hour", …): one click takes the next preset, ten
+/// minutes up to six hours, wrapping around; the choice is remembered in the trial state file.
+fn try_dur_box() -> Box4 {
+    [X0 + 248.0, BTN_Y, X0 + 330.0, BTN_Y + BTN_H]
 }
 
 /// The choice cards of the first page, in MODE_CARDS order.
@@ -580,7 +588,13 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             ui.text(t!("Параметры WinRust заменяют системные (Win+I)", "WinRust Settings replaces the system one (Win+I)", ja: "WinRust の設定が Windows の設定を置き換えます (Win+I)", pt: "As Configurações do WinRust substituem as do Windows (Win+I)", zh: "WinRust 设置替换系统设置 (Win+I)", es: "La Configuración de WinRust sustituye a la de Windows (Win+I)", de: "WinRust-Einstellungen ersetzen die Windows-Einstellungen (Win+I)", fr: "Les Paramètres WinRust remplacent ceux de Windows (Win+I)", tr: "WinRust Ayarları, Windows ayarlarının yerini alır (Win+I)", tw: "WinRust 設定取代系統設定 (Win+I)", ko: "WinRust 설정이 Windows 설정을 대체합니다 (Win+I)", uk: "Параметри WinRust замінюють системні (Win+I)"), [X0 + 32.0, sb[1], X1, sb[3]], 12.5, 400, if own { TEXT } else { DIM }, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             note(&ui, "");
             if n_inst == 0 {
-                ui.text(t!("Попробовать 15 минут без установки", "Try for 15 minutes without installing", ja: "インストールせずに 15 分間試す", pt: "Testar por 15 minutos sem instalar", zh: "免安装试用 15 分钟", es: "Probar 15 minutos sin instalar", de: "15 Minuten ohne Installation testen", fr: "Essayer pendant 15 minutes sans installer", tr: "Yüklemeden 15 dakika dene", tw: "免安裝試用 15 分鐘", ko: "설치 없이 15분 동안 사용해 보기", uk: "Спробувати 15 хвилин без встановлення"), try_box(), 13.0, 600, if hot(ID_TRY) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                if trial_active() {
+                    // a trial is going: the same spot becomes its off switch, the chip hides
+                    ui.text(t!("Закончить пробный режим", "End trial", ja: "試用を終了", ko: "체험 종료", pt: "Terminar o teste", zh: "结束试用", es: "Terminar la prueba", de: "Testmodus beenden", fr: "Terminer l’essai", tr: "Denemeyi bitir", tw: "結束試用", uk: "Завершити пробний режим"), try_box(), 13.0, 600, if hot(ID_TRY) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                } else {
+                    ui.text(t!("Попробовать без установки", "Try without installing", ja: "インストールせずに試す", ko: "설치 없이 사용해 보기", pt: "Testar sem instalar", zh: "免安装试用", es: "Probar sin instalar", de: "Ohne Installation testen", fr: "Essayer sans installer", tr: "Yüklemeden dene", tw: "免安裝試用", uk: "Спробувати без встановлення"), try_box(), 13.0, 600, if hot(ID_TRY) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                    ui.text(&crate::install::trial_state::duration_label(trial_chosen()), try_dur_box(), 12.5, 600, if hot(ID_TRY_DUR) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                }
             }
             if n_inst > 0 {
                 let rb = rollback_box(w);
@@ -872,6 +886,9 @@ pub(crate) unsafe fn hit(hwnd: HWND, lp: isize) -> Option<usize> {
             if n_inst && winrust_common::shortcuts::tool_exe().is_some() && inside(shortcuts_box()) {
                 return Some(ID_SHORTCUTS);
             }
+            if !n_inst && !trial_active() && inside(try_dur_box()) {
+                return Some(ID_TRY_DUR);
+            }
             if !n_inst && inside(try_box()) {
                 return Some(ID_TRY);
             }
@@ -1102,11 +1119,22 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             repaint();
         }
         (0, ID_TRY) => {
-            // its own process: the trial outlives this window and always puts the taskbar back
-            match env::current_exe().and_then(|e| Command::new(e).arg("try").spawn()) {
-                Ok(_) => { ShowWindow(hwnd, SW_MINIMIZE); }
-                Err(e) => *MSG.lock().unwrap() = (tf!("Ошибка: {e}", "Error: {e}", ja: "エラー: {e}", pt: "Erro: {e}", zh: "错误：{e}", de: "Fehler: {e}", fr: "Erreur : {e}", tr: "Hata: {e}", tw: "錯誤：{e}", uk: "Помилка: {e}"), false),
+            // its own process: the trial outlives this window and always puts the taskbar back.
+            // While a trial runs the same button is its off switch: the trial process sees the flag
+            // within a second, and a dead trial process is finished here on the spot.
+            if trial_active() {
+                let (msg, ok) = trial_end_from_window();
+                *MSG.lock().unwrap() = (msg, ok);
+            } else {
+                match env::current_exe().and_then(|e| Command::new(e).arg("try").spawn()) {
+                    Ok(_) => { ShowWindow(hwnd, SW_MINIMIZE); }
+                    Err(e) => *MSG.lock().unwrap() = (tf!("Ошибка: {e}", "Error: {e}", ja: "エラー: {e}", pt: "Erro: {e}", zh: "错误：{e}", de: "Fehler: {e}", fr: "Erreur : {e}", tr: "Hata: {e}", tw: "錯誤：{e}", uk: "Помилка: {e}"), false),
+                }
             }
+            repaint();
+        }
+        (0, ID_TRY_DUR) => {
+            trial_cycle(); // the chip: one click, the next duration between 10 minutes and 6 hours
             repaint();
         }
         (0, ID_ROLLBACK) => ask(hwnd, Dialog {

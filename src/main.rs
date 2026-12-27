@@ -314,6 +314,23 @@ fn main() {
                 InvalidateRect(h as HWND, null(), 0);
             }
         });
+        // The trial's watcher (R17): every second it re-reads the state file, so a trial started from
+        // the command line still turns the try button into "End trial", and a trial whose process
+        // died — a closed installer, a crash, a reboot, a shutdown — is finished here with the
+        // removal step: the machine returns to how it was before the trial, nothing left behind.
+        thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            if trial_refresh() {
+                InvalidateRect(h as HWND, null(), 0);
+            }
+            if trial_interrupted() && !BUSY.load(Relaxed) {
+                match trial_recover() {
+                    Ok(msg) => *MSG.lock().unwrap() = (msg, true),
+                    Err(msg) => *MSG.lock().unwrap() = (msg, false),
+                }
+                InvalidateRect(h as HWND, null(), 0);
+            }
+        });
         DwmSetWindowAttribute(hwnd, 20, &1i32 as *const i32 as *const _, 4); // dark title bar
         DwmSetWindowAttribute(hwnd, 35, &ui::HEAD as *const u32 as *const _, 4); // caption colour = the header's (Win11; ignored on Win10)
         let mut m: MSG = zeroed();

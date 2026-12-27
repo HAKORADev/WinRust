@@ -12,6 +12,26 @@ every change of this patch is listed as it lands.
 
 ### plugin-launcher (the installer)
 
+- **The trial is a real thing now, not a box that blocks** (patch 2, R17): the old trial showed one
+  message box for the whole trial, took 1–120 minutes from the command line only, and if its process
+  died — a closed installer window's parent, a crash, a reboot, a shutdown — the bar kept running
+  from a folder nobody would clean up. Reworked end to end. The duration is **clicked in the
+  installer**: a chip next to "Try without installing" cycles ten minutes → fifteen → thirty → one,
+  two, four and **six hours**, wraps around, and the choice is remembered (`trial.state` in
+  %ProgramData%\plugin-launcher); `try N` on the command line takes the same 10–360 range. While a
+  trial runs, the installer's own button says **"End trial"** (a one-second watcher keeps it fresh
+  even for a trial started from the command line), and a topbar install, uninstall or rollback
+  finishes the trial quietly first, so installing during a trial is just the normal install — the
+  same config steps, the real bar, nothing fighting anything. The trial writes its state (start
+  time, length, owner process, payload folder) before the bar starts, so a closed installer, a
+  crash, a reboot and a shutdown all end in the same **removal step** on the next start: what runs
+  from the trial folder is ended, the taskbar is restored, the folder is removed, nothing is left
+  behind — the machine returns to how it was before the trial instead of glitching. When the time
+  is up the trial no longer kills anything from the dark: a **tray balloon plus a message box** asks
+  for one OK click and the removal happens then and there, nothing removed or broken that wasn't
+  asked for. Pinned by tests on the range, the preset cycle, the per-preset labels, the state
+  roundtrip, the tolerant reader and the full verdict matrix (running, deadline hit, end asked,
+  interrupted with the owner dead).
 - **A removal whose files are held names the holders, closes them and removes again** (patch 2, L3):
   the uninstall functions end the plugin's exe names they know, but a copy started from another
   folder, or a second exe of the same plugin, kept a file locked, and the honesty gate could only say
