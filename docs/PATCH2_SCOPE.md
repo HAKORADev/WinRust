@@ -248,8 +248,10 @@ inside a round tick.
   installs into WinRust too and its pinned task-XML tests moved with the path. Gates green: clippy
   windows-gnu all-targets `-D warnings` (two misses found and fixed: the missing `legacy_main` wrapper
   and a tf! with two placeholders but one argument — the real tf! checks every language template at
-  compile time), replica 10/10, zh-TW 0 errors. Queued next: L5 (auto-detect installed), L6 ("Tools"
-  rename); J4/J6-folder-half/J7-J9 still need the report's wording.
+  compile time), replica 10/10, zh-TW 0 errors. Pushed: `49b72ac` (code) + `f6b479c` (handoff),
+  green run **52189888698** (2026-12-28); the release asset rebuilds on the green tip. Queued next:
+  L5 (auto-detect installed), L6 ("Tools" rename); J4/J6-folder-half/J7-J9 still need the report's
+  wording.
 - Round 17 shipped (user request, one tick): the trial rework. The old trial blocked in one message
   box, took 1–120 minutes from the CLI only, and died messy — its process killed (crash, reboot,
   shutdown, closed installer) left the bar running from a payload folder nobody cleaned. Now: the
