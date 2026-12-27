@@ -182,7 +182,7 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
-- Round 12 shipped: H6 and the notepad batch Q1+Q2 in `9e5fbc6` — the bar's incomplete per-window
+- Round 12 shipped: H6 and the notepad batch Q1+Q2 in `f48bf63` — the bar's incomplete per-window
   meta readings (no icon yet, or a host window without its app id) re-probe in a blink instead of
   after the 4 s TTL, so a starting app's real icon follows its button (~1 s) instead of the generic
   picture (4 s+); the notepad asks "Open anyway" for bytes that refuse every decoding (read-only
@@ -190,11 +190,13 @@ inside a round tick.
   Markdown to RTF for the read-only rich-text window. The tracker's last report item H6 is closed;
   the test-report list is now fully worked off (J and L stay queued as their own waves, Q3 — the
   syntax highlighters — is verified NOT done and queued as its own project, see section Q).
-- **Push pending credentials**: this tick's recycle ate the token file again (`.secrets/gh_token`
-  is gone; `scripts/gh-cred.sh` survived). The commit is local; mirrors of the round's patch and
-  docs are in `upload/patch2-backup/`. When the user restores the token, push:
-  `git -c credential.helper='!sh /home/z/my-project/scripts/gh-cred.sh' push origin HEAD:refs/heads/patch-2`
-  then watch CI on the tip; the patch-2 release asset rebuilds on green.
+- Round 12 pushed: the user restored the token (`.secrets/gh_token`, mode 600) and the round
+  landed on the remote tip — `f48bf63` (code) + `45196f6` (handoff) — with green run
+  **52106527868**; the patch-2 release asset rebuilt itself on the green tip (37.4 MB at 12:20 UTC).
+  Recycle note: replaying the mirror patches with `git am` re-stamps the committer date, so the
+  hashes change on the way back (`9e5fbc6`→`f48bf63`, `a864276`→`45196f6`); the handoff now names
+  the remote hashes. The authenticated Actions API works through the token (the shared sandbox IP
+  burns the anonymous limit fast).
 - Round 11 shipped (tip `1c2cd33`, green run 52013399187): G2+G3/G4 (the system menu through
   `common/sysmenu.rs`) and H5 verified-done, plus the changelog record repair. Round 10 shipped
   five (tip `653499f`, green run 51966725501): G5+G7, G6, H3, H4 verified-done.
