@@ -368,7 +368,10 @@ pub(crate) fn svckill_install() -> Result<(), String> {
 }
 
 pub(crate) fn svckill_uninstall() -> Result<(), String> {
-    let Some(exe) = svckill_exe() else { return Ok(()) };
+    let Some(exe) = svckill_exe() else {
+        // without the undo tool the services stay off while the option reads as on: report it instead of a false "removed"
+        return Err(t!("debloat.exe не найден: вернуть службы нечем — сначала установите «Отключить лишнее», затем повторите удаление", "debloat.exe is missing: nothing can undo the services — install 'Turn off the junk' first, then remove this again", ja: "debloat.exe が見つかりません: サービスを元に戻せません — まず「不要な機能をオフ」をインストールしてから、もう一度削除してください", pt: "debloat.exe não encontrado: nada pode desfazer os serviços — primeiro instale 'Desativar o lixo' e remova novamente", zh: "找不到 debloat.exe：无法还原服务——请先安装「关闭多余功能」，然后再重新卸载", es: "falta debloat.exe: nada puede deshacer los servicios — instala primero 'Turn off the junk' y quítalo de nuevo", de: "debloat.exe fehlt: nichts kann die Dienste zurücksetzen — zuerst 'Turn off the junk' installieren, dann erneut entfernen", fr: "debloat.exe est absent : rien ne peut rétablir les services — installez d'abord « Turn off the junk », puis supprimez à nouveau", tr: "debloat.exe yok: hizmetleri geri getirecek bir şey yok — önce 'Turn off the junk' kurun, sonra kaldırmayı yineleyin", tw: "找不到 debloat.exe：無法還原服務——請先安裝「關閉多余功能」，然後再解除安裝一次", uk: "debloat.exe відсутній: повернути служби нічим — спочатку встановіть «Вимкнути зайве», потім повторіть видалення").to_string());
+    };
     out(&exe.display().to_string(), &["--undo", "services"]).map(|_| ()) // on failure the undo file stays, so it can be repeated
 }
 

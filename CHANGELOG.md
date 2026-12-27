@@ -12,6 +12,14 @@ every change of this patch is listed as it lands.
 
 ### plugin-launcher (the installer)
 
+- **An uninstall that left the plugin behind is an error now, not a success** (patch 2, L2): the
+  uninstall functions swallow a locked file — a running program or an antivirus holds it, the folder
+  stays for a retry — and the uninstaller still said "removed", so the row silently came back at the
+  next start. After every uninstall (a single one, the "remove everything" rollback and the automatic
+  rollback of a failed install) the plugin's own check is asked again: if its files are still on the
+  disk the removal is reported as unfinished, naming the holder and the remedy (close the program or
+  reboot and remove again). The services debloater does the same when its undo tool is gone instead
+  of reporting a removal that could not undo anything. Pinned by a test on the gate's message.
 - **The wizard's accent is Rust's own orange** (patch 2, L7): the installer wizard, the updater
   dialog and the update notifications drew their accent in lime green; they all take it from one
   constant, which now carries the Rust Foundation's brand orange `#D34516` (rustfoundation.org/
