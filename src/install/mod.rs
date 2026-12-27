@@ -3,6 +3,7 @@
 use crate::*;
 mod explorer;
 mod gone;
+mod holders;
 mod journal;
 mod put;
 mod search;
@@ -12,7 +13,7 @@ mod tools;
 mod topbar;
 mod trial;
 mod wintools_links;
-pub(crate) use {explorer::*, gone::*, journal::*, put::*, search::*, session::*, taskmgr::*, tools::*, topbar::*, trial::*};
+pub(crate) use {explorer::*, gone::*, holders::*, journal::*, put::*, search::*, session::*, taskmgr::*, tools::*, topbar::*, trial::*};
 
 pub(crate) fn out(prog: &str, args: &[&str]) -> Result<String, String> {
     // reg.exe: HKCU means the signed-in user's, not the elevated account's (see session.rs)
@@ -148,7 +149,7 @@ pub(crate) fn install_plugin(i: usize) -> Result<String, String> {
             return Err(e);
         }
         let rollback = match uninst() {
-            Ok(()) => match confirm_gone((p.installed)()) {
+            Ok(()) => match force_removal(i) {
                 Ok(()) => t!("автоматический откат завершён", "automatic rollback completed", ja: "自動ロールバックが完了しました", pt: "reversão automática concluída", zh: "自动回滚已完成", es: "reversión automática completada", de: "automatisches Zurücksetzen abgeschlossen", fr: "la restauration automatique est terminée", tr: "otomatik geri yüklersin diye halletik", tw: "自動復原已完成", uk: "автоматичний відкат завершено").to_string(),
                 Err(g) => tf!("ошибка автоматического отката: {g}", "automatic rollback failed: {g}", ja: "自動ロールバックに失敗しました: {g}", pt: "a reversão automática falhou: {g}", zh: "自动回滚失败：{g}", es: "falló la reversión automática: {g}", de: "automatisches Zurücksetzen fehlgeschlagen: {g}", fr: "échec de la restauration automatique : {g}", tr: "otomatik yüklersin diye yapacaktık hata aldık: {g}", tw: "自動復原失敗：{g}", uk: "помилка автоматичного відкату: {g}"),
             },
@@ -170,13 +171,79 @@ pub(crate) fn uninstall_plugin(i: usize) -> Result<String, String> {
     WARN.lock().unwrap().clear();
     init_soft();
     uninst().inspect_err(|e| log(&tf!("{}: ОШИБКА удаления {e}", "{}: uninstall ERROR {e}", ja: "{}: アンインストール エラー {e}", pt: "{}: ERRO ao desinstalar {e}", zh: "{}：卸载错误 {e}", es: "{}: ERROR al desinstalar {e}", de: "{}: FEHLER bei der Deinstallation {e}", fr: "{} : ERREUR de désinstallation {e}", tr: "{}: kaldırma HATASI {e}", tw: "{}：解除安裝錯誤 {e}", uk: "{}: ПОМИЛКА видалення {e}", p.name)))?;
-    // an uninstall function can swallow a locked file (its folder stays for a retry) — never call that "removed"
-    confirm_gone(!(p.installed)()).inspect_err(|e| log(&tf!("{}: ОШИБКА удаления {e}", "{}: uninstall ERROR {e}", ja: "{}: アンインストール エラー {e}", pt: "{}: ERRO ao desinstalar {e}", zh: "{}：卸载错误 {e}", es: "{}: ERROR al desinstalar {e}", de: "{}: FEHLER bei der Deinstallation {e}", fr: "{} : ERREUR de désinstallation {e}", tr: "{}: kaldırma HATASI {e}", tw: "{}：解除安裝錯誤 {e}", uk: "{}: ПОМИЛКА видалення {e}", p.name)))?;
+    // an uninstall function can swallow a locked file (its folder stays for a retry) — never call that "removed";
+    // when files remain, the holders are named and closed and the removal runs once more (force_removal)
+    force_removal(i).inspect_err(|e| log(&tf!("{}: ОШИБКА удаления {e}", "{}: uninstall ERROR {e}", ja: "{}: アンインストール エラー {e}", pt: "{}: ERRO ao desinstalar {e}", zh: "{}：卸载错误 {e}", es: "{}: ERROR al desinstalar {e}", de: "{}: FEHLER bei der Deinstallation {e}", fr: "{} : ERREUR de désinstallation {e}", tr: "{}: kaldırma HATASI {e}", tw: "{}：解除安裝錯誤 {e}", uk: "{}: ПОМИЛКА видалення {e}", p.name)))?;
     updater_sync();
     let w = WARN.lock().unwrap().clone();
     log(&format!("{}: {} {}", p.name, t!("удалён", "removed", ja: "削除済み", pt: "removido", zh: "已移除", es: "quitado", de: "entfernt", fr: "supprimé", tr: "kaldırıldı", tw: "已移除", uk: "видалено"), w.join(" | ")));
     let note = if w.is_empty() { String::new() } else { tf!(" Предупреждений: {} (см. %ProgramData%\\plugin-launcher\\install.log).", " Warnings: {} (see %ProgramData%\\plugin-launcher\\install.log).", ja: " 警告: {} 件 (%ProgramData%\\plugin-launcher\\install.log を参照)。", pt: " Avisos: {} (veja %ProgramData%\\plugin-launcher\\install.log).", zh: " 警告：{}（见 %ProgramData%\\plugin-launcher\\install.log）。", es: " Advertencias: {} (consulta %ProgramData%\\plugin-launcher\\install.log).", de: " Warnungen: {} (siehe %ProgramData%\\plugin-launcher\\install.log).", fr: " Avertissements : {} (voir %ProgramData%\\plugin-launcher\\install.log).", tr: " Uyarılar: {} (bkz. %ProgramData%\\plugin-launcher\\install.log).", tw: " 警告：{}（請參閱 %ProgramData%\\plugin-launcher\\install.log）。", uk: " Попереджень: {} (див. %ProgramData%\\plugin-launcher\\install.log).", w.len()) };
     Ok(tf!("{} удалён.{note}", "{} removed.{note}", ja: "{} を削除しました。{note}", pt: "{} removido.{note}", zh: "{} 已移除。{note}", es: "{} quitado.{note}", de: "{} entfernt.{note}", fr: "{} supprimé.{note}", tr: "{} kaldırıldı.{note}", tw: "{} 已移除。{note}", uk: "{} видалено.{note}", p.name))
+}
+
+/// The folder a plugin's files live in — the holder scan (`force_removal`) looks here. None for the
+/// plugins that are registry and service work with no folder of their own: rtaskmgr's rs-du sits next
+/// to taskmgr.exe in System32, and a folder scan there would name half of Windows.
+pub(crate) fn plugin_dir(name: &str) -> Option<PathBuf> {
+    match name {
+        "rust-search" => Some(prog_dir()),
+        "topbar" => Some(bar_dir()),
+        "wiztree" => Some(wz_dir()),
+        "photoview" => Some(pv_dir()),
+        "rust-settings" => Some(st_dir()),
+        "rust-shortcuts" => Some(ks_dir()),
+        "rust-explorer-app" => Some(files_dir()),
+        "wintools" => Some(wt_dir()),
+        "debloat" => Some(db_dir()),
+        "purge" => Some(pu_dir()),
+        _ => None,
+    }
+}
+
+/// The running processes that run from `dir`: the removal's own taskkill knows the plugin's exe
+/// names, these are the copies started from another folder or ended under a different name. What
+/// cannot be opened (SYSTEM, another user's session) is skipped — the honesty gate still says what
+/// stayed.
+pub(crate) fn holders_of(dir: &Path) -> Vec<Holder> {
+    winrust_common::proc::list().into_iter().filter_map(|(pid, name)| {
+        winrust_common::proc::exe_path(pid).filter(|p| runs_from(p, &dir.to_string_lossy())).map(|_| Holder { pid, name })
+    }).collect()
+}
+
+/// Ends the killable holders. Nothing is returned: the plugin's own check decides what actually freed.
+pub(crate) fn force_close(h: &[Holder]) {
+    let me = std::process::id();
+    let ours: Vec<&Holder> = h.iter().filter(|x| killable(x, me)).collect();
+    for x in &ours {
+        winrust_common::proc::kill(x.pid);
+    }
+    if !ours.is_empty() {
+        thread::sleep(std::time::Duration::from_millis(500)); // TerminateProcess returns before the handles close
+    }
+}
+
+/// L3: the removal ran and said done, the plugin's own check still says installed — its files are
+/// held. Name the holders of the plugin's folder, close the ones that are ours to close (they run
+/// the plugin's own files; the system set and the uninstaller itself are never ended), ask the
+/// removal to run once more — the uninstalls are repeatable by design, the gate's own remedy is
+/// "close it and remove again" — and let the honesty gate decide. Whoever still holds the files
+/// afterwards is named in the error.
+pub(crate) fn force_removal(i: usize) -> Result<(), String> {
+    let p = &PLUGINS[i];
+    if !(p.installed)() {
+        return Ok(()); // the removal succeeded: nothing to force
+    }
+    let first = confirm_gone(false).unwrap_err();
+    let Some(dir) = plugin_dir(p.name) else { return Err(first) }; // no folder, no holders to scan
+    let holders = holders_of(&dir);
+    if !holders.iter().any(|x| killable(x, std::process::id())) {
+        return Err(first); // an antivirus or a service: nothing ours to end, the plain gate text stands
+    }
+    log(&tf!("{}: файлы заняты {}", "{}: files are held by {}", ja: "{}: ファイルは {} が使用中です", pt: "{}: arquivos em uso por {}", zh: "{}：文件被 {} 占用", es: "{}: archivos en uso por {}", de: "{}: Dateien werden verwendet von {}", fr: "{} : fichiers utilisés par : {}", tr: "{}: dosyaları kullananlar {}", tw: "{}：檔案被 {} 占用", uk: "{}: файли утримують {}", p.name, holder_line(&holders)));
+    force_close(&holders);
+    let Some((_, uninst)) = p.actions else { return Err(first) };
+    uninst()?;
+    confirm_gone(!(p.installed)()).map_err(|again| still_held(again, &holders_of(&dir)))
 }
 
 /// Something of the plugin is still there although its main exe is gone (an antivirus took it): it must stay removable.
@@ -201,10 +268,10 @@ pub(crate) fn rollback() -> Result<String, String> {
     WARN.lock().unwrap().clear();
     init_soft();
     // reverse install order: rust-explorer (which switched Explorer off) goes before topbar, else the session is left with no panel and no shell
-    let errs: Vec<String> = PLUGINS.iter().rev().filter(|p| (p.installed)() || leftovers(p.name)).filter_map(|p| {
+    let errs: Vec<String> = PLUGINS.iter().enumerate().rev().filter(|&(_, p)| (p.installed)() || leftovers(p.name)).filter_map(|(i, p)| {
         let a = p.actions?;
         match a.1() {
-            Ok(()) => confirm_gone((p.installed)()).err().map(|e| format!("{}: {e}", p.name)),
+            Ok(()) => force_removal(i).err().map(|e| format!("{}: {e}", p.name)),
             Err(e) => Some(format!("{}: {e}", p.name)),
         }
     }).collect();

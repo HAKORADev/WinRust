@@ -12,6 +12,17 @@ every change of this patch is listed as it lands.
 
 ### plugin-launcher (the installer)
 
+- **A removal whose files are held names the holders, closes them and removes again** (patch 2, L3):
+  the uninstall functions end the plugin's exe names they know, but a copy started from another
+  folder, or a second exe of the same plugin, kept a file locked, and the honesty gate could only say
+  "a running program or an antivirus". After a removal that left files behind, the uninstaller now
+  scans the plugin's folder for running processes started from it (exe path inside the folder, so a
+  renamed or relocated copy is caught too), logs them, ends them — never the system processes and
+  never the uninstaller itself — and asks the removal to run once more, which the uninstalls are
+  built for ("close it and remove again" is the gate's own remedy). The honesty gate decides
+  afterwards; whoever still holds the files is named in the error. The registry-only plugins
+  (rtaskmgr sits next to taskmgr.exe in System32, svckill has no folder) keep the plain gate. Pinned
+  by tests on the folder rule, the kill guard and the message.
 - **An uninstall that left the plugin behind is an error now, not a success** (patch 2, L2): the
   uninstall functions swallow a locked file — a running program or an antivirus holds it, the folder
   stays for a retry — and the uninstaller still said "removed", so the row silently came back at the
