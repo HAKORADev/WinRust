@@ -944,6 +944,28 @@ pub(crate) unsafe fn finished(hwnd: HWND) {
     InvalidateRect(hwnd, null(), 0);
 }
 
+/// Whether the progress page has something animated on screen (L1): the sweep runs only while the job has no
+/// known place in the steps — "remove everything", or the phase before the steps exist (the restore point).
+pub(crate) fn sweep_running(all: bool, steps: &[(usize, bool)], job: usize) -> bool {
+    all || steps.iter().all(|&(i, _)| i != job)
+}
+
+#[cfg(test)]
+mod progress_tests {
+    #[test]
+    fn the_timer_only_ticks_while_the_sweep_runs() {
+        use super::sweep_running;
+        // the restore-point phase: no steps carry the job yet — the sweep moves
+        assert!(sweep_running(false, &[], 7));
+        assert!(sweep_running(false, &[(0, true), (1, true)], 7));
+        // a counted job sits in its place: the bar is a static fill, the timer must idle
+        assert!(!sweep_running(false, &[(0, true), (1, true)], 0));
+        assert!(!sweep_running(false, &[(0, true), (1, false)], 1));
+        // "remove everything" sweeps no matter what the steps say
+        assert!(sweep_running(true, &[(0, false)], 0));
+    }
+}
+
 /// The custom page's job: removes what was unticked, installs what was ticked, nothing else. A failed step does not
 /// stop the others; the failures are listed at the end. `h` = window to repaint between steps.
 pub(crate) fn apply(h: isize) -> Result<String, String> {
@@ -1419,7 +1441,12 @@ pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         WM_LANG_DONE => lang_changed(hwnd, wp != 0),
         WM_DONE => finished(hwnd),
         WM_TIMER if wp == 1 => {
-            InvalidateRect(hwnd, null(), 0); // the progress page's animation
+            // only the indeterminate sweep animates (L1): the timer used to repaint the whole window 25 times
+            // a second for the whole job, a core's worth of GDI+ while nothing on screen moved. While the bar
+            // counts steps, nothing animates — those repaint when a step ends (apply's repaint between steps).
+            if sweep_running(REMOVING_ALL.get(), &STEPS.lock().unwrap(), JOB.load(Relaxed)) {
+                InvalidateRect(hwnd, null(), 0);
+            }
         }
         WM_CLOSE if BUSY.load(Relaxed) => {} // closing mid-install would leave the system half-changed
         WM_DESTROY => {

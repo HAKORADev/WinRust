@@ -10,6 +10,24 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### plugin-launcher (the installer)
+
+- **The wizard's accent is Rust's own orange** (patch 2, L7): the installer wizard, the updater
+  dialog and the update notifications drew their accent in lime green; they all take it from one
+  constant, which now carries the Rust Foundation's brand orange `#D34516` (rustfoundation.org/
+  brand-guide). The dark wizard's accent line, primary buttons, ticks and progress read
+  Rust-branded now.
+- **The wizard no longer burns a core while it waits** (patch 2, L1): the progress page's 40 ms
+  timer repainted the whole window 25 times a second for the whole job — a core's worth of GDI+
+  while nothing on screen moved, because a counted bar is a static fill and only the indeterminate
+  sweep animates. The timer now ticks only while the sweep actually runs (pinned by a test on the
+  sweep rule); counted steps repaint when each step ends, as before.
+- Tracker hygiene: J5 "quick access editor" is verified done — the Quick access list is editable
+  end to end already: "Pin to Quick access" / "Unpin from Quick access" rows on folder menus, drag
+  a pin to reorder it in the left pane (#692), the order persisted to the Quick access file and
+  filled from Explorer's own pins the first time (#1109). A dedicated editor dialog would be new
+  work and needs the report's wording.
+
 ### rust-explorer (This PC)
 
 - **A drive's big picture follows the tile** (patch 2, J3): drive rows sat out the thumbnail

@@ -46,12 +46,14 @@ use windows_sys::Win32::{
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
-const BG: u32 = rgb(32, 32, 32); // a dark setup wizard: charcoal page, near-black header, one lime accent
+const BG: u32 = rgb(32, 32, 32); // a dark setup wizard: charcoal page, near-black header, one rust-orange accent
 const PANEL: u32 = rgb(40, 40, 40);
 const BORDER: u32 = rgb(62, 62, 62);
 const TEXT: u32 = rgb(240, 240, 240);
 const DIM: u32 = rgb(160, 160, 160);
-const ACCENT: u32 = rgb(118, 185, 0);
+// the Rust Foundation's brand orange (https://rustfoundation.org/brand-guide: Rust Orange, #D34516) — the
+// wizard, the updater dialog and the notifications all take their accent from here (L7)
+const ACCENT: u32 = rgb(211, 69, 22);
 const GOOD: u32 = winrust_common::style::GOOD;
 const BAD: u32 = winrust_common::style::BAD;
 const WM_DONE: u32 = WM_APP + 1;
