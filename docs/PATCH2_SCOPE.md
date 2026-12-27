@@ -138,7 +138,11 @@ against the big one — blank cells at medium/large; drives now join the pipelin
 own icon as the fallback, network drives stay out so a dead share cannot stall a worker, and
 titles wrap to two lines like the other tiles), J4 disks-side-by-side view (recon note: every
 physical disk already has its own graph entry on the Performance page; an all-graphs-at-once
-layout would be new — needs the report's wording), J5 quick access editor, J6 dynamic
+layout would be new — needs the report's wording), J5 quick access editor — **done, verified**
+(round 14: the Quick access list is editable end to end already — pin/unpin rows on folder menus,
+drag a pin to reorder it in the left pane since #692, the order persisted and filled from
+Explorer's own pins (#1109); a dedicated editor dialog would be new work needing the report's
+wording), J6 dynamic
 "Disk usage"/"Folder usage" — **done, drive half** (round 13: the This PC grid's drive tiles draw
 the capacity bar and its "free of total" line, shared with the nav pane's bar; the "Folder usage"
 half needs the report's wording — This PC lists drives only), J7 RustDesk row toggle, J8
@@ -171,9 +175,14 @@ entry point are fixed-size dialogs by design; rs-wallpaper is a child host, fine
 
 ## O. Installer / uninstaller
 
-L1 installer idles at 10–100% of a core, L2 uninstall false success, L3 force uninstall with
-process detection, L4 one `WinRust\` folder, L5 auto-detect installed, L6 "Tools" rename,
-L7 Rust-colored branding — queued. L8 done (see D4).
+L1 installer idles at 10–100% of a core — **done** (round 14: the progress page's 40 ms timer
+repainted the whole window 25 times a second for the whole job while only the indeterminate sweep
+animates; the timer now ticks only when the sweep runs, counted steps repaint when each step ends),
+L2 uninstall false success, L3 force uninstall with process detection, L4 one `WinRust\` folder,
+L5 auto-detect installed, L6 "Tools" rename, L7 Rust-colored branding — **done** (round 14: the
+launcher's single accent constant now carries the Rust Foundation's brand orange `#D34516`
+(rustfoundation.org/brand-guide); the wizard, the updater dialog and the notifications share it),
+L8 done (see D4).
 
 ## P. Deferred by design
 
@@ -190,6 +199,13 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
+- Round 14 shipped: L1 (the wizard's progress timer repaints only while the sweep runs — the idle
+  core burn is gone, pinned by a test on the sweep rule), L7 (the launcher's accent is the Rust
+  Foundation's brand orange #D34516) and J5 verified-done. L2-L6 stay queued (installer waves).
+  Gate knowledge: the ROOT package clippys in the sandbox now — payload dummies from `payload.txt`
+  (tiny files, gitignored under `/payload/*.exe`) before any root build, then
+  `cargo clippy -p plugin-launcher --target x86_64-pc-windows-gnu -j 1` — no OOM (the launcher
+  leans on windows-sys, unlike topbar's `windows`). The registry trap fires on every fresh clone.
 - Round 13 shipped: J3, the drive half of J6, and E5 verified-done in `0ddd98e` — This PC's drive
   rows join the thumbnail pipeline (big pictures in the medium/large views, the drive's own icon as
   the fallback, network drives kept out, two-line titles) and the grid's drive tiles draw the
