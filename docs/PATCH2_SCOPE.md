@@ -50,7 +50,7 @@ of this patch or a following one), **deferred** (waiting on something outside th
 | E2 | Update frequency: refresh now, freeze, 0.25/0.5/1/2 s — in every page's "…" menu | done |
 | E3 | Compressed memory next to "In use" (from `Memory\Compressed Bytes`) | done |
 | E4 | Phantom RAM slots dropped (impossible totals trimmed against installed memory) | done |
-| E5 | The monitor's own CPU/disk appetite | queued |
+| E5 | The monitor's own CPU/disk appetite | done, verified (round 13 — the monitor lists itself with its real CPU and disk numbers like every row, pinned by the model's own-process tests since #476) |
 
 Beyond the report, also landed: WinRust process names (version descriptions), "Select cores…"
 affinity pop-up, hover recomputed from the pointer after refresh, "(WinRust)" window/tray titles,
@@ -129,12 +129,20 @@ I1 folder rows keep their folder icon, I2 `D:Folder` joins to `D:\Folder`, I3 `c
 `powershell:` prefixes. Also landed: the first-Win+R dead-press fix (foreground, WM_ACTIVATE
 guard, worker-threaded recent-file probes).
 
-## J. Explorer misc — queued
+## J. Explorer misc — partially done
 
 J1 This PC ghost shortcut (icon audit only; the dead symptoms were the user's file-infector
-virus), J2 icon at the very top, J3 medium/large icon sizes show no drive icons, J4
-disks-side-by-side view, J5 quick access editor, J6 dynamic "Disk usage"/"Folder usage",
-J7 RustDesk row toggle, J8 clipboard persistence/sync, J9 VBS shortcut desync.
+virus), J2 icon at the very top, J3 medium/large icon sizes show no drive icons — **done**
+(round 13: drive rows sat out the thumbnail pipeline and their image was a small-list index read
+against the big one — blank cells at medium/large; drives now join the pipeline with the drive's
+own icon as the fallback, network drives stay out so a dead share cannot stall a worker, and
+titles wrap to two lines like the other tiles), J4 disks-side-by-side view (recon note: every
+physical disk already has its own graph entry on the Performance page; an all-graphs-at-once
+layout would be new — needs the report's wording), J5 quick access editor, J6 dynamic
+"Disk usage"/"Folder usage" — **done, drive half** (round 13: the This PC grid's drive tiles draw
+the capacity bar and its "free of total" line, shared with the nav pane's bar; the "Folder usage"
+half needs the report's wording — This PC lists drives only), J7 RustDesk row toggle, J8
+clipboard persistence/sync, J9 VBS shortcut desync.
 
 Landed beyond the report: the extract menu's two rows, folder windows carry their name + the
 mark, a device that goes away empties the view, "Hide empty optical drives", the 3-dots menu,
@@ -182,6 +190,13 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
+- Round 13 shipped: J3, the drive half of J6, and E5 verified-done in `0ddd98e` — This PC's drive
+  rows join the thumbnail pipeline (big pictures in the medium/large views, the drive's own icon as
+  the fallback, network drives kept out, two-line titles) and the grid's drive tiles draw the
+  capacity bar with its dynamic "free of total" line, shared with the nav pane's bar. J4/J7/J8/J9
+  stay queued with recon notes (their surfaces need the report's wording); Q3 (syntax highlighters)
+  stays its own project. Next tick: the J leftovers need the tester's report text to go further —
+  otherwise pick from the queued waves with clear surfaces (L7 branding, J5 quick access editor).
 - Round 12 shipped: H6 and the notepad batch Q1+Q2 in `f48bf63` — the bar's incomplete per-window
   meta readings (no icon yet, or a host window without its app id) re-probe in a blink instead of
   after the 4 s TTL, so a starting app's real icon follows its button (~1 s) instead of the generic
