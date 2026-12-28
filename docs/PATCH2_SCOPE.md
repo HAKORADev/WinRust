@@ -199,7 +199,21 @@ places, and rs.exe copies itself into WinRust too with the same file-precision u
 wiztree #410 guard stands — `Program Files\wiztree` may be the real WizTree's home, only our
 marked exe is ever taken out of it; `layout.rs` is the pure half, `[[test]]` install-layout, 5
 tests, host replica `scripts/verify_replica_r18.sh`, holders' `runs_as` 5 more),
-L5 auto-detect installed, L6 "Tools" rename, L7 Rust-colored branding — **done** (round 14: the
+L5 auto-detect installed — **done, verified** (round 19: the installer detects the installed state
+  end to end — the first page counts the components and now names the installed version
+  (`version.txt`, else the Installed-apps entry when the marker is gone), the custom page starts
+  ticked with exactly what is installed, "Recommended" adapts or hands to "Choose yourself" when
+  nothing is left to add, "Remove WinRust" appears only when something is installed, the Update
+  page offers only the stale components (#539, #1411), an installer older than the installed
+  release offers nothing (#836), and since round 18 a not-yet-consolidated install is seen in its
+  old folder; if the report meant a specific missing surface, the wording will name it),
+L6 "Tools" rename — **blocked on the report's wording** (round 19 recon: the Speed → "Tinkers"
+  rename the report asked for landed in patch 1 (`8d0df1c` — the task manager's page is named
+  Tinkers in every language, model.rs `Page::Boost`, the tips reference it); what "Tools" should
+  rename now is not clear from the one-line tracker entry — the candidates: the task manager's
+  Tinkers page, the installer's "Notepad, Calculator & co." row, or a misquote of the landed
+  Tinkers rename),
+L7 Rust-colored branding — **done** (round 14: the
 launcher's single accent constant now carries the Rust Foundation's brand orange `#D34516`
 (rustfoundation.org/brand-guide); the wizard, the updater dialog and the notifications share it),
 L8 done (see D4). R17 trial rework — **done** (round 17, user request: the trial is clicked
@@ -228,6 +242,16 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
+- Round 19 shipped: L5 verified + the installed version surfaced (the first page's subtitle says
+  "N components installed (v0.8.8)" — `winrust_common::install::installed_version()`, version.txt
+  first, the ARP DisplayVersion fallback), and L6 is **blocked on the report's wording**: the
+  Speed → Tinkers rename already landed in patch 1 (`8d0df1c`), so "Tools" must mean something
+  else — the recon's candidates are in the tracker's O section. With L4/L5 closed and L6 blocked,
+  the installer wave (L) is fully worked off except the blocked item. The actionable queue is now
+  empty: J4/J6-folder-half/J7-J9 and L6 need the tester's report wording; Q3 (syntax highlighters)
+  and K (WinRTerminal) stay their own projects; C4 and M1(p3) are deferred by design. Gates green:
+  clippy windows-gnu all-targets `-D warnings`, zh-TW 0 errors (the new subtitle tf! carries all
+  twelve languages the page uses, ko included).
 - Round 18 shipped: L4 — one `WinRust\` folder. Every plugin installs into the launcher's own
   `Program Files\WinRust` folder (the journal's home) instead of a per-plugin folder. Migration is
   conservative on purpose: a plugin keeps running from its old folder until its next install (its
