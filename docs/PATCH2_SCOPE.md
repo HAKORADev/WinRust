@@ -145,8 +145,13 @@ Explorer's own pins (#1109); a dedicated editor dialog would be new work needing
 wording), J6 dynamic
 "Disk usage"/"Folder usage" — **done, drive half** (round 13: the This PC grid's drive tiles draw
 the capacity bar and its "free of total" line, shared with the nav pane's bar; the "Folder usage"
-half needs the report's wording — This PC lists drives only), J7 RustDesk row toggle, J8
-clipboard persistence/sync, J9 VBS shortcut desync.
+half needs the report's wording — This PC lists drives only), J7 RustDesk row toggle, J9 VBS shortcut desync — J8 clipboard persistence/sync — **done,
+verified** (round 20: both halves landed in patch 1 part 4, `8d0df1c` — the Win+V panel merges
+Windows' own clipboard history on open (`import_system_history`, WinRT `GetHistoryItemsAsync`,
+deduped against what is already there, texts only), and its pinned texts persist to a file
+(`persist`/`load_pins`) so they survive a restart; live copies flow in through the normal read
+path). J7 and J9 still need the report's wording ("VBS" in the suite is the Tinkers memory-integrity
+switch, whose honest state detection already landed, so J9's ask must be about something else).
 
 Landed beyond the report: the extract menu's two rows, folder windows carry their name + the
 mark, a device that goes away empties the view, "Hide empty optical drives", the 3-dots menu,
@@ -238,10 +243,24 @@ inside a round tick.
 |---|-----|-------|
 | Q1 | A file that is not text opened to a bare "not a text file" note and a blank tab; add "Open anyway" that forces the bytes as text | done (round 12 — the ask dialog offers "Open anyway"; the forced view is read-only: BOM branches lossy, the rest the ANSI code page, NULs as ␀; `decode_force` pinned by tests) |
 | Q2 | An option to render/view Markdown files in their normal look | done (round 12 — View → "Rendered view" (Ctrl+M) on `.md`/`.markdown`/`.mdown`/`.mkd`/`.mdwn` tabs renders the tab's own text through `md.rs` (Markdown → RTF, pure ASCII) into the read-only rich-text window; 12 tests pin the writer) |
-| Q3 | The coding-language parsers/highlighters ("not sure if done or not") | **not done** — verified this round: nothing syntax-aware exists anywhere in the suite (the only "parser" is calc.rs's own expression parser). The notepad is a plain RichEdit. This is a project of its own (per-language tokenizers, theme integration), queued for its own wave, never crammed into a round tick. |
+| Q3 | The coding-language parsers/highlighters ("not sure if done or not") | **wave 1 done** (round 20 — the project starts): the notepad's View menu gains "Syntax colors" — the tab's text goes through the new pure tokenizer (`highlight.rs`) into the read-only rich-text window, colored from the user's own theme (keywords = lightened accent, strings/numbers fixed hues pulled toward the text colour, comments dim), so dark, light and overridden palettes all read. Wave 1: Rust, C, C++, C#, Java, Python, JS, TS, JSON, TOML, YAML, XML, HTML, CSS by extension. The guarantee is nothing shows wrongly: the token slices rebuild the source exactly (pinned), missed keywords stay plain, unterminated strings/comments color to their end, Rust raw strings count their `#`s, lifetimes do not pair across quotes, C `#` directives color whole, Python triples span lines, XML tag names + attribute values, CSS hex numbers. 13 tests; host replica `scripts/verify_replica_r20.sh`. Later waves: more languages, the editor pane itself, the theme picker. |
 
 ## Handoff notes for the next tick
 
+- Round 20 shipped: Q3 wave 1 (the highlighter project starts) + J8 verified done. The notepad's
+  View menu gains "Syntax colors" (id 20, no accelerator yet): the tab's extension picks a language
+  (`lang_of`), the text goes through `highlight.rs`'s tokenizer (pure std — the host replica compiles
+  it with bare rustc, the `crate::md::esc` import swapped for a copy) into `read_only_view`'s RTF
+  path, colors derived from `theme::pal()` at render time (Palette { bg, text, dim, accent } are
+  COLORREFs; token colors are `style::mix`-style lerps, reimplemented locally to keep the module
+  std-only). Wave 1 = 14 languages (Rust, C-family x4, Python, JS, TS, JSON, TOML, YAML, XML, HTML,
+  CSS). Invariants to keep in wave 2: tokens rebuild the source exactly; a token's slice boundaries
+  never overlap (the XML scan tracks the last pushed position); strings/comments that never close
+  color to their end; the RTF stays pure ASCII via md::esc. 13 tests on the module; CI runs them
+  with the crate. J8's two halves were verified in patch 1's `8d0df1c`. Sandbox event this tick: the
+  recycle ate the clone's `.git` (re-cloned at the green tip, payload dummies recreated via
+  `scripts/payload_dummies.sh`) and the toolchain's cargo component (reinstalled, see below).
+  Gates: replica 13/13, zh-TW 0 errors; clippy windows-gnu runs after the toolchain reinstall.
 - Round 19 shipped: L5 verified + the installed version surfaced (the first page's subtitle says
   "N components installed (v0.8.8)" — `winrust_common::install::installed_version()`, version.txt
   first, the ARP DisplayVersion fallback), and L6 is **blocked on the report's wording**: the
