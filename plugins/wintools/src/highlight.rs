@@ -1,15 +1,16 @@
-//! Syntax colors for notepad's read-only view (Q3, wave 1). A small tokenizer per language family —
+//! Syntax colors for notepad's read-only view (Q3). A small tokenizer per language family —
 //! the C family (C, C++, C#, Java), Rust, Python, JavaScript/TypeScript, JSON, TOML, YAML, XML/HTML,
-//! CSS — whose one guarantee is that **no text is ever dropped or rearranged**: the token slices
-//! always concatenate back to the source, so the view shows the file exactly as it is, only colored.
-//! The colors are derived from the user's own theme palette at render time (the suite has a dark and
-//! a light style plus user overrides, so nothing here is hardcoded to one background). The output is
-//! pure-ASCII RTF for the same window the Markdown rendered view uses; a keyword the tables miss
-//! stays plain-colored — a highlighter must never show a file wrongly, only less colorfully.
+//! CSS, and since wave 2 also Go, PHP, Ruby, Lua, SQL, Kotlin, Swift, Shell, PowerShell, INI,
+//! Makefile and Diff — whose one guarantee is that **no text is ever dropped or rearranged**: the
+//! token slices always concatenate back to the source, so the view shows the file exactly as it is,
+//! only colored. The colors are derived from the user's own theme palette at render time (the suite
+//! has a dark and a light style plus user overrides, so nothing here is hardcoded to one background).
+//! The output is pure-ASCII RTF for the same window the Markdown rendered view uses; a keyword the
+//! tables miss stays plain-colored — a highlighter must never show a file wrongly, only less colorfully.
 
 use crate::md::esc;
 
-/// The languages wave 1 knows, by file extension (`lang_of`).
+/// The languages the tokenizer knows, by file extension (`lang_of`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
     Rust,
@@ -26,6 +27,18 @@ pub enum Lang {
     Xml,
     Html,
     Css,
+    Go,
+    Php,
+    Ruby,
+    Lua,
+    Sql,
+    Kotlin,
+    Swift,
+    Shell,
+    PowerShell,
+    Ini,
+    Makefile,
+    Diff,
 }
 
 /// The theme palette the colors are derived from (COLORREFs, 0x00BBGGRR).
@@ -46,13 +59,18 @@ pub enum Class {
     Number,
 }
 
-/// The language of a file path, by its extension (case-blind).
+/// The language of a file path, by its extension (case-blind); a bare name counts too —
+/// "Makefile" is its own extension.
 pub fn lang_of(path: &str) -> Option<Lang> {
-    if !path.contains('.') {
-        return None; // a bare name ("Makefile") has no extension to go by
+    let base = path.rsplit(['/', '\\']).next().unwrap_or(path).to_ascii_lowercase();
+    if matches!(base.as_str(), "makefile" | "gnumakefile") {
+        return Some(Lang::Makefile);
     }
-    let ext = path.rsplit('.').next()?.to_ascii_lowercase();
-    Some(match ext.as_str() {
+    let ext = base.rsplit('.').next()?;
+    if ext == base {
+        return None; // a bare name ("readme") has no extension to go by
+    }
+    Some(match ext {
         "rs" => Lang::Rust,
         "c" | "h" => Lang::C,
         "cpp" | "hpp" | "cc" | "cxx" | "hxx" => Lang::Cpp,
@@ -67,6 +85,18 @@ pub fn lang_of(path: &str) -> Option<Lang> {
         "xml" | "svg" | "xaml" => Lang::Xml,
         "html" | "htm" => Lang::Html,
         "css" => Lang::Css,
+        "go" => Lang::Go,
+        "php" => Lang::Php,
+        "rb" | "rbw" => Lang::Ruby,
+        "lua" => Lang::Lua,
+        "sql" => Lang::Sql,
+        "kt" | "kts" => Lang::Kotlin,
+        "swift" => Lang::Swift,
+        "sh" | "bash" | "zsh" => Lang::Shell,
+        "ps1" | "psm1" | "psd1" => Lang::PowerShell,
+        "ini" | "cfg" | "conf" => Lang::Ini,
+        "mk" | "mak" | "makefile" | "gnumakefile" => Lang::Makefile,
+        "diff" | "patch" => Lang::Diff,
         _ => return None,
     })
 }
@@ -147,6 +177,9 @@ fn rgb(c: u32) -> (u32, u32, u32) {
 pub fn tokens(lang: Lang, src: &str) -> Vec<(Class, &str)> {
     match lang {
         Lang::Xml | Lang::Html => xml(src),
+        Lang::Ini => ini(src),
+        Lang::Makefile => makefile(src),
+        Lang::Diff => patch(src),
         _ => code(lang, src),
     }
 }
@@ -154,25 +187,37 @@ pub fn tokens(lang: Lang, src: &str) -> Vec<(Class, &str)> {
 /// Per-language tokenizer facts.
 struct Grammar {
     keywords: &'static [&'static str],
-    line_comment: Option<&'static str>,
+    line_comment: &'static [&'static str], // several markers where the language allows two (PHP: // and #)
     block_comment: Option<(&'static str, &'static str)>,
     char_literal: bool,  // ' opens a character literal (and, for Rust, a lifetime decides it)
     raw_string: bool,    // r"..." / b"..." / br#"..."# (Rust)
     preproc: bool,       // a # directive opens a line (the C family)
-    triple: bool,        // """ and ''' strings span lines (Python)
+    triple: bool,        // """ and ''' strings span lines (Python, Kotlin, Swift)
+    backtick: bool,      // `...` raw strings span lines with no escapes (Go)
+    long_bracket: bool,  // [[ ... ]] long strings (Lua)
+    kw_ci: bool,         // keywords match case-insensitively (SQL)
 }
 
 fn grammar(lang: Lang) -> Grammar {
     match lang {
-        Lang::Rust => Grammar { keywords: RUST, line_comment: Some("//"), block_comment: Some(("/*", "*/")), char_literal: true, raw_string: true, preproc: false, triple: false },
-        Lang::C | Lang::Cpp | Lang::CSharp | Lang::Java => Grammar { keywords: C_FAMILY, line_comment: Some("//"), block_comment: Some(("/*", "*/")), char_literal: true, raw_string: false, preproc: true, triple: false },
-        Lang::Python => Grammar { keywords: PYTHON, line_comment: Some("#"), block_comment: None, char_literal: true, raw_string: false, preproc: false, triple: true },
-        Lang::Js | Lang::Ts => Grammar { keywords: JS, line_comment: Some("//"), block_comment: Some(("/*", "*/")), char_literal: true, raw_string: false, preproc: false, triple: false },
-        Lang::Json => Grammar { keywords: JSON, line_comment: None, block_comment: None, char_literal: false, raw_string: false, preproc: false, triple: false },
-        Lang::Toml => Grammar { keywords: TOML, line_comment: Some("#"), block_comment: None, char_literal: true, raw_string: false, preproc: false, triple: false },
-        Lang::Yaml => Grammar { keywords: YAML, line_comment: Some("#"), block_comment: None, char_literal: true, raw_string: false, preproc: false, triple: false },
-        Lang::Css => Grammar { keywords: CSS, line_comment: None, block_comment: Some(("/*", "*/")), char_literal: true, raw_string: false, preproc: false, triple: false },
-        Lang::Xml | Lang::Html => unreachable!("xml and html take their own tokenizer"),
+        Lang::Rust => Grammar { keywords: RUST, line_comment: &["//"], block_comment: Some(("/*", "*/")), char_literal: true, raw_string: true, preproc: false, triple: false, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::C | Lang::Cpp | Lang::CSharp | Lang::Java => Grammar { keywords: C_FAMILY, line_comment: &["//"], block_comment: Some(("/*", "*/")), char_literal: true, raw_string: false, preproc: true, triple: false, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::Python => Grammar { keywords: PYTHON, line_comment: &["#"], block_comment: None, char_literal: true, raw_string: false, preproc: false, triple: true, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::Js | Lang::Ts => Grammar { keywords: JS, line_comment: &["//"], block_comment: Some(("/*", "*/")), char_literal: true, raw_string: false, preproc: false, triple: false, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::Json => Grammar { keywords: JSON, line_comment: &[], block_comment: None, char_literal: false, raw_string: false, preproc: false, triple: false, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::Toml => Grammar { keywords: TOML, line_comment: &["#"], block_comment: None, char_literal: true, raw_string: false, preproc: false, triple: false, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::Yaml => Grammar { keywords: YAML, line_comment: &["#"], block_comment: None, char_literal: true, raw_string: false, preproc: false, triple: false, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::Css => Grammar { keywords: CSS, line_comment: &[], block_comment: Some(("/*", "*/")), char_literal: true, raw_string: false, preproc: false, triple: false, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::Go => Grammar { keywords: GO, line_comment: &["//"], block_comment: Some(("/*", "*/")), char_literal: true, raw_string: false, preproc: false, triple: false, backtick: true, long_bracket: false, kw_ci: false },
+        Lang::Php => Grammar { keywords: PHP, line_comment: &["//", "#"], block_comment: Some(("/*", "*/")), char_literal: true, raw_string: false, preproc: false, triple: false, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::Ruby => Grammar { keywords: RUBY, line_comment: &["#"], block_comment: None, char_literal: true, raw_string: false, preproc: false, triple: false, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::Lua => Grammar { keywords: LUA, line_comment: &["--"], block_comment: Some(("--[[", "]]")), char_literal: true, raw_string: false, preproc: false, triple: false, backtick: false, long_bracket: true, kw_ci: false },
+        Lang::Sql => Grammar { keywords: SQL, line_comment: &["--"], block_comment: Some(("/*", "*/")), char_literal: true, raw_string: false, preproc: false, triple: false, backtick: false, long_bracket: false, kw_ci: true },
+        Lang::Kotlin => Grammar { keywords: KOTLIN, line_comment: &["//"], block_comment: Some(("/*", "*/")), char_literal: true, raw_string: false, preproc: false, triple: true, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::Swift => Grammar { keywords: SWIFT, line_comment: &["//"], block_comment: Some(("/*", "*/")), char_literal: true, raw_string: false, preproc: false, triple: true, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::Shell => Grammar { keywords: SHELL, line_comment: &["#"], block_comment: None, char_literal: true, raw_string: false, preproc: false, triple: false, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::PowerShell => Grammar { keywords: POWERSHELL, line_comment: &["#"], block_comment: Some(("<#", "#>")), char_literal: true, raw_string: false, preproc: false, triple: false, backtick: false, long_bracket: false, kw_ci: false },
+        Lang::Xml | Lang::Html | Lang::Ini | Lang::Makefile | Lang::Diff => unreachable!("xml, html, ini, makefile and diff take their own tokenizer"),
     }
 }
 
@@ -189,15 +234,8 @@ fn code(lang: Lang, src: &str) -> Vec<(Class, &str)> {
     while i < b.len() {
         let from = i;
         let c = b[i];
-        // a comment opens before anything else can
-        if let Some(lc) = g.line_comment {
-            if src[i..].starts_with(lc) {
-                let end = line_end(src, i);
-                push(&mut out, src, from, end, Class::Comment);
-                i = end;
-                continue;
-            }
-        }
+        // a comment opens before anything else can; the block form first, because Lua's
+        // `--[[` shares its `--` with the line comment marker and must win the match
         if let Some((open, close)) = g.block_comment {
             if src[i..].starts_with(open) {
                 let end = src[i + open.len()..].find(close).map_or(b.len(), |k| i + open.len() + k + close.len());
@@ -205,6 +243,12 @@ fn code(lang: Lang, src: &str) -> Vec<(Class, &str)> {
                 i = end;
                 continue;
             }
+        }
+        if g.line_comment.iter().any(|lc| src[i..].starts_with(*lc)) {
+            let end = line_end(src, i);
+            push(&mut out, src, from, end, Class::Comment);
+            i = end;
+            continue;
         }
         // a preprocessor directive opens a line (the C family): '#' with only whitespace before it
         if g.preproc && c == b'#' && src[..i].chars().next_back().is_none_or(|p| matches!(p, '\n' | '\r' | ' ' | '\t')) {
@@ -229,6 +273,20 @@ fn code(lang: Lang, src: &str) -> Vec<(Class, &str)> {
             i = end;
             continue;
         }
+        // Go's backtick raw strings span lines and know no escapes
+        if g.backtick && c == b'`' {
+            let end = src[i + 1..].find('`').map_or(b.len(), |k| i + 1 + k + 1);
+            push(&mut out, src, from, end, Class::String);
+            i = end;
+            continue;
+        }
+        // Lua's [[ ... ]] long strings span lines too
+        if g.long_bracket && src[i..].starts_with("[[") {
+            let end = src[i + 2..].find("]]").map_or(b.len(), |k| i + 2 + k + 2);
+            push(&mut out, src, from, end, Class::String);
+            i = end;
+            continue;
+        }
         // an identifier (or a number)
         if is_word_start(c) {
             let j = ident_end(b, i);
@@ -246,7 +304,9 @@ fn code(lang: Lang, src: &str) -> Vec<(Class, &str)> {
                     continue;
                 }
             }
-            let class = if g.keywords.contains(&word) { Class::Keyword } else { Class::Plain };
+            // SQL reads its keywords in any case; everywhere else the spelling decides
+            let hit = g.keywords.iter().any(|k| if g.kw_ci { k.eq_ignore_ascii_case(word) } else { *k == word });
+            let class = if hit { Class::Keyword } else { Class::Plain };
             push(&mut out, src, from, j, class);
             i = j;
             continue;
@@ -421,6 +481,78 @@ fn xml(src: &str) -> Vec<(Class, &str)> {
     out
 }
 
+/// INI: `;` and `#` comment a whole line, a `[section]` header and the key before `=` stand out,
+/// the value stays plain. Line-based, so every line's pieces cover it and nothing is dropped.
+fn ini(src: &str) -> Vec<(Class, &str)> {
+    let mut out: Vec<(Class, &str)> = Vec::new();
+    for line in src.split_inclusive('\n') {
+        let first = line.trim_start().chars().next();
+        if matches!(first, Some(';') | Some('#')) {
+            out.push((Class::Comment, line));
+        } else if first == Some('[') {
+            match line.find(']') {
+                Some(k) => {
+                    out.push((Class::Keyword, &line[..k + 1]));
+                    out.push((Class::Plain, &line[k + 1..]));
+                }
+                None => out.push((Class::Keyword, line)),
+            }
+        } else if let Some(eq) = line.find('=') {
+            let key = line[..eq].trim_end();
+            out.push((Class::Keyword, key));
+            out.push((Class::Plain, &line[key.len()..]));
+        } else {
+            out.push((Class::Plain, line));
+        }
+    }
+    out
+}
+
+/// Makefile: `#` comments, a recipe line (it starts with a tab) runs shell and stays plain, and the
+/// name before the first `=` (a variable) or `:` (a target) stands out.
+fn makefile(src: &str) -> Vec<(Class, &str)> {
+    let mut out: Vec<(Class, &str)> = Vec::new();
+    for line in src.split_inclusive('\n') {
+        if line.starts_with('\t') {
+            out.push((Class::Plain, line)); // a recipe line: make runs it as shell, nothing to color
+        } else if line.trim_start().starts_with('#') {
+            out.push((Class::Comment, line));
+        } else if let Some(at) = line.find(['=', ':']) {
+            let name = line[..at].trim_end();
+            out.push((Class::Keyword, name));
+            out.push((Class::Plain, &line[name.len()..]));
+        } else {
+            out.push((Class::Plain, line));
+        }
+    }
+    out
+}
+
+/// A unified patch: `+` lines were added, `-` lines removed, `@@` hunk headers, `diff`/`index`
+/// commits file headers to the keyword color, everything else (context, file headers) plain.
+/// A change line's own text can start with `-` or `+` too, so the doubled form reads as a header —
+/// the same ambiguity every diff viewer has, and it only ever costs color, never text.
+fn patch(src: &str) -> Vec<(Class, &str)> {
+    let mut out: Vec<(Class, &str)> = Vec::new();
+    for line in src.split_inclusive('\n') {
+        let class = if line.starts_with("@@") {
+            Class::Number
+        } else if line.starts_with("diff ") || line.starts_with("index ") || line.starts_with("new file") || line.starts_with("deleted file") {
+            Class::Keyword
+        } else if line.starts_with("++") || line.starts_with("--") {
+            Class::Plain // the file headers (`+++ b/x`, `--- a/x`), not changes
+        } else if line.starts_with('+') {
+            Class::String
+        } else if line.starts_with('-') {
+            Class::Keyword
+        } else {
+            Class::Plain
+        };
+        out.push((class, line));
+    }
+    out
+}
+
 const RUST: &[&str] = &[
     "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while",
 ];
@@ -445,6 +577,42 @@ const YAML: &[&str] = &["false", "no", "null", "off", "on", "true", "yes"];
 
 const CSS: &[&str] = &["important"];
 
+const GO: &[&str] = &[
+    "append", "break", "cap", "case", "chan", "close", "complex", "const", "continue", "copy", "default", "defer", "delete", "else", "fallthrough", "false", "for", "func", "go", "goto", "if", "iota", "imag", "import", "interface", "len", "make", "map", "new", "nil", "package", "panic", "print", "println", "range", "real", "recover", "return", "select", "struct", "switch", "true", "type", "var",
+];
+
+const PHP: &[&str] = &[
+    "abstract", "and", "array", "as", "break", "callable", "case", "catch", "class", "clone", "const", "continue", "declare", "default", "do", "echo", "else", "elseif", "empty", "enddeclare", "endfor", "endforeach", "endif", "endswitch", "endwhile", "enum", "extends", "final", "finally", "fn", "for", "foreach", "function", "global", "goto", "if", "implements", "include", "include_once", "instanceof", "insteadof", "interface", "isset", "list", "match", "namespace", "new", "or", "print", "private", "protected", "public", "readonly", "require", "require_once", "return", "static", "switch", "throw", "trait", "try", "unset", "use", "var", "while", "xor", "yield",
+];
+
+const RUBY: &[&str] = &[
+    "alias", "and", "begin", "break", "case", "class", "def", "do", "else", "elsif", "end", "ensure", "false", "for", "if", "in", "module", "next", "nil", "not", "or", "redo", "require", "require_relative", "rescue", "retry", "return", "self", "super", "then", "true", "undef", "unless", "until", "when", "while", "yield",
+];
+
+const LUA: &[&str] = &[
+    "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
+];
+
+const SQL: &[&str] = &[
+    "add", "all", "alter", "and", "as", "asc", "between", "by", "case", "check", "column", "constraint", "create", "cross", "default", "delete", "desc", "distinct", "drop", "else", "end", "exists", "foreign", "from", "full", "group", "having", "in", "index", "inner", "insert", "into", "is", "join", "key", "left", "like", "limit", "not", "null", "on", "or", "order", "outer", "primary", "references", "right", "select", "set", "table", "then", "truncate", "union", "unique", "update", "values", "view", "when", "where",
+];
+
+const KOTLIN: &[&str] = &[
+    "as", "break", "by", "catch", "class", "companion", "const", "constructor", "continue", "crossinline", "do", "else", "enum", "external", "false", "final", "finally", "for", "fun", "if", "import", "in", "infix", "init", "interface", "internal", "is", "lateinit", "null", "object", "open", "operator", "out", "override", "private", "protected", "public", "reified", "return", "sealed", "super", "suspend", "this", "throw", "true", "try", "typealias", "val", "var", "when", "where", "while",
+];
+
+const SWIFT: &[&str] = &[
+    "any", "as", "associatedtype", "break", "case", "catch", "class", "continue", "default", "defer", "deinit", "do", "else", "enum", "extension", "fallthrough", "false", "fileprivate", "for", "func", "guard", "if", "import", "in", "init", "inout", "internal", "is", "let", "nil", "open", "operator", "private", "protocol", "public", "repeat", "rethrows", "return", "self", "static", "struct", "subscript", "super", "switch", "throw", "throws", "true", "try", "typealias", "var", "where", "while",
+];
+
+const SHELL: &[&str] = &[
+    "break", "case", "continue", "do", "done", "echo", "elif", "else", "esac", "eval", "exec", "exit", "export", "fi", "for", "function", "if", "in", "local", "printf", "read", "readonly", "return", "set", "shift", "source", "then", "trap", "unset", "until", "while",
+];
+
+const POWERSHELL: &[&str] = &[
+    "begin", "break", "catch", "class", "continue", "do", "else", "elseif", "end", "exit", "finally", "for", "foreach", "function", "if", "in", "param", "process", "return", "switch", "throw", "trap", "try", "until", "while",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,8 +635,16 @@ mod tests {
             ("main.rs", Lang::Rust), ("a.b.C", Lang::C), ("x.CPP", Lang::Cpp), ("App.cs", Lang::CSharp), ("A.java", Lang::Java),
             ("run.py", Lang::Python), ("app.js", Lang::Js), ("app.mts", Lang::Ts), ("cfg.json", Lang::Json), ("Cargo.toml", Lang::Toml),
             ("ci.yml", Lang::Yaml), ("page.html", Lang::Html), ("site.CSS", Lang::Css), ("doc.svg", Lang::Xml),
+            ("main.go", Lang::Go), ("index.php", Lang::Php), ("app.rb", Lang::Ruby), ("init.lua", Lang::Lua), ("q.sql", Lang::Sql),
+            ("App.kt", Lang::Kotlin), ("M.swift", Lang::Swift), ("run.sh", Lang::Shell), ("run.bash", Lang::Shell),
+            ("job.ps1", Lang::PowerShell), ("boot.ini", Lang::Ini), ("app.cfg", Lang::Ini), ("lib.mk", Lang::Makefile),
+            ("c.diff", Lang::Diff), ("c.patch", Lang::Diff),
         ] {
             assert_eq!(lang_of(path), Some(want), "{path}");
+        }
+        // the bare name is its own extension: a makefile usually has none
+        for name in ["Makefile", "makefile", "GNUmakefile", "gnumakefile", "dir/Makefile"] {
+            assert_eq!(lang_of(name), Some(Lang::Makefile), "{name}");
         }
         assert_eq!(lang_of("readme"), None, "no extension, no guess");
         assert_eq!(lang_of("notes.txt"), None);
@@ -488,6 +664,18 @@ mod tests {
             (Lang::Xml, "<?xml version=\"1.0\"?><a><b/></a>"),
             (Lang::Css, "/* c */ body { color: #FF8800; margin: 0.5em } @media print { .a { color: red } }"),
             (Lang::Rust, "éx = \"ünïcode\"; // кириллица"),
+            (Lang::Go, "package main // note\nimport \"fmt\"\nfunc main() { s := `raw\nline`; /* b */ }"),
+            (Lang::Php, "<?php\n$x = \"a\\\"b\"; // c\n# hash\n/* b */ function f() {}"),
+            (Lang::Ruby, "def f(a)\n  s = \"x#{a}\" # note\nend"),
+            (Lang::Lua, "--[[ multi\nline ]] local s = [[ raw ]] -- tail"),
+            (Lang::Sql, "SELECT * FROM t WHERE a = 'x''y' -- c\n/* b */"),
+            (Lang::Kotlin, "fun main() { val s = \"\"\"\nraw\n\"\"\" } // c"),
+            (Lang::Swift, "let s = \"\"\"\nmulti\n\"\"\" // c\n/* b */"),
+            (Lang::Shell, "#!/bin/sh\nif [ -f \"$x\" ]; then # note\n  echo done\nfi"),
+            (Lang::PowerShell, "<# block\ncomment #> $x = \"s\" # tail"),
+            (Lang::Ini, "[sec]\nkey=value\n; note\n# also\nplain"),
+            (Lang::Makefile, "CC = gcc\nall: main.o\n\tgcc -o $@\n# note"),
+            (Lang::Diff, "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-old\n+new\n ctx"),
         ];
         for (lang, src) in samples {
             classes(lang, src);
@@ -556,6 +744,66 @@ mod tests {
     fn css_numbers_take_hex_colors() {
         assert_eq!(class_of(Lang::Css, "#FF8800", "color: #FF8800;"), Class::Number);
         assert_eq!(class_of(Lang::Css, "/* c */", "/* c */"), Class::Comment);
+    }
+
+    #[test]
+    fn wave_two_multiline_strings_and_comments_span_lines() {
+        let go = classes(Lang::Go, "s := `raw\nline`");
+        assert!(go.iter().any(|(c, s)| *c == Class::String && s.contains('\n')), "{go:?}");
+        let lua = classes(Lang::Lua, "--[[ multi\nline ]] s = [[ raw ]]");
+        assert!(lua.iter().any(|(c, s)| *c == Class::Comment && s.contains('\n')), "{lua:?}");
+        assert_eq!(class_of(Lang::Lua, "[[ raw ]]", "--[[ multi\nline ]] s = [[ raw ]]"), Class::String);
+        assert_eq!(class_of(Lang::Kotlin, "\"\"\"\nraw\n\"\"\"", "val s = \"\"\"\nraw\n\"\"\""), Class::String);
+        assert_eq!(class_of(Lang::Swift, "/* b */", "let s = 1 /* b */"), Class::Comment);
+    }
+
+    #[test]
+    fn sql_keywords_match_in_any_case() {
+        assert_eq!(class_of(Lang::Sql, "SELECT", "SELECT a FROM t"), Class::Keyword);
+        assert_eq!(class_of(Lang::Sql, "from", "SELECT a from t"), Class::Keyword);
+        assert_eq!(class_of(Lang::Sql, "t", "SELECT a FROM t"), Class::Plain, "an identifier stays plain");
+    }
+
+    #[test]
+    fn php_reads_both_comment_markers_and_powershell_blocks() {
+        assert_eq!(class_of(Lang::Php, "// c", "x; // c"), Class::Comment);
+        assert_eq!(class_of(Lang::Php, "# h", "x; # h"), Class::Comment);
+        assert_eq!(class_of(Lang::PowerShell, "<# b #>", "<# b #>"), Class::Comment);
+        assert_eq!(class_of(Lang::Shell, "fi", "if a; then\nfi"), Class::Keyword);
+        assert_eq!(class_of(Lang::Ruby, "def", "def f(a)"), Class::Keyword);
+    }
+
+    #[test]
+    fn ini_sections_keys_and_comments_classify() {
+        let src = "[sec]\nkey=value\n; note\n";
+        assert_eq!(class_of(Lang::Ini, "[sec]", src), Class::Keyword);
+        assert_eq!(class_of(Lang::Ini, "key", src), Class::Keyword);
+        let t = classes(Lang::Ini, src);
+        assert!(t.iter().any(|(c, s)| *c == Class::Comment && s.contains("note")), "{t:?}");
+        assert!(t.iter().any(|(c, s)| *c == Class::Plain && s.contains("value")), "{t:?}");
+    }
+
+    #[test]
+    fn a_makefile_names_its_variables_and_targets() {
+        let src = "CC = gcc\nall: main.o\n\tgcc -o $@\n# note\n";
+        assert_eq!(class_of(Lang::Makefile, "CC", src), Class::Keyword);
+        assert_eq!(class_of(Lang::Makefile, "all", src), Class::Keyword);
+        let t = classes(Lang::Makefile, src);
+        assert!(t.iter().any(|(c, s)| *c == Class::Plain && s.contains("gcc -o")), "{t:?}");
+        assert!(t.iter().any(|(c, s)| *c == Class::Comment && s.contains("note")), "{t:?}");
+    }
+
+    #[test]
+    fn a_patch_colors_its_changes() {
+        let src = "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-old\n+new\n ctx\n";
+        let t = classes(Lang::Diff, src);
+        let line = |head: &str| t.iter().find(|(_, s)| s.starts_with(head)).map(|(c, _)| *c).unwrap_or_else(|| panic!("no line starting {head:?}"));
+        assert_eq!(line("+new"), Class::String);
+        assert_eq!(line("-old"), Class::Keyword);
+        assert_eq!(line("@@"), Class::Number);
+        assert_eq!(line("diff --git"), Class::Keyword);
+        assert_eq!(line("--- a/x"), Class::Plain, "the file header is not a removal");
+        assert_eq!(line(" ctx"), Class::Plain);
     }
 
     #[test]

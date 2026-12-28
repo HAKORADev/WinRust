@@ -137,6 +137,26 @@ every change of this patch is listed as it lands.
 
 ### wintools (notepad: open anyway, rendered Markdown)
 
+- **Syntax colors for code, wave 2** (patch 2, Q3): the highlighter reads twenty-six languages now —
+  wave 2 adds Go, PHP, Ruby, Lua, SQL, Kotlin, Swift, Shell, PowerShell, INI, Makefile and Diff to
+  wave 1's fourteen, each with the same guarantees. Go's backtick raw strings span lines without
+  escapes, Lua's `--[[ ]]` block comments and `[[ ]]` long strings span lines (the block form is
+  matched before the `--` line comment that shares its prefix), SQL's keywords match in any case
+  (`select` and `SELECT` color alike), PHP reads both of its comment markers (`//` and `#`),
+  PowerShell's `<# #>` blocks span lines, Kotlin's and Swift's `"""` strings span lines, INI colors
+  its `[sections]`, keys and `;`/`#` comment lines, Makefile colors the variable and target names
+  before `=` or `:` and leaves the tab-run recipe lines (real shell) plain — and a makefile is
+  recognized by its bare name too, since "Makefile" has no extension — and a unified patch colors
+  its added (`+`) and removed (`-`) lines and `@@` hunk headers while the `+++`/`---` file headers
+  stay plain. The block-comment check now runs before the line-comment check everywhere, which only
+  moves a match that the old order got wrong. 6 more tests pin the new languages (19 total); the
+  host replica `scripts/verify_replica_r21.sh` runs them all.
+- **Go to line** (patch 2, Q3 wave 3): the Edit menu gains "Go to line…" (Ctrl+G). It asks for a
+  line number and puts the caret at that line's start, scrolled into view — 1-based, 0 counts as 1,
+  a number past the end lands on the last line, a non-number says "Type a line number". The mapping
+  from a 1-based ask to a 0-based line start is a pure function (`goto_target`) pinned by a test
+  that the host replica runs, so the CRLF endings the editor keeps and the overshoot rule are
+  pinned on Linux before CI runs the Windows suite.
 - **Syntax colors for code, wave 1** (patch 2, Q3 — the highlighter project starts): the View menu
   gains "Syntax colors" for code files — the tab's own text (unsaved edits included) goes through a
   new tokenizer (`highlight.rs`) into the same read-only rich-text window the Markdown view uses,

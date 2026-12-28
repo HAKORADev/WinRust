@@ -906,6 +906,45 @@ fn replace() {
     }
 }
 
+/// The caret offset of the asked line: 1-based (0 counts as 1), an overshoot lands on the last
+/// line, an empty tab lands at the top. The offset counts bytes from the tab's start; the caller
+/// turns it into the editor's own units. Pure, so the host replica runs its test.
+fn goto_target(src: &str, ask: u32) -> usize {
+    let want = ask.max(1).saturating_sub(1) as usize; // the 0-based line to land on
+    let mut seen = 0usize; // newlines passed
+    let mut at = 0usize; // where the current line starts
+    if want == 0 {
+        return 0;
+    }
+    for (i, c) in src.char_indices() {
+        if c == '\n' {
+            seen += 1;
+            if seen == want {
+                return i + 1;
+            }
+            at = i + 1;
+        }
+    }
+    at // the ask overshoots the line count: the last line's start
+}
+
+/// Ctrl+G: asks for a line number and puts the caret at that line's start, scrolled into view.
+fn goto_line() {
+    let Some(s) = prompt(main_h(), t!("Перейти к строке", "Go to line", tw: "前往行", uk: "Перейти до рядка"), "") else { return };
+    let Ok(n) = s.trim().parse::<u32>() else {
+        return info(main_h(), t!("Введите номер строки", "Type a line number", tw: "請輸入行號", uk: "Введіть номер рядка"));
+    };
+    let e = edit();
+    let full = text(e);
+    let at = goto_target(&full, n);
+    // the editor counts UTF-16 units, the offset counts bytes
+    let cp: usize = full[..at].chars().map(|c| c.len_utf16()).sum();
+    let cr = CHARRANGE { cpMin: cp as i32, cpMax: cp as i32 };
+    send(e, EM_EXSETSEL, 0, &cr as *const _ as isize);
+    send(e, EM_SCROLLCARET, 0, 0);
+    unsafe { SetFocus(e) };
+}
+
 fn choose_font() {
     let mut lf: LOGFONTW = FACE.with_borrow(|f| *f).unwrap_or_else(|| {
         let mut lf: LOGFONTW = unsafe { std::mem::zeroed() };
@@ -1047,6 +1086,7 @@ fn command(id: usize) {
             let title = tf!("Подсветка — {name}", "Syntax — {name}", tw: "語法 — {name}", uk: "Синтаксис — {name}");
             read_only_view(main_h(), &title, &rtf, true);
         }
+        21 => goto_line(),
         _ => {}
     }
 }
@@ -1059,7 +1099,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             unsafe { SetPropW(h, w("wr-strip").as_ptr(), 1 as HANDLE) };
             menu(h, &[
                 (t!("Файл", "File", tw: "檔案", uk: "Файл"), &[(1, t!("Новая вкладка\tCtrl+N", "New tab\tCtrl+N", tw: "新增索引標籤\tCtrl+N", uk: "Нова вкладка\tCtrl+N")), (2, t!("Открыть…\tCtrl+O", "Open…\tCtrl+O", tw: "開啟…\tCtrl+O", uk: "Відкрити…\tCtrl+O")), (3, t!("Сохранить\tCtrl+S", "Save\tCtrl+S", tw: "儲存\tCtrl+S", uk: "Зберегти\tCtrl+S")), (4, t!("Сохранить как…", "Save as…", tw: "另存新檔…", uk: "Зберегти як…")), (9, t!("Печать…\tCtrl+P", "Print…\tCtrl+P", tw: "列印…\tCtrl+P", uk: "Друк…\tCtrl+P")), (0, ""), (10, t!("Закрыть вкладку\tCtrl+W", "Close tab\tCtrl+W", tw: "關閉索引標籤\tCtrl+W", uk: "Закрити вкладку\tCtrl+W")), (5, t!("Выход", "Exit", tw: "結束", uk: "Вихід"))]),
-                (t!("Правка", "Edit", tw: "編輯", uk: "Редагування"), &[(11, t!("Отменить\tCtrl+Z", "Undo\tCtrl+Z", tw: "復原\tCtrl+Z", uk: "Скасувати\tCtrl+Z")), (12, t!("Повторить\tCtrl+Y", "Redo\tCtrl+Y", tw: "重做\tCtrl+Y", uk: "Повторити\tCtrl+Y")), (0, ""), (6, t!("Найти…\tCtrl+F", "Find…\tCtrl+F", tw: "尋找…\tCtrl+F", uk: "Знайти…\tCtrl+F")), (7, t!("Найти далее\tF3", "Find next\tF3", tw: "找下一個\tF3", uk: "Знайти далі\tF3")), (13, t!("Заменить…\tCtrl+H", "Replace…\tCtrl+H", tw: "取代…\tCtrl+H", uk: "Замінити…\tCtrl+H")), (8, t!("Выделить всё\tCtrl+A", "Select all\tCtrl+A", tw: "全選\tCtrl+A", uk: "Виділити все\tCtrl+A"))]),
+                (t!("Правка", "Edit", tw: "編輯", uk: "Редагування"), &[(11, t!("Отменить\tCtrl+Z", "Undo\tCtrl+Z", tw: "復原\tCtrl+Z", uk: "Скасувати\tCtrl+Z")), (12, t!("Повторить\tCtrl+Y", "Redo\tCtrl+Y", tw: "重做\tCtrl+Y", uk: "Повторити\tCtrl+Y")), (0, ""), (6, t!("Найти…\tCtrl+F", "Find…\tCtrl+F", tw: "尋找…\tCtrl+F", uk: "Знайти…\tCtrl+F")), (7, t!("Найти далее\tF3", "Find next\tF3", tw: "找下一個\tF3", uk: "Знайти далі\tF3")), (13, t!("Заменить…\tCtrl+H", "Replace…\tCtrl+H", tw: "取代…\tCtrl+H", uk: "Замінити…\tCtrl+H")), (21, t!("Перейти к строке…\tCtrl+G", "Go to line…\tCtrl+G", tw: "前往行…\tCtrl+G", uk: "Перейти до рядка…\tCtrl+G")), (8, t!("Выделить всё\tCtrl+A", "Select all\tCtrl+A", tw: "全選\tCtrl+A", uk: "Виділити все\tCtrl+A"))]),
                 (t!("Вид", "View", tw: "檢視", uk: "Вигляд"), &[(14, t!("Шрифт…", "Font…", tw: "字型…", uk: "Шрифт…")), (15, t!("Крупнее\tCtrl++", "Zoom in\tCtrl++", tw: "放大\tCtrl++", uk: "Збільшити\tCtrl++")), (16, t!("Мельче\tCtrl+-", "Zoom out\tCtrl+-", tw: "縮小\tCtrl+-", uk: "Зменшити\tCtrl+-")), (17, t!("Обычный размер\tCtrl+0", "Reset zoom\tCtrl+0", tw: "重設縮放\tCtrl+0", uk: "Звичайний розмір\tCtrl+0")), (0, ""), (19, t!("Показать Markdown\tCtrl+M", "Rendered view\tCtrl+M", tw: "顯示 Markdown\tCtrl+M", uk: "Показати Markdown\tCtrl+M")), (20, t!("Подсветка синтаксиса", "Syntax colors", tw: "語法顏色", uk: "Підсвітка синтаксису"))]),
             ]);
             // the menus open from buttons under the tabs, not from a bar above them
@@ -1216,7 +1256,7 @@ pub fn run(path: Option<PathBuf>) {
     let ctrl = |k: u16, id| (true, k, id);
     crate::gui::run(h, &[
         ctrl(b'N' as u16, 1), ctrl(b'O' as u16, 2), ctrl(b'S' as u16, 3), ctrl(b'F' as u16, 6), (false, VK_F3, 7), ctrl(b'A' as u16, 8), ctrl(b'P' as u16, 9),
-        ctrl(b'W' as u16, 10), ctrl(b'H' as u16, 13), ctrl(b'Y' as u16, 12), ctrl(VK_OEM_PLUS, 15), ctrl(VK_OEM_MINUS, 16), ctrl(b'0' as u16, 17), ctrl(VK_TAB, 18), ctrl(b'M' as u16, 19),
+        ctrl(b'W' as u16, 10), ctrl(b'H' as u16, 13), ctrl(b'Y' as u16, 12), ctrl(VK_OEM_PLUS, 15), ctrl(VK_OEM_MINUS, 16), ctrl(b'0' as u16, 17), ctrl(VK_TAB, 18), ctrl(b'M' as u16, 19), ctrl(b'G' as u16, 21),
     ]);
 }
 
@@ -1299,6 +1339,18 @@ mod tests {
         assert_eq!(replace_all("Да да дА!", "да", "нет"), ("нет нет нет!".to_string(), 3));
         assert_eq!(replace_all("aaa", "aa", "b"), ("ba".to_string(), 1));
         assert_eq!(replace_all("abc", "", "x"), ("abc".to_string(), 0));
+    }
+
+    #[test]
+    fn goto_line_maps_a_1_based_ask_to_a_0_based_line() {
+        let src = "one\ntwo\nthree";
+        assert_eq!(goto_target(src, 1), 0, "the first line starts at the top");
+        assert_eq!(goto_target(src, 2), 4, "the second line starts after the first newline");
+        assert_eq!(goto_target(src, 3), 8);
+        assert_eq!(goto_target(src, 9), 8, "an overshoot clamps to the last line");
+        assert_eq!(goto_target(src, 0), 0, "0 counts as 1");
+        assert_eq!(goto_target("", 4), 0, "an empty tab lands at the top");
+        assert_eq!(goto_target("a\r\nb\r\nc", 2), 3, "a CRLF line starts after the pair");
     }
 
     #[test]
