@@ -260,7 +260,10 @@ inside a round tick.
   with the crate. J8's two halves were verified in patch 1's `8d0df1c`. Sandbox event this tick: the
   recycle ate the clone's `.git` (re-cloned at the green tip, payload dummies recreated via
   `scripts/payload_dummies.sh`) and the toolchain's cargo component (reinstalled, see below).
-  Gates: replica 13/13, zh-TW 0 errors; clippy windows-gnu runs after the toolchain reinstall.
+  Gates: replica 13/13, zh-TW 0 errors; clippy windows-gnu `-D warnings` (after the toolchain
+  reinstall — the recycle also corrupted the pinned toolchain's cargo component and the registry
+  cache hit the adler2 trap again; both fixed per the standing recipes). Pushed: `c26422b` (code) +
+  `99310e6` (handoff), green run **52211457573**; the release asset rebuilds on the green tip.
 - Round 19 shipped: L5 verified + the installed version surfaced (the first page's subtitle says
   "N components installed (v0.8.8)" — `winrust_common::install::installed_version()`, version.txt
   first, the ARP DisplayVersion fallback), and L6 is **blocked on the report's wording**: the
