@@ -247,20 +247,20 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
-- **Round 21 status: code complete and gated locally, push PENDING — the sandbox recycle this tick
-  also ate `/home/z/my-project/.secrets/gh_token`, so nothing could be pushed.** What this tick
-  found on the remote: the previous session's round-21 push (`68c3df2`) contained only
-  `scripts/verify_replica_r21.sh` — the message promised Q3 waves 2+3 but the code itself never
-  landed (the session died mid-round). This tick rebuilt both waves on top of it: **wave 2** adds
-  12 languages (Go, PHP, Ruby, Lua, SQL, Kotlin, Swift, Shell, PowerShell, INI, Makefile, Diff) to
-  `highlight.rs` — 26 total, round-trip-exactness guarantee unchanged, 19 module tests green via
-  the replica; **wave 3** adds notepad "Go to line…" (Ctrl+G, command id 21, Edit menu, pure
-  `goto_target` + test, t! strings in ru/en/tw/uk). CHANGELOG carries both entries. The work sits
-  as a local commit on `patch-2` and as `upload/patch2-backup/round21-code.patch` +
-  `round21-handoff.patch`; **the next tick's first action, once the token is back at
-  `/home/z/my-project/.secrets/gh_token` (mode 600), is to push that commit (or re-apply the patch
-  after a fresh clone) and watch CI** — not to re-do the work. If CI is green, Q3 reads "waves 1-3
-  done" in the tracker above and the progress line becomes 71/75 = 94.7%.
+- Round 21 shipped: Q3 waves 2+3, pushed as `eab9e6e` (code) + `f7e4d4c` (handoff), green run
+  **52392643160** (2026-12-28); the release asset rebuilds on the green tip. The tick before the
+  push had found that the prior session's round-21 commit (`68c3df2`, its own run `52336371514`
+  also green) contained only `scripts/verify_replica_r21.sh` — the session died before the code
+  landed — so this tick rebuilt both waves on top of it: **wave 2** adds 12 languages (Go, PHP,
+  Ruby, Lua, SQL, Kotlin, Swift, Shell, PowerShell, INI, Makefile, Diff) to `highlight.rs` — 26
+  total, round-trip-exactness guarantee unchanged (19 module tests green via the replica); **wave
+  3** adds notepad "Go to line…" (Ctrl+G, command id 21, Edit menu, pure `goto_target` + test, t!
+  strings in ru/en/tw/uk). CHANGELOG carries both entries. Sandbox event this tick: the recycle
+  ate the clone, `scripts/` and `.toolchain/` (only `upload/`, `download/`, `skills/` survived) —
+  everything was rebuilt per the recovery recipe below; the push then found the token file back in
+  place and went through first try. Progress line after this round: **71/75 = 94.7%** (Q3 reads
+  "waves 1-3 done"; remaining: J4, J6 folder-half, J7, J9, L6 — all blocked on the tester report's
+  wording; C4 deferred by design).
 - Sandbox recovery recipe that worked this tick (the recycle took the clone, `.secrets/`,
   `scripts/` and `.toolchain/`; only `upload/`, `download/` and `skills/` survived): re-clone,
   `git checkout -B patch-2 origin/patch-2`, recreate `scripts/payload_dummies.sh` (dummy filename =
