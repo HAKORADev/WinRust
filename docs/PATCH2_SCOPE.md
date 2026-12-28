@@ -251,7 +251,8 @@ inside a round tick.
   empty: J4/J6-folder-half/J7-J9 and L6 need the tester's report wording; Q3 (syntax highlighters)
   and K (WinRTerminal) stay their own projects; C4 and M1(p3) are deferred by design. Gates green:
   clippy windows-gnu all-targets `-D warnings`, zh-TW 0 errors (the new subtitle tf! carries all
-  twelve languages the page uses, ko included).
+  twelve languages the page uses, ko included). Pushed: `f2ac515` (code) + `fbcee7d` (handoff),
+  green run **52192914440**; the release asset rebuilds on the green tip.
 - Round 18 shipped: L4 — one `WinRust\` folder. Every plugin installs into the launcher's own
   `Program Files\WinRust` folder (the journal's home) instead of a per-plugin folder. Migration is
   conservative on purpose: a plugin keeps running from its old folder until its next install (its
