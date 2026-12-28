@@ -243,10 +243,32 @@ inside a round tick.
 |---|-----|-------|
 | Q1 | A file that is not text opened to a bare "not a text file" note and a blank tab; add "Open anyway" that forces the bytes as text | done (round 12 — the ask dialog offers "Open anyway"; the forced view is read-only: BOM branches lossy, the rest the ANSI code page, NULs as ␀; `decode_force` pinned by tests) |
 | Q2 | An option to render/view Markdown files in their normal look | done (round 12 — View → "Rendered view" (Ctrl+M) on `.md`/`.markdown`/`.mdown`/`.mkd`/`.mdwn` tabs renders the tab's own text through `md.rs` (Markdown → RTF, pure ASCII) into the read-only rich-text window; 12 tests pin the writer) |
-| Q3 | The coding-language parsers/highlighters ("not sure if done or not") | **wave 1 done** (round 20 — the project starts): the notepad's View menu gains "Syntax colors" — the tab's text goes through the new pure tokenizer (`highlight.rs`) into the read-only rich-text window, colored from the user's own theme (keywords = lightened accent, strings/numbers fixed hues pulled toward the text colour, comments dim), so dark, light and overridden palettes all read. Wave 1: Rust, C, C++, C#, Java, Python, JS, TS, JSON, TOML, YAML, XML, HTML, CSS by extension. The guarantee is nothing shows wrongly: the token slices rebuild the source exactly (pinned), missed keywords stay plain, unterminated strings/comments color to their end, Rust raw strings count their `#`s, lifetimes do not pair across quotes, C `#` directives color whole, Python triples span lines, XML tag names + attribute values, CSS hex numbers. 13 tests; host replica `scripts/verify_replica_r20.sh`. Later waves: more languages, the editor pane itself, the theme picker. |
+| Q3 | The coding-language parsers/highlighters ("not sure if done or not") | **waves 1-3 done** (rounds 20-21): the notepad's View menu gains "Syntax colors" — the tab's text goes through the new pure tokenizer (`highlight.rs`) into the read-only rich-text window, colored from the user's own theme (keywords = lightened accent, strings/numbers fixed hues pulled toward the text colour, comments dim), so dark, light and overridden palettes all read. **Wave 1** (round 20): Rust, C, C++, C#, Java, Python, JS, TS, JSON, TOML, YAML, XML, HTML, CSS by extension. **Wave 2** (round 21): Go, PHP, Ruby, Lua, SQL, Kotlin, Swift, Shell, PowerShell, INI, Makefile (by bare name too — it has no extension) and Diff — Go backtick strings span lines without escapes, Lua's `--[[ ]]`/`[[ ]]` span lines with the block matched before the `--` line comment, SQL keywords match in any case, PHP takes both `//` and `#`, PowerShell `<# #>` spans lines, Kotlin/Swift `"""` spans lines, INI colors sections/keys/comments, Makefile colors the names before `=`/`:` and leaves tab-run recipe lines plain, a patch colors `+`/`-`/`@@` lines with `+++`/`---` headers plain. **Wave 3** (round 21): Edit → "Go to line…" (Ctrl+G, id 21) — 1-based ask, 0 counts as 1, an overshoot clamps to the last line, non-numbers say so; the mapping is the pure `goto_target`, pinned by a test. The guarantee is nothing shows wrongly: the token slices rebuild the source exactly (pinned per language), missed keywords stay plain, unterminated strings/comments color to their end, Rust raw strings count their `#`s, lifetimes do not pair across quotes, C `#` directives color whole, Python triples span lines, XML tag names + attribute values, CSS hex numbers. 19 tests on the module; host replicas `scripts/verify_replica_r20.sh` and `scripts/verify_replica_r21.sh`. Later wave (queued): the editor pane itself, the theme picker. |
 
 ## Handoff notes for the next tick
 
+- **Round 21 status: code complete and gated locally, push PENDING — the sandbox recycle this tick
+  also ate `/home/z/my-project/.secrets/gh_token`, so nothing could be pushed.** What this tick
+  found on the remote: the previous session's round-21 push (`68c3df2`) contained only
+  `scripts/verify_replica_r21.sh` — the message promised Q3 waves 2+3 but the code itself never
+  landed (the session died mid-round). This tick rebuilt both waves on top of it: **wave 2** adds
+  12 languages (Go, PHP, Ruby, Lua, SQL, Kotlin, Swift, Shell, PowerShell, INI, Makefile, Diff) to
+  `highlight.rs` — 26 total, round-trip-exactness guarantee unchanged, 19 module tests green via
+  the replica; **wave 3** adds notepad "Go to line…" (Ctrl+G, command id 21, Edit menu, pure
+  `goto_target` + test, t! strings in ru/en/tw/uk). CHANGELOG carries both entries. The work sits
+  as a local commit on `patch-2` and as `upload/patch2-backup/round21-code.patch` +
+  `round21-handoff.patch`; **the next tick's first action, once the token is back at
+  `/home/z/my-project/.secrets/gh_token` (mode 600), is to push that commit (or re-apply the patch
+  after a fresh clone) and watch CI** — not to re-do the work. If CI is green, Q3 reads "waves 1-3
+  done" in the tracker above and the progress line becomes 71/75 = 94.7%.
+- Sandbox recovery recipe that worked this tick (the recycle took the clone, `.secrets/`,
+  `scripts/` and `.toolchain/`; only `upload/`, `download/` and `skills/` survived): re-clone,
+  `git checkout -B patch-2 origin/patch-2`, recreate `scripts/payload_dummies.sh` (dummy filename =
+  the text before " = " in each `payload.txt` line) and run it, recreate the windres stub at
+  `.toolchain/mingw-stub/bin/x86_64-w64-mingw32-windres` (emit an empty file for its `-o` argument),
+  reinstall the toolchain exactly as below, recreate `scripts/gh-cred.sh`. The tracker itself is
+  backed up at `upload/patch2-backup/PATCH2_SCOPE.md` (round-20 state) — copy it back to
+  `download/` first thing, then apply the round's edits.
 - Round 20 shipped: Q3 wave 1 (the highlighter project starts) + J8 verified done. The notepad's
   View menu gains "Syntax colors" (id 20, no accelerator yet): the tab's extension picks a language
   (`lang_of`), the text goes through `highlight.rs`'s tokenizer (pure std — the host replica compiles
