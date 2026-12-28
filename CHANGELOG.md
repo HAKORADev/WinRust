@@ -12,6 +12,16 @@ every change of this patch is listed as it lands.
 
 ### plugin-launcher (the installer)
 
+- **The installer says what it detected, version included** (patch 2, L5): re-running the installer
+  on a machine with the suite already installed auto-detects the state everywhere — the first page
+  counts the installed components, the custom page starts with exactly those ticked, "Recommended"
+  says what it would still add (and hands over to "Choose yourself" when there is nothing left),
+  "Remove WinRust" appears only when something is installed, the Update page offers only the
+  components whose files differ from this installer (#539, #1411), an installer older than the
+  installed release offers nothing (#836), and since L4 even a not-yet-consolidated install is seen
+  in its old folder. What was never shown is WHICH version is installed: the first page's subtitle
+  now says "N components installed (v0.8.8)" — from the installed copy's `version.txt`, falling
+  back to the Installed-apps entry when the marker file is gone.
 - **One `WinRust\` folder in Program Files** (patch 2, L4): the suite used to scatter a dozen folders
   across Program Files — `rs-search`, `topbar`, `rtaskmgr`, `winrust-disk`, `photoview`,
   `rust-settings`, `rust-shortcuts`, `winrust-files`, `wintools`, `debloat`, `purge` — one per

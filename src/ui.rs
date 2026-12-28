@@ -538,6 +538,10 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         0 => {
             let sub = if n_inst == 0 {
                 t!("Выберите, как установить WinRust.", "Choose how to install WinRust.", ja: "WinRust のインストール方法を選んでください。", pt: "Escolha como instalar a WinRust.", zh: "请选择 WinRust 的安装方式。", es: "Elige cómo instalar WinRust.", de: "Wählen Sie, wie WinRust installiert werden soll.", fr: "Choisissez comment installer WinRust.", tr: "WinRust'u nasıl kuralım? Direksiyon sende.", tw: "請選擇 WinRust 的安裝方式。", ko: "WinRust 설치 방법을 선택하세요.", uk: "Виберіть, як установити WinRust.").to_string()
+            } else if let Some(v) = winrust_common::install::installed_version() {
+                // L5: the installer says what it detected — the suite and its version (version.txt, or the
+                // Installed-apps entry when the marker file is gone)
+                tf!("Установлено компонентов: {} ({}). Выберите, что сделать.", "{} components installed ({}). Choose what to do.", ja: "インストール済みのコンポーネント: {} 個 ({})。操作を選んでください。", pt: "{} componentes instalados ({}). Escolha o que fazer.", zh: "已安装 {} 个组件（{}）。请选择要执行的操作。", es: "{} componentes instalados ({}). Elige qué hacer.", de: "{} Komponenten installiert ({}). Wählen Sie, was Sie tun möchten.", fr: "{} composants installés ({}). Choisissez l’action à effectuer.", tr: "{} bileşen yüklü ({}). Şimdi ne yapalım?", tw: "已安裝 {} 個元件（{}）。請選擇要執行的動作。", ko: "설치된 구성 요소: {}개 ({}). 작업을 선택하세요.", uk: "Установлено компонентів: {} ({}). Виберіть, що робити.", n_inst, v)
             } else {
                 tf!("Установлено компонентов: {}. Выберите, что сделать.", "{} components installed. Choose what to do.", ja: "インストール済みのコンポーネント: {} 個。操作を選んでください。", pt: "{} componentes instalados. Escolha o que fazer.", zh: "已安装 {} 个组件。请选择要执行的操作。", es: "{} componentes instalados. Elige qué hacer.", de: "{} Komponenten installiert. Wählen Sie, was Sie tun möchten.", fr: "{} composants installés. Choisissez l’action à effectuer.", tr: "{} bileşen yüklü. Şimdi ne yapalım?", tw: "已安裝 {} 個元件。請選擇要執行的動作。", uk: "Установлено компонентів: {}. Виберіть, що робити.", n_inst)
             };
