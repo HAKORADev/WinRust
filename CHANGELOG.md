@@ -137,6 +137,21 @@ every change of this patch is listed as it lands.
 
 ### wintools (notepad: open anyway, rendered Markdown)
 
+- **Syntax colors for code, wave 1** (patch 2, Q3 — the highlighter project starts): the View menu
+  gains "Syntax colors" for code files — the tab's own text (unsaved edits included) goes through a
+  new tokenizer (`highlight.rs`) into the same read-only rich-text window the Markdown view uses,
+  colored from the user's own theme: keywords take a lightened accent, strings and numbers fixed
+  hues pulled toward the text colour, comments recede into the dim colour — so a dark, a light and
+  a user-overridden background all keep every token readable. Wave 1 reads fourteen languages:
+  Rust, C, C++, C#, Java, Python, JavaScript, TypeScript, JSON, TOML, YAML, XML, HTML and CSS,
+  chosen by the tab's extension. The tokenizer's one guarantee is that nothing is ever shown
+  wrongly: the token slices always rebuild the source exactly (pinned by a test that walks a dozen
+  tricky files), keywords the tables miss stay plain-coloured, an unterminated string or comment
+  colors to its end instead of eating the file, Rust's raw strings count their `#`s and its
+  lifetimes (`'a`) do not pair with quotes far ahead, the C family's `#` directives color as one,
+  Python's triple quotes span lines, XML tag names color with their attribute values, and CSS hex
+  colors read as numbers. A format the wave does not know says so in a message instead of guessing.
+  13 tests pin the tokenizer, the palette derivation and the RTF structure.
 - **"Open anyway" for files that are not text** (patch 2): a file whose bytes refuse every decoding
   (an exe, a zip) opened to a bare "not a text file" note and an empty tab. The note now comes with
   a question — show it as text anyway? — and "Open anyway" puts the bytes into a read-only window:

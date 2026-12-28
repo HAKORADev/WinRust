@@ -1034,6 +1034,19 @@ fn command(id: usize) {
             let title = tf!("Markdown — {name}", "Markdown — {name}", tw: "Markdown 預覽 — {name}", uk: "Markdown — {name}");
             read_only_view(main_h(), &title, &rtf, true);
         }
+        20 => {
+            // Q3 wave 1: the tab's code, colored by the user's own theme, in the read-only view
+            let Some(lang) = doc().path.as_ref().and_then(|p| p.to_str()).and_then(crate::highlight::lang_of) else {
+                info(main_h(), t!("Подсветки для этого формата нет: сохраните вкладку с расширением исходного кода", "No syntax colors for this format: save the tab with a source-code extension", tw: "此格式沒有語法顏色：請以原始碼副檔名儲存索引標籤", uk: "Підсвітки для цього формату немає: збережіть вкладку з розширенням коду"));
+                return;
+            };
+            let name = doc().path.as_ref().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned()).unwrap_or_default();
+            let p = winrust_common::style::pal();
+            let pal = crate::highlight::Palette { text: p.text, dim: p.dim, accent: p.accent };
+            let rtf = crate::highlight::to_rtf(lang, &text(edit()), &pal);
+            let title = tf!("Подсветка — {name}", "Syntax — {name}", tw: "語法 — {name}", uk: "Синтаксис — {name}");
+            read_only_view(main_h(), &title, &rtf, true);
+        }
         _ => {}
     }
 }
@@ -1047,7 +1060,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             menu(h, &[
                 (t!("Файл", "File", tw: "檔案", uk: "Файл"), &[(1, t!("Новая вкладка\tCtrl+N", "New tab\tCtrl+N", tw: "新增索引標籤\tCtrl+N", uk: "Нова вкладка\tCtrl+N")), (2, t!("Открыть…\tCtrl+O", "Open…\tCtrl+O", tw: "開啟…\tCtrl+O", uk: "Відкрити…\tCtrl+O")), (3, t!("Сохранить\tCtrl+S", "Save\tCtrl+S", tw: "儲存\tCtrl+S", uk: "Зберегти\tCtrl+S")), (4, t!("Сохранить как…", "Save as…", tw: "另存新檔…", uk: "Зберегти як…")), (9, t!("Печать…\tCtrl+P", "Print…\tCtrl+P", tw: "列印…\tCtrl+P", uk: "Друк…\tCtrl+P")), (0, ""), (10, t!("Закрыть вкладку\tCtrl+W", "Close tab\tCtrl+W", tw: "關閉索引標籤\tCtrl+W", uk: "Закрити вкладку\tCtrl+W")), (5, t!("Выход", "Exit", tw: "結束", uk: "Вихід"))]),
                 (t!("Правка", "Edit", tw: "編輯", uk: "Редагування"), &[(11, t!("Отменить\tCtrl+Z", "Undo\tCtrl+Z", tw: "復原\tCtrl+Z", uk: "Скасувати\tCtrl+Z")), (12, t!("Повторить\tCtrl+Y", "Redo\tCtrl+Y", tw: "重做\tCtrl+Y", uk: "Повторити\tCtrl+Y")), (0, ""), (6, t!("Найти…\tCtrl+F", "Find…\tCtrl+F", tw: "尋找…\tCtrl+F", uk: "Знайти…\tCtrl+F")), (7, t!("Найти далее\tF3", "Find next\tF3", tw: "找下一個\tF3", uk: "Знайти далі\tF3")), (13, t!("Заменить…\tCtrl+H", "Replace…\tCtrl+H", tw: "取代…\tCtrl+H", uk: "Замінити…\tCtrl+H")), (8, t!("Выделить всё\tCtrl+A", "Select all\tCtrl+A", tw: "全選\tCtrl+A", uk: "Виділити все\tCtrl+A"))]),
-                (t!("Вид", "View", tw: "檢視", uk: "Вигляд"), &[(14, t!("Шрифт…", "Font…", tw: "字型…", uk: "Шрифт…")), (15, t!("Крупнее\tCtrl++", "Zoom in\tCtrl++", tw: "放大\tCtrl++", uk: "Збільшити\tCtrl++")), (16, t!("Мельче\tCtrl+-", "Zoom out\tCtrl+-", tw: "縮小\tCtrl+-", uk: "Зменшити\tCtrl+-")), (17, t!("Обычный размер\tCtrl+0", "Reset zoom\tCtrl+0", tw: "重設縮放\tCtrl+0", uk: "Звичайний розмір\tCtrl+0")), (0, ""), (19, t!("Показать Markdown\tCtrl+M", "Rendered view\tCtrl+M", tw: "顯示 Markdown\tCtrl+M", uk: "Показати Markdown\tCtrl+M"))]),
+                (t!("Вид", "View", tw: "檢視", uk: "Вигляд"), &[(14, t!("Шрифт…", "Font…", tw: "字型…", uk: "Шрифт…")), (15, t!("Крупнее\tCtrl++", "Zoom in\tCtrl++", tw: "放大\tCtrl++", uk: "Збільшити\tCtrl++")), (16, t!("Мельче\tCtrl+-", "Zoom out\tCtrl+-", tw: "縮小\tCtrl+-", uk: "Зменшити\tCtrl+-")), (17, t!("Обычный размер\tCtrl+0", "Reset zoom\tCtrl+0", tw: "重設縮放\tCtrl+0", uk: "Звичайний розмір\tCtrl+0")), (0, ""), (19, t!("Показать Markdown\tCtrl+M", "Rendered view\tCtrl+M", tw: "顯示 Markdown\tCtrl+M", uk: "Показати Markdown\tCtrl+M")), (20, t!("Подсветка синтаксиса", "Syntax colors", tw: "語法顏色", uk: "Підсвітка синтаксису"))]),
             ]);
             // the menus open from buttons under the tabs, not from a bar above them
             unsafe {
