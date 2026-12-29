@@ -291,7 +291,11 @@ the verbatim intent from the user's messages; nothing below is invented.
   Win+R can spawn it in a folder; the pure VT parser module pinned by host-replica tests.
 - Round 24: context-menu integration ("Open Terminal here" in rust-explorer's right-click and the
   WinRust Settings right-click page; the "open bash terminal" row goes live the round wish lands),
-  the installer list entry, and a Windows Terminal design-study pass (themes, opacity slider).
+  the installer list entry, and a Windows Terminal design-study pass (themes, opacity slider) —
+  **shipped (`b35975e`, 2026-12-29)**: the explorer's four menus, the Settings verb row, five color
+  schemes (the shipped look pinned byte-exact, the four others carry microsoft/terminal's own MIT
+  scheme values), a live opacity slider popup, and the exe icon. The "open bash terminal" row and
+  the wish profile wait for wish (rounds 25+).
 - Round 25+: wish in C — a bash-like POSIX shell interpreter (lex/parse/exec, pipes, redirections,
   env, globs) built as bare C against the Windows CRT, then the GNU coreutils subset in the same
   style (wave 1: ls cp mv cat echo mkdir rm touch pwd head tail wc grep; later waves by use). wish
@@ -316,6 +320,44 @@ debloat plugin's `services` group (the kill list) plus the `hibernate` and `wate
 round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
+
+- Round 24 shipped (2026-12-29, live session): pushed as **`b35975e`**, the round plan's "Open
+  Terminal here" rows, the design-study pass and the icon. **rust-explorer**: an "Open in
+  WinRTerminal" row (`MENU_WRT`, 0x901F) next to the Windows Terminal row in the selection menu,
+  the folder background's quick menu, the Quick access pane's menu and the desktop "Terminal"
+  submenu (id 56 — 55 is the optical-drives toggle); the row only exists when
+  `winrust_common::install::winrterminal_exe()` finds the exe (WinRust folder or the old
+  per-plugin folder), and the spawn passes `--cwd` through `cwd_arg` — Win32 quoting treats a
+  trailing backslash as an escape, so a bare drive root goes over as `C:\.` (pure, replica-tested).
+  **rust-settings**: the right-click page gains the `WinRustTerminal` HKCU verb
+  (`"...\winrterminal.exe" --cwd "%V"`), `verb_specs(nvcpl, wrt)` with its test extended.
+  **winrterminal**: a "Theme" submenu — `dark` (round 23's look, pinned byte-exact by a test) plus
+  Campbell / One Half Dark / One Half Light / Solarized Dark with the exact values of
+  microsoft/terminal's MIT defaults.json (fetched and checked, not recalled); `theme =` persists,
+  unknown names self-heal to dark, the ANSI table moved from BGR consts to config's `Theme`
+  (0xRRGGBB). The Opacity submenu gains "Slider": a 300x84 tool-window popup, drag applies the
+  layered alpha live, release / Esc / click-away saves; the track mapping [60..255] and the
+  rounded percentage are pure. The exe embeds `app.ico` (variant-C style: paper plate, orange
+  strip and prompt glyph, soft shadow; 16-256 PNG frames like the others) and the window class
+  loads resource 1. **winrust-common**: `winrterminal_exe()` + the missing `component_exe_paths`
+  `winrterminal` arm — the updater's process detection would not have seen a running terminal.
+  Gates: clippy windows-gnu `-D warnings` on winrterminal / winrust-common / rust-settings /
+  rust-explorer; zh-TW 0 errors; replicas r23 (23 + 9) and the new r24 (6: cwd_arg, the slider
+  mapping both ways, the percent rounding, the verb specs) green. Sandbox notes: the clone moved
+  to `/home/z/my-project/WinRust` (the file tools refuse /tmp — keep it there), the toolchain
+  survived at `/tmp/my-project/.toolchain` this recycle (host cargo, cargo-win registry, the
+  windres stub), and the credential helper lives at `/tmp/my-project/.secrets/cred.sh` — the bang
+  form and the `HEAD:refs/heads/patch-2` refspec are still required. Clippy traps recorded:
+  SetCapture/SetFocus/ReleaseCapture/VK_ESCAPE live in `UI::Input::KeyboardAndMouse`; MK_LBUTTON
+  is not exported by the UI modules in windows-sys 0.61.2 (a local `const MK_LBUTTON: u32 = 0x0001`
+  follows the file's VK_ precedent); HWND is a type alias — cast `owner as HWND`, never construct;
+  MAKEINTRESOURCE(1) is `std::ptr::without_provenance::<u16>(1)` (a plain int-to-pointer cast
+  trips clippy's manual_dangling_ptr); a `thread_local` RefCell of a null pointer wants the
+  `const { }` initializer. NEXT (round 25): **wish in C** — the bash-like POSIX shell interpreter
+  (lex / parse / exec, pipes, redirections, env, globs) as bare C against the Windows CRT, then
+  the GNU coreutils subset in waves (wave 1: ls cp mv cat echo mkdir rm touch pwd head tail wc
+  grep); wish ships as wish.exe next to winrterminal.exe, the emulator gains a "wish" profile and
+  the "open bash terminal" menu row — section R's round plan and the honest-naming note stand.
 
 - Round 23 shipped (2026-12-29, live session): **WinRTerminal v1** — K un-gated by the user, the
   terminal talk captured verbatim in section R BEFORE any code, the debloater audit in section S.
