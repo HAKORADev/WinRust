@@ -10,6 +10,62 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### rust-explorer (Open in WinRTerminal)
+
+- **The suite's terminal joins the right-click** (patch 2, K — round 24 of the terminal track):
+  where a folder can host a console, the menus gain an **"Open in WinRTerminal"** row next to the
+  Windows Terminal row — the file selection menu (with the console rows), the folder background's
+  quick menu, the Quick access pane's menu, and the desktop's "Terminal" submenu. The row exists
+  only when the Terminal is installed (`winrust_common::install::winrterminal_exe()` sees the
+  WinRust folder and the old per-plugin folder), and the click starts `winrterminal.exe --cwd
+  <folder>` — the argument contract of round 23, so the tab's shell lands in the clicked folder.
+  The path is handed over through `cwd_arg`: Win32 quoting treats a trailing backslash as the
+  escape of the closing quote, so a bare drive root goes over as `C:\.` (a test of the shape runs
+  in the host replica; the plain-folder case is the identity).
+
+### rust-settings (the terminal verb row)
+
+- **The right-click page writes the terminal's verb** (patch 2): the desktop background page — the
+  one that already offers "Open command prompt here" as a HKCU `Directory\Background\shell` verb —
+  gains an **"Open WinRTerminal here"** row when the Terminal is installed. The verb key is
+  `WinRustTerminal`, its command is the exe in quotes with `--cwd "%V"` (Windows fills the clicked
+  folder in), toggling it off deletes the key tree as with every row of that page. `verb_specs`
+  now takes the terminal's command; its test covers the row's key, command, non-elevation and that
+  it does not displace the two prompt rows or the NVIDIA row.
+
+### winrterminal (the design-study pass: themes, the opacity slider, the icon)
+
+- **Five color schemes** (patch 2, K — the Windows Terminal design reference): the right-click
+  menu gains a **"Theme"** submenu — `dark` (the look the terminal shipped with, now pinned
+  byte-exact by a test so the refactor cannot shift a color), and Windows Terminal's own schemes
+  with the exact values of its MIT defaults.json: **Campbell, One Half Dark, One Half Light,
+  Solarized Dark**. The choice is checked in the menu, persisted as `theme = <name>` in the
+  config file (an unknown name self-heals to `dark` on the next write — `theme_of` canonicalizes
+  case too), and a pick repaints the whole pane in the new scheme; the tab strip stays the shared
+  graphite chrome, as Windows Terminal keeps its own chrome outside the scheme. The palette table
+  moved from a BGR constant to the config crate's `Theme` (0xRRGGBB, like the scheme files it
+  mirrors) with four new config tests; the round-23 replica keeps compiling it.
+- **The opacity slider is real** (patch 2): the Opacity submenu keeps its presets and gains a
+  **"Slider"** row — a small graphite popup with a track, an accent fill and a live percentage.
+  Dragging it applies the transparency to the main window at once (the layered attribute follows
+  the drag, not just the release); letting go (button up, Esc, or a click anywhere else) writes
+  the value to the config file. The track mapping ([60..255] over the track's span) and its
+  percentage rounding are pure functions, pinned in the host replica. The popup is owned by the
+  main window, tool-window styled (no taskbar entry), and closes on deactivation.
+- **The exe has an icon** (patch 2): `winrterminal.exe` embeds `app.ico` (the suite's variant-C
+  look — the paper plate, the brand orange strip and prompt glyph on the dark face, the soft
+  shadow) in the same 16-256 PNG-frame shape the other exes use, and the window class loads the
+  same resource, so the taskbar and the title bar match the file. The .rc carries the usual
+  VERSIONINFO (FileDescription "WinRTerminal (WinRust)").
+
+### winrust-common and the updater (the terminal is a known component)
+
+- **The updater can see the terminal** (patch 2): `component_exe_paths` — the process-detection
+  list the update flow uses to close running components — had no `winrterminal` arm, so an update
+  would not have known a running terminal is its own file. The arm covers the WinRust folder and
+  the old per-plugin folder, and `winrterminal_exe()` is the shared finder the explorer and
+  Settings rows use.
+
 ### plugin-launcher (the installer)
 
 - **The installer says what it detected, version included** (patch 2, L5): re-running the installer

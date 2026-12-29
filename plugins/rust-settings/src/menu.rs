@@ -88,11 +88,12 @@ pub fn set(clsid: &str, on: bool) {
 }
 
 /// The desktop background's plain shell verbs (patch 2, G5 and G7) — "Open command prompt here" and its
-/// administrator variant, plus the NVIDIA Control Panel when its program is on disk. These are the plain
-/// "shell\verb" entries the COM list above deliberately does not cover, written under HKCU so a
-/// toggle-off undoes them completely. The admin row's verb key is named "runas": that is the verb Windows
-/// runs elevated; its command carries an empty DelegateExecute so the command itself is what runs (pushd
-/// on the folder that was clicked), and HasLUAShield draws the shield.
+/// administrator variant, the suite's own WinRTerminal when it is installed (round 24), plus the NVIDIA
+/// Control Panel when its program is on disk. These are the plain "shell\verb" entries the COM list above
+/// deliberately does not cover, written under HKCU so a toggle-off undoes them completely. The admin
+/// row's verb key is named "runas": that is the verb Windows runs elevated; its command carries an empty
+/// DelegateExecute so the command itself is what runs (pushd on the folder that was clicked), and
+/// HasLUAShield draws the shield.
 const VERB_ROOT: &str = r"Software\Classes\Directory\Background\shell";
 const CMD_HERE: &str = r#"cmd.exe /s /k pushd "%V""#;
 
@@ -111,9 +112,17 @@ fn nvcpl_exe() -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
-/// The specs of every verb the page offers: the two prompt rows always, the NVIDIA row only when the
-/// control panel is installed. `nvcpl` is the exe's path (None = not installed).
-fn verb_specs(nvcpl: Option<String>) -> Vec<VerbSpec> {
+/// WinRTerminal's verb command: the exe in quotes, the clicked folder as its `--cwd` argument
+/// (%V is the folder Windows fills in). None when the Terminal is not installed.
+fn wrt_command() -> Option<String> {
+    winrust_common::install::winrterminal_exe()
+        .map(|exe| format!(r#""{}" --cwd "%V""#, exe.to_string_lossy()))
+}
+
+/// The specs of every verb the page offers: the two prompt rows always, the terminal row when
+/// WinRTerminal is installed, the NVIDIA row only when the control panel is. `nvcpl` is the exe's
+/// path (None = not installed); `wrt` is the terminal's full command line (None = not installed).
+fn verb_specs(nvcpl: Option<String>, wrt: Option<String>) -> Vec<VerbSpec> {
     let mut v = vec![
         VerbSpec {
             key: "WinRustCmdHere",
@@ -128,6 +137,14 @@ fn verb_specs(nvcpl: Option<String>) -> Vec<VerbSpec> {
             elevate: true,
         },
     ];
+    if let Some(cmd) = wrt {
+        v.push(VerbSpec {
+            key: "WinRustTerminal",
+            label: t!("Открыть WinRTerminal здесь", "Open WinRTerminal here", ja: "ここで WinRTerminal を開く", pt: "Abrir o WinRTerminal aqui", zh: "在此处打开 WinRTerminal", es: "Abrir WinRTerminal aquí", de: "WinRTerminal hier öffnen", fr: "Ouvrir WinRTerminal ici", tr: "WinRTerminal'i burada aç", tw: "在此開啟 WinRTerminal", ko: "여기서 WinRTerminal 열기", uk: "Відкрити WinRTerminal тут").to_string(),
+            command: cmd,
+            elevate: false,
+        });
+    }
     if let Some(exe) = nvcpl {
         v.push(VerbSpec {
             key: "WinRustNvCpl",
@@ -146,7 +163,7 @@ fn verb_on(key: &str) -> bool {
 
 /// The page's verb rows, for the toggle list.
 pub fn verbs() -> Vec<Entry> {
-    verb_specs(nvcpl_exe()).into_iter().map(|s| Entry { name: s.label, clsid: s.key.to_string(), on: verb_on(s.key) }).collect()
+    verb_specs(nvcpl_exe(), wrt_command()).into_iter().map(|s| Entry { name: s.label, clsid: s.key.to_string(), on: verb_on(s.key) }).collect()
 }
 
 fn set_sz(path: &str, name: &str, value: &str) {
@@ -165,7 +182,7 @@ pub fn set_verb(key: &str, on: bool) {
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&path).as_ptr()); }
         return;
     }
-    let Some(spec) = verb_specs(nvcpl_exe()).into_iter().find(|s| s.key == key) else { return };
+    let Some(spec) = verb_specs(nvcpl_exe(), wrt_command()).into_iter().find(|s| s.key == key) else { return };
     set_sz(&path, "MUIVerb", &spec.label);
     if spec.elevate {
         set_sz(&path, "HasLUAShield", "");
@@ -198,7 +215,7 @@ mod tests {
     #[test]
     fn the_desktop_verbs_are_the_two_prompts_and_the_nvidia_row_only_when_installed() {
         // no NVIDIA Control Panel: the two prompt rows, distinct keys, distinct labels
-        let plain = verb_specs(None);
+        let plain = verb_specs(None, None);
         assert_eq!(plain.len(), 2);
         assert_ne!(plain[0].key, plain[1].key);
         assert_ne!(plain[0].label, plain[1].label);
@@ -207,10 +224,22 @@ mod tests {
         assert_eq!(plain.iter().filter(|s| s.elevate).count(), 1);
         assert_eq!(plain.iter().find(|s| s.elevate).unwrap().key, "runas");
         // installed: the NVIDIA row joins at the end, its command is the exe in quotes
-        let with = verb_specs(Some(r"C:\Program Files\NVIDIA Corporation\Control Panel Client\nvcplui.exe".into()));
+        let with = verb_specs(Some(r"C:\Program Files\NVIDIA Corporation\Control Panel Client\nvcplui.exe".into()), None);
         assert_eq!(with.len(), 3);
         assert_eq!(with[2].key, "WinRustNvCpl");
         assert_eq!(with[2].command, r#""C:\Program Files\NVIDIA Corporation\Control Panel Client\nvcplui.exe""#);
         assert!(!with[2].elevate);
+    }
+
+    #[test]
+    fn the_terminal_row_launches_the_suite_terminal_on_the_clicked_folder() {
+        let cmd = r#""C:\Program Files\WinRust\winrterminal.exe" --cwd "%V""#.to_string();
+        let with = verb_specs(None, Some(cmd.clone()));
+        assert_eq!(with.len(), 3);
+        assert_eq!(with[2].key, "WinRustTerminal");
+        assert_eq!(with[2].command, cmd);
+        assert!(!with[2].elevate);
+        // and it does not displace the two prompt rows or the NVIDIA row
+        assert_eq!(verb_specs(Some(r"C:\nvc\nvcplui.exe".into()), Some(cmd)).len(), 4);
     }
 }

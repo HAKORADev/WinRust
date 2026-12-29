@@ -23,6 +23,16 @@ pub fn updater_exe() -> PathBuf {
     home().join("WinRust Updater.exe")
 }
 
+/// winrterminal.exe wherever it may live: the WinRust folder (L4) or the old per-plugin folder.
+/// None when the Terminal is not installed — the callers that offer an "Open in WinRTerminal" row
+/// hide it instead of failing at the click.
+pub fn winrterminal_exe() -> Option<PathBuf> {
+    let pf = PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into()));
+    [pf.join(r"WinRust\winrterminal.exe"), pf.join(r"winrterminal\winrterminal.exe")]
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
 /// `%ProgramFiles%\rust-settings\rust-settings.exe`.
 pub fn settings_exe() -> PathBuf {
     PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into()))
@@ -471,6 +481,7 @@ pub fn component_exe_paths(id: &str) -> Vec<PathBuf> {
         "photoview" => vec![pf.join(r"photoview\photoview.exe")],
         "wiztree" => vec![pf.join(r"winrust-disk\wiztree.exe")],
         "wintools" => vec![pf.join(r"wintools\wintools.exe")],
+        "winrterminal" => vec![pf.join(r"WinRust\winrterminal.exe"), pf.join(r"winrterminal\winrterminal.exe")],
         "debloat" => vec![pf.join(r"debloat\debloat.exe")],
         "purge" => vec![pf.join(r"purge\purge.exe")],
         _ => vec![],

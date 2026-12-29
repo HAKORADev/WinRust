@@ -5,7 +5,8 @@
 // Ctrl+Shift+C copy (select by dragging), Ctrl+Shift+V paste, Ctrl+= / Ctrl+- font size,
 // Ctrl+Shift+P the profile menu. Wheel scrolls the scrollback. Right-click anywhere: the menu.
 // Settings live in %APPDATA%\winrterminal\config.txt: profiles ("profile <name> = <command>",
-// e.g. a .bat that activates a Python env), font family/size, opacity, scrollback.
+// e.g. a .bat that activates a Python env), font family/size, opacity (presets or a live slider),
+// scrollback, and the color theme (Windows Terminal's known schemes).
 mod config;
 mod pty;
 mod vt;
@@ -25,10 +26,10 @@ use windows_sys::Win32::{
     Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
     Graphics::Gdi::{
         BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush, DeleteDC,
-        DeleteObject, EndPaint, ExtTextOutW, FillRect, GetDC, GetTextExtentPoint32W, InvalidateRect, PatBlt,
-        SelectObject, SetBkColor, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
-        ClientToScreen, DEFAULT_CHARSET, DSTINVERT, ETO_OPAQUE, FF_MODERN, FIXED_PITCH, FW_BOLD, FW_NORMAL,
-        HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+        DeleteObject, Ellipse, EndPaint, ExtTextOutW, FillRect, GetDC, GetStockObject, GetTextExtentPoint32W,
+        InvalidateRect, NULL_PEN, PatBlt, SelectObject, SetBkColor, SetBkMode, SetTextColor, CLEARTYPE_QUALITY,
+        CLIP_DEFAULT_PRECIS, ClientToScreen, DEFAULT_CHARSET, DSTINVERT, ETO_OPAQUE, FF_MODERN, FIXED_PITCH,
+        FW_BOLD, FW_NORMAL, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
     },
     System::{
         DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData},
@@ -39,8 +40,9 @@ use windows_sys::Win32::{
     UI::{
         HiDpi::GetDpiForSystem,
         Input::KeyboardAndMouse::{
-            GetKeyState, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_HOME,
-            VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
+            GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+            VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_TAB,
+            VK_UP,
         },
         WindowsAndMessaging::*,
     },
@@ -48,8 +50,6 @@ use windows_sys::Win32::{
 
 const TAB_H: i32 = 30;
 const STRIP_BG: COLORREF = 0x00161618; // BGR of rgb(24,22,22), the shared graphite
-const TERM_BG: COLORREF = 0x000e0c0c;  // BGR of rgb(12,12,14)
-const FG_DEFAULT: COLORREF = 0x00cccccc;
 const ACCENT: COLORREF = 0x00161fd3;   // BGR of the WinRust orange #d34516
 const VK_C: u16 = 0x43;
 const VK_T: u16 = 0x54;
@@ -58,6 +58,7 @@ const VK_W: u16 = 0x57;
 const VK_P: u16 = 0x50;
 const VK_OEM_PLUS: u16 = 0xBB;
 const VK_OEM_MINUS: u16 = 0xBD;
+const MK_LBUTTON: u32 = 0x0001; // the left button is down (WM_MOUSEMOVE's wParam; SystemServices' MODIFIERKEYS_FLAGS)
 
 static BLINK: AtomicBool = AtomicBool::new(true);
 
@@ -82,6 +83,7 @@ struct App {
     scroll: usize, // lines back from the bottom; 0 = live
     sel: Option<((usize, usize), (usize, usize))>, // ((virtual row, col), (virtual row, col))
     cwd: String,
+    owner: isize, // the main window, for the opacity slider's updates
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -101,19 +103,15 @@ fn load_config() -> (Config, PathBuf) {
     (cfg, path)
 }
 
-/// The 16 ANSI colors, Windows-Terminal-ish defaults. BGR COLORREFs.
-fn ansi(i: u8) -> COLORREF {
-    const TABLE: [COLORREF; 16] = [
-        0x000c0c0c, 0x003e33c7, 0x0013a10e, 0x000c7975, 0x00cc3a13, 0x00881798, 0x00c19c00, 0x00cccccc,
-        0x00767676, 0x004f6cff, 0x0016c60c, 0x0035d5e2, 0x00e77818, 0x00b4009e, 0x0029d8d6, 0x00f2f2f2,
-    ];
-    TABLE[i as usize % 16]
+/// 0xRRGGBB (the config's order, Windows Terminal's) as a COLORREF (Windows' BGR).
+fn rgb(v: u32) -> COLORREF {
+    (v & 0xFF) | (((v >> 8) & 0xFF) << 8) | (((v >> 16) & 0xFF) << 16)
 }
 
-fn color_of(c: Color, dflt: COLORREF) -> COLORREF {
+fn color_of(c: Color, dflt: COLORREF, pal: &config::Theme) -> COLORREF {
     match c {
         Color::Default => dflt,
-        Color::Idx(i) => ansi(i),
+        Color::Idx(i) => rgb(pal.ansi[i as usize % 16]),
         Color::Rgb(r, g, b) => (r as COLORREF) | ((g as COLORREF) << 8) | ((b as COLORREF) << 16),
     }
 }
@@ -125,6 +123,11 @@ fn lighten(c: COLORREF) -> COLORREF {
 }
 
 impl App {
+    /// The scheme the terminal paints with, resolved from the config's theme name.
+    fn pal(&self) -> &'static config::Theme {
+        config::theme_of(&self.cfg.theme)
+    }
+
     fn active_screen(&self) -> &Screen {
         &self.tabs[self.active].screen
     }
@@ -515,7 +518,8 @@ fn paint(hwnd: HWND) {
             let bmp = CreateCompatibleBitmap(hdc, w, h);
             let old_bmp = SelectObject(mem, bmp as HGDIOBJ);
 
-            let bgb = CreateSolidBrush(TERM_BG);
+            let pal = a.pal();
+            let bgb = CreateSolidBrush(rgb(pal.bg));
             FillRect(mem, &rc, bgb);
             DeleteObject(bgb as HGDIOBJ);
 
@@ -562,8 +566,8 @@ fn paint(hwnd: HWND) {
                         continue;
                     }
                     let span = if cell.wide { 2 } else { 1 };
-                    let mut fg = color_of(cell.fg, FG_DEFAULT);
-                    let mut bg = color_of(cell.bg, TERM_BG);
+                    let mut fg = color_of(cell.fg, rgb(pal.fg), pal);
+                    let mut bg = color_of(cell.bg, rgb(pal.bg), pal);
                     if cell.reverse {
                         std::mem::swap(&mut fg, &mut bg);
                     }
@@ -674,6 +678,10 @@ fn build_menu(a: &App) -> HMENU {
         let opl = wide(op);
         let sub = make_opacity_menu();
         AppendMenuW(m, MF_STRING | MF_POPUP, sub as usize, opl.as_ptr());
+        let th = wide(t!("Тема", "Theme", ja: "テーマ", pt: "Tema", zh: "主题",
+            es: "Tema", de: "Farbschema", fr: "Thème", tr: "Tema", tw: "佈景主題", uk: "Тема"));
+        let tsub = make_theme_menu(a);
+        AppendMenuW(m, MF_STRING | MF_POPUP, tsub as usize, th.as_ptr());
         m
     }
 }
@@ -683,6 +691,23 @@ fn make_opacity_menu() -> HMENU {
         for (i, (_alpha, label)) in [(255u8, "100%"), (230, "90%"), (204, "80%"), (178, "70%"), (153, "60%")].iter().enumerate() {
             let l = wide(label);
             AppendMenuW(m, MF_STRING, (20 + i as i32) as usize, l.as_ptr());
+        }
+        AppendMenuW(m, MF_SEPARATOR, 0, null());
+        let sl = wide(t!("Ползунок", "Slider", ja: "スライダー", pt: "Controle deslizante", zh: "滑块",
+            es: "Deslizador", de: "Schieberegler", fr: "Curseur", tr: "Kaydırıcı", tw: "滑桿", uk: "Повзунок"));
+        AppendMenuW(m, MF_STRING, 25usize, sl.as_ptr());
+        m
+    }
+}
+
+/// The scheme submenu: Windows Terminal's known scheme names, the active one checked.
+fn make_theme_menu(a: &App) -> HMENU {
+    unsafe {
+        let m = CreatePopupMenu();
+        for (i, t) in config::THEMES.iter().enumerate() {
+            let l = wide(t.name);
+            let on = if t.name.eq_ignore_ascii_case(&a.cfg.theme) { MF_CHECKED } else { MF_UNCHECKED };
+            AppendMenuW(m, MF_STRING | on, (30 + i as i32) as usize, l.as_ptr());
         }
         m
     }
@@ -702,6 +727,12 @@ fn run_menu(hwnd: HWND, a: &mut App, cmd: i32) {
                 a.save();
                 a.apply_opacity(hwnd);
             }
+        }
+        25 => open_opacity_slider(),
+        30.. if ((cmd - 30) as usize) < config::THEMES.len() => {
+            a.cfg.theme = config::THEMES[(cmd - 30) as usize].name.into();
+            a.save();
+            unsafe { InvalidateRect(hwnd, null(), 0) }; // the whole pane repaints in the new scheme
         }
         100.. if ((cmd - 100) as usize) < a.cfg.profiles.len() => {
             let name = a.cfg.profiles[(cmd - 100) as usize].name.clone();
@@ -853,12 +884,225 @@ impl Default for App {
             scroll: 0,
             sel: None,
             cwd: String::new(),
+            owner: 0,
         }
     }
 }
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {
     args.iter().position(|a| a.eq_ignore_ascii_case(flag)).and_then(|i| args.get(i + 1).cloned())
+}
+
+// ---------- the opacity slider: a small popup the Opacity menu opens; while it is dragged the transparency follows live ----------
+
+const SLIDER_MIN: u8 = 60;
+const SLIDER_MAX: u8 = 255;
+const SLIDER_W: i32 = 300;
+const SLIDER_H: i32 = 84;
+
+/// The track inside the slider window's client area: (start x, end x, y).
+fn slider_track(right: i32) -> (i32, i32, i32) {
+    (20, right - 20, 56)
+}
+
+/// The opacity a point on the track asks for: [SLIDER_MIN, SLIDER_MAX] over the track's span.
+fn slider_opacity_from_x(right: i32, x: i32) -> u8 {
+    let (x0, x1, _) = slider_track(right);
+    let span = (x1 - x0).max(1);
+    let t = (x - x0).clamp(0, span);
+    (SLIDER_MIN as i32 + t * (SLIDER_MAX as i32 - SLIDER_MIN as i32) / span) as u8
+}
+
+/// The thumb's x for an opacity value — the inverse of slider_opacity_from_x.
+fn slider_thumb_x(right: i32, v: u8) -> i32 {
+    let (x0, x1, _) = slider_track(right);
+    let span = (x1 - x0).max(1);
+    x0 + (v - SLIDER_MIN) as i32 * span / (SLIDER_MAX - SLIDER_MIN) as i32
+}
+
+/// The percentage shown next to the track (rounded, so the presets read 60..100%).
+fn slider_percent(v: u8) -> u32 {
+    (v as u32 * 100 + 127) / 255
+}
+
+thread_local! {
+    static UI_FONT: RefCell<HFONT> = const { RefCell::new(null_mut()) };
+}
+
+/// The slider's label font, made once (a UI face, not the terminal's monospace).
+fn ui_font() -> HFONT {
+    UI_FONT.with(|f| {
+        if f.borrow().is_null() {
+            unsafe {
+                let dpi = GetDpiForSystem().max(96) as i32;
+                let height = -(13 * dpi / 96);
+                let fam = wide("Segoe UI");
+                *f.borrow_mut() = CreateFontW(
+                    height, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_DEFAULT_PRECIS as u32,
+                    CLIP_DEFAULT_PRECIS as u32, CLEARTYPE_QUALITY as u32, 0, fam.as_ptr(),
+                );
+            }
+        }
+        *f.borrow()
+    })
+}
+
+/// Applies an opacity change from the slider: the live window now, the file when it is let go.
+fn slider_apply(owner: HWND, v: u8) {
+    APP.with(|app| {
+        let mut a = app.borrow_mut();
+        a.cfg.opacity = v;
+        a.apply_opacity(owner);
+    });
+    unsafe { InvalidateRect(owner, null(), 0) }; // repaint so the window does not tear
+}
+
+fn slider_save() {
+    APP.with(|app| app.borrow().save());
+}
+
+unsafe extern "system" fn slider_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => unsafe {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let mut rc: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut rc);
+            let bg = CreateSolidBrush(STRIP_BG);
+            FillRect(hdc, &rc, bg);
+            DeleteObject(bg as HGDIOBJ);
+            SelectObject(hdc, ui_font() as HGDIOBJ);
+            SetBkMode(hdc, TRANSPARENT as i32);
+            let (x0, x1, ty) = slider_track(rc.right);
+            let v = APP.with(|app| app.borrow().cfg.opacity);
+            let label = wide(t!("Непрозрачность", "Opacity", ja: "不透明度", pt: "Opacidade", zh: "不透明度",
+                es: "Opacidad", de: "Deckkraft", fr: "Opacité", tr: "Opaklık", tw: "不透明度", uk: "Непрозорість"));
+            SetTextColor(hdc, 0x00d0d0d0);
+            ExtTextOutW(hdc, 12, 12, 0, null(), label.as_ptr(), (label.len() - 1) as u32, null());
+            let pct = wide(&format!("{}%", slider_percent(v)));
+            SetTextColor(hdc, 0x006bc7d3); // BGR of the WinRust orange
+            ExtTextOutW(hdc, rc.right - 46, 12, 0, null(), pct.as_ptr(), (pct.len() - 1) as u32, null());
+            // the track: a dark rail, the filled part in the accent
+            let rail = RECT { left: x0, top: ty - 2, right: x1, bottom: ty + 2 };
+            let rb = CreateSolidBrush(0x003c3c40);
+            FillRect(hdc, &rail, rb);
+            DeleteObject(rb as HGDIOBJ);
+            let fill = RECT { left: x0, top: ty - 2, right: slider_thumb_x(rc.right, v), bottom: ty + 2 };
+            let fb = CreateSolidBrush(ACCENT);
+            FillRect(hdc, &fill, fb);
+            DeleteObject(fb as HGDIOBJ);
+            // the thumb
+            let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
+            let tb = CreateSolidBrush(0x00f5f5f5);
+            let old_brush = SelectObject(hdc, tb as HGDIOBJ);
+            let tx = slider_thumb_x(rc.right, v);
+            Ellipse(hdc, tx - 7, ty - 8, tx + 7, ty + 6);
+            SelectObject(hdc, old_pen);
+            SelectObject(hdc, old_brush);
+            DeleteObject(tb as HGDIOBJ);
+            EndPaint(hwnd, &ps);
+            0
+        },
+        WM_LBUTTONDOWN => {
+            unsafe {
+                SetCapture(hwnd);
+                let mut rc: RECT = std::mem::zeroed();
+                GetClientRect(hwnd, &mut rc);
+                let x = lp as i16 as i32; // the x is the signed low word of the l-param
+                let v = slider_opacity_from_x(rc.right, x);
+                let owner = APP.with(|app| app.borrow().owner);
+                if owner != 0 {
+                    slider_apply(owner as HWND, v);
+                }
+                InvalidateRect(hwnd, null(), 0);
+            }
+            0
+        }
+        WM_MOUSEMOVE => {
+            if wp & MK_LBUTTON as usize != 0 {
+                unsafe {
+                    let mut rc: RECT = std::mem::zeroed();
+                    GetClientRect(hwnd, &mut rc);
+                    let x = lp as i16 as i32; // the x is the signed low word of the l-param
+                    let v = slider_opacity_from_x(rc.right, x);
+                    let owner = APP.with(|app| app.borrow().owner);
+                    if owner != 0 {
+                        slider_apply(owner as HWND, v);
+                    }
+                    InvalidateRect(hwnd, null(), 0);
+                }
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            unsafe {
+                ReleaseCapture();
+                slider_save();
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        WM_KEYDOWN if wp as u32 == VK_ESCAPE as u32 => {
+            slider_save();
+            unsafe { DestroyWindow(hwnd) };
+            0
+        }
+        WM_ACTIVATE => {
+            // a click anywhere else ends the drag and keeps what was set
+            if (wp & 0xFFFF) as u16 == WA_INACTIVE as u16 {
+                slider_save();
+                unsafe { DestroyWindow(hwnd) };
+            }
+            0
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+/// Opens the opacity slider at the mouse: the popup follows the drag, a click anywhere else keeps the value.
+fn open_opacity_slider() {
+    unsafe {
+        let hinstance = GetModuleHandleW(null());
+        static REGISTERED: AtomicBool = AtomicBool::new(false);
+        if !REGISTERED.swap(true, Ordering::Relaxed) {
+            let class = wide("winrterm_slider");
+            let mut wc: WNDCLASSW = std::mem::zeroed();
+            wc.lpfnWndProc = Some(slider_proc);
+            wc.hInstance = hinstance;
+            wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
+            wc.lpszClassName = class.as_ptr();
+            RegisterClassW(&wc);
+        }
+        let owner = APP.with(|app| app.borrow().owner);
+        if owner == 0 {
+            return;
+        }
+        let mut pt: POINT = std::mem::zeroed();
+        GetCursorPos(&mut pt);
+        let class = wide("winrterm_slider");
+        let title = wide("WinRTerminal");
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            class.as_ptr(),
+            title.as_ptr(),
+            WS_POPUP | WS_BORDER,
+            (pt.x - SLIDER_W / 2).max(0),
+            pt.y + 6,
+            SLIDER_W,
+            SLIDER_H,
+            owner as HWND, // the slider is owned by the main window: it closes with it
+            null_mut(),
+            hinstance,
+            null(),
+        );
+        if hwnd.is_null() {
+            return;
+        }
+        let _ = ShowWindow(hwnd, SW_SHOWNA);
+        SetForegroundWindow(hwnd);
+        SetFocus(hwnd);
+        InvalidateRect(hwnd, null(), 0);
+    }
 }
 
 fn main() {
@@ -875,6 +1119,7 @@ fn main() {
         wc.lpfnWndProc = Some(wnd_proc);
         wc.hInstance = hinstance;
         wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
+        wc.hIcon = LoadIconW(hinstance, std::ptr::without_provenance::<u16>(1)); // the exe icon the .rc embeds (resource 1)
         wc.lpszClassName = class.as_ptr();
         RegisterClassW(&wc);
         let title = wide("WinRTerminal");
@@ -898,6 +1143,7 @@ fn main() {
         APP.with(|app| {
             let mut a = app.borrow_mut();
             a.cwd = cwd;
+            a.owner = hwnd as isize;
             make_fonts(&mut a, hwnd);
             a.apply_opacity(hwnd);
             a.resize_ptys(hwnd);
