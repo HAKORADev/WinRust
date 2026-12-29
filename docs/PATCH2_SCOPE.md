@@ -261,7 +261,9 @@ inside a round tick.
 ## Handoff notes for the next tick
 
 - Round 22 shipped: the last four report items, done on documented interpretations (the tester's
-  one-line wording for each never arrived; the user ordered them closed). **J4** — the Performance
+  one-line wording for each never arrived; the user ordered them closed). Pushed as `b978aec`
+  (code) + `78ef747` (handoff), green run **52423795963** (2026-12-29); the release asset rebuilds
+  on the green tip. **J4** — the Performance
   page's "Disks side by side" (`cfg.all_disks`, remembered in the settings file as `alldisks`,
   trades places with the graph summary; draw-only view, selection stays in the left list; pure
   `side_by_side_cells` + test). **J6 folder half** — This PC gains the six user folders after the
