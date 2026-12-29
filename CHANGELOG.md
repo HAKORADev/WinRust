@@ -10,6 +10,68 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### wish (the shell, round 25 of the terminal track)
+
+- **wish v1, a new shell in bare C** (patch 2, R — round 25): `plugins/winrterminal/wish/` carries
+  the shell the user named — lex / parse / exec, pipes, redirections (`< > >> 2> 2>> &> 2>&1`),
+  environment variables (`$VAR ${VAR} $? $$ $0..$9 $*`), globs (`* ? [abc] [!abc] [a-z]`),
+  `&& || ; &` connectors, and the builtins `cd pwd echo exit export unset env set which type
+  clear help`. It compiles as `wish.exe` against the Windows CRT (CreateProcessW with explicit
+  inherited stdio handles, UTF-16 command line and UTF-8 I/O; a builtin inside a pipeline or
+  under a redirection re-enters the exe as `wish --exec`, because Windows has no fork; a plain
+  builtin runs in-process). The same source has a POSIX branch so the host replica builds and
+  tests it. Honest naming, from the user's own words: a NEW shell inspired by bash — not GNU
+  bash, full compatibility neither promised nor attempted; v1 also skips IFS word splitting of
+  `$var`, job tables, command substitution, functions and arithmetic, and the `help` builtin
+  says so. CLI: `wish` (interactive REPL, PS1 with `\u \h \w \$`), `wish -c "<line>"`,
+  `wish script args...`, `--cwd <dir>` for the emulator and the context menu.
+- **The host replica r25** (patch 2): `scripts/verify_replica_r25.sh` compiles the pure halves
+  plus the executor's POSIX branch with the host compiler and runs `wish_tests.c` — 71 checks
+  over the lexer (quoting, escapes, the `2>` word-boundary rule), the parser (pipelines,
+  connectors, redirects, background), expansion (vars, quotes, `$?`, positional), the pure glob
+  matcher, and end-to-end lines through a real child `wish -c` (redirects to files, pipes,
+  `&& ||`, `$?` propagation, `export` reaching children, `cd`, status 127 for a missing
+  command, sorted globs, unmatched patterns kept literal).
+
+### winrterminal (the wish profile)
+
+- **The emulator gains a wish profile** (patch 2): the default profiles are now Command Prompt,
+  PowerShell and `wish` (`cmd` = `wish.exe`). CreateProcessW with a bare command line searches
+  the directory of the calling exe first, so the profile needs no absolute path — wish.exe sits
+  next to winrterminal.exe. A user config that lists its own profiles still replaces the
+  defaults wholesale (existing behaviour), so a custom list that wants wish carries a
+  `profile wish = wish.exe` line. Tests pin the three defaults and the round trip.
+
+### rust-explorer (the open bash terminal row)
+
+- **"Open bash terminal" joins the terminal menus** (patch 2, round 25): the same four places
+  that carry "Open in WinRTerminal" since round 24 — the selection menu, the folder background's
+  quick menu, the Quick access pane's menu and the desktop "Terminal" submenu — gain a wish row
+  (`MENU_WISH`, 0x9020) whenever both the Terminal and wish.exe are installed. The click starts
+  `winrterminal.exe --profile wish --cwd <folder>`: the emulator opens a tab on its wish
+  profile, so the shell gets tabs, fonts and themes for free. The row reuses round 23's
+  `--cwd`/`cwd_arg` contract.
+
+### rust-settings (the bash verb row)
+
+- **The right-click page gains the bash verb** (patch 2): `WinRustWish` joins
+  `WinRustTerminal` on the desktop-background page — the HKCU verb is
+  `"...\winrterminal.exe" --profile wish --cwd "%V"`, offered only when both exes are
+  installed. `verb_specs` grew the third parameter and the test pins the row order (prompts,
+  terminal, bash, NVIDIA).
+
+### plugin-launcher (wish ships with the Terminal)
+
+- **wish.exe rides the Terminal component** (patch 2): `payload.txt` lists it, the Terminal's
+  install writes it next to winrterminal.exe (no Start-menu shortcut of its own), uninstall
+  removes it, the layout and the updater's targets/plugin lists carry it, and
+  `winrust_common::install::wish_exe()` finds it in the WinRust folder or the old per-plugin
+  folder for the menu row and the verb.
+- **The build compiles the shell** (patch 2): `scripts/build-plugins.ps1` builds
+  `target\release\wish.exe` from the C sources before the payload copy — clang first, then cl,
+  the VS developer environment via vswhere (CI's plain step has no cl on PATH), gcc last;
+  a source change rebuilds it, `wish_tests.c` never ships.
+
 ### rust-explorer (Open in WinRTerminal)
 
 - **The suite's terminal joins the right-click** (patch 2, K — round 24 of the terminal track):

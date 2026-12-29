@@ -281,6 +281,7 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         menu::item(term, 34, "\u{E7EF}", ps_admin_label(), false);
         if wt().is_some() { menu::item(term, 18, "\u{E756}", term_label(), false); }
         if wrt().is_some() { menu::item(term, 56, "\u{E756}", wrt_label(), false); }
+        if wrt().is_some() && wish().is_some() { menu::item(term, 57, "\u{E756}", wish_label(), false); }
         if code().is_some() { menu::item(term, 19, "\u{E943}", code_label(), false); }
         menu::submenu(m, "\u{E756}", t!("Терминал", "Terminal", ja: "ターミナル", pt: "Terminal", zh: "在终端中打开", es: "Terminal", de: "Terminal", fr: "Terminal", tr: "Terminal", tw: "在終端機中開啟", uk: "Термінал"), term);
     }
@@ -373,6 +374,7 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         16 => { SHOW_HIDDEN.fetch_xor(true, Relaxed); } // the reload below lists them
         17 => open_cmd(&dir),
         56 => open_wrt(h, &dir),
+        57 => open_wish(h, &dir),
         33 | 34 => return open_admin(h, &dir, id == 34),
         35 => return winrust_common::settings::open("ms-settings:display"),
         36 => return winrust_common::settings::open("ms-settings:personalization"),

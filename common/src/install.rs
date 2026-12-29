@@ -33,6 +33,16 @@ pub fn winrterminal_exe() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// wish.exe wherever it may live: the WinRust folder next to winrterminal.exe (L4) or the old
+/// per-plugin folder. None when the shell is not installed — the "open bash terminal" row and
+/// the wish profile row are gated on it instead of failing at the click.
+pub fn wish_exe() -> Option<PathBuf> {
+    let pf = PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into()));
+    [pf.join(r"WinRust\wish.exe"), pf.join(r"winrterminal\wish.exe")]
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
 /// `%ProgramFiles%\rust-settings\rust-settings.exe`.
 pub fn settings_exe() -> PathBuf {
     PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into()))

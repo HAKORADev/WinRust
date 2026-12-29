@@ -132,10 +132,19 @@ pub(super) fn wrt() -> Option<PathBuf> {
     winrust_common::install::winrterminal_exe()
 }
 
+/// wish.exe, installed next to winrterminal.exe: None keeps the "open bash terminal" row off the menu.
+pub(super) fn wish() -> Option<PathBuf> {
+    winrust_common::install::wish_exe()
+}
+
 pub(super) fn term_label() -> &'static str { t!("Открыть в Терминале", "Open in Terminal", ja: "ターミナルで開く", pt: "Abrir no Terminal", zh: "在终端中打开", es: "Abrir en Terminal", de: "In Terminal öffnen", fr: "Ouvrir dans le terminal", tr: "Terminal'de aç", tw: "在終端機中開啟", uk: "Відкрити в Терміналі") }
 
 /// The suite's own terminal, kept distinct from Windows Terminal's row: same verb, different program.
 pub(super) fn wrt_label() -> &'static str { t!("Открыть в WinRTerminal", "Open in WinRTerminal", ja: "WinRTerminal で開く", pt: "Abrir no WinRTerminal", zh: "在 WinRTerminal 中打开", es: "Abrir en WinRTerminal", de: "In WinRTerminal öffnen", fr: "Ouvrir dans WinRTerminal", tr: "WinRTerminal'de aç", tw: "在 WinRTerminal 中開啟", ko: "WinRTerminal에서 열기", uk: "Відкрити у WinRTerminal") }
+
+/// The user's own wording for the wish row: a bash-flavoured terminal, honestly named (a new
+/// shell inspired by bash, not GNU bash itself).
+pub(super) fn wish_label() -> &'static str { t!("Открыть bash-терминал", "Open bash terminal", ja: "bash ターミナルを開く", pt: "Abrir terminal bash", zh: "打开 bash 终端", es: "Abrir terminal bash", de: "Bash-Terminal öffnen", fr: "Ouvrir le terminal bash", tr: "bash terminalini aç", tw: "開啟 bash 終端機", ko: "bash 터미널 열기", uk: "Відкрити bash-термінал") }
 
 pub(super) fn code_label() -> &'static str { t!("Открыть в VS Code", "Open in VS Code", ja: "VS Code で開く", pt: "Abrir no VS Code", zh: "在 VS Code 中打开", es: "Abrir en VS Code", de: "In VS Code öffnen", fr: "Ouvrir dans VS Code", tr: "VS Code'da aç", tw: "在 VS Code 中開啟", uk: "Відкрити у VS Code") }
 
@@ -150,6 +159,14 @@ fn term_command(exe: &Path, dir: &Path) -> std::process::Command {
 pub(super) fn open_wrt(h: HWND, dir: &Path) {
     if let Some(exe) = wrt() {
         if let Err(e) = std::process::Command::new(&exe).arg("--cwd").arg(cwd_arg(dir)).spawn() { warn(h, &e.to_string()); }
+    }
+}
+
+/// The bash terminal in `dir`: WinRTerminal opens a tab with its default `wish` profile (round
+/// 25), which runs wish.exe out of the emulator's own folder in the given folder.
+pub(super) fn open_wish(h: HWND, dir: &Path) {
+    if let (Some(exe), Some(_)) = (wrt(), wish()) {
+        if let Err(e) = std::process::Command::new(&exe).args(["--profile", "wish", "--cwd"]).arg(cwd_arg(dir)).spawn() { warn(h, &e.to_string()); }
     }
 }
 
@@ -282,6 +299,7 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: 
         reuse(MENU_ZIP, "\u{E8B7}");
         reuse(if extra.iter().any(|e| e.0 == MENU_TERM) { MENU_TERM } else { MENU_CMD }, "\u{E756}");
         if extra.iter().any(|e| e.0 == MENU_WRT) { reuse(MENU_WRT, "\u{E756}"); }
+        if extra.iter().any(|e| e.0 == MENU_WISH) { reuse(MENU_WISH, "\u{E756}"); }
         reuse(MENU_CODE, "\u{E943}");
         reuse(MENU_PIN, "\u{E718}");
         menu::sep(m);
@@ -312,6 +330,7 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
     if console_dir(here) {
         if wt().is_some() { extra.insert(1, (MENU_TERM, term_label())); }
         if wrt().is_some() { extra.push((MENU_WRT, wrt_label())); }
+        if wrt().is_some() && wish().is_some() { extra.push((MENU_WISH, wish_label())); }
         extra.splice(1..1, [(MENU_CMD_ADMIN, cmd_admin_label()), (MENU_PS_ADMIN, ps_admin_label())]);
     } else {
         extra.retain(|(id, _)| *id != MENU_CMD);
@@ -391,6 +410,7 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
         Ok(sh::MenuChoice::Custom(MENU_CMD)) => open_cmd(here),
         Ok(sh::MenuChoice::Custom(MENU_TERM)) => open_term(h, here),
         Ok(sh::MenuChoice::Custom(MENU_WRT)) => open_wrt(h, here),
+        Ok(sh::MenuChoice::Custom(MENU_WISH)) => open_wish(h, here),
         Ok(sh::MenuChoice::Custom(MENU_CMD_ADMIN)) => open_admin(h, here, false),
         Ok(sh::MenuChoice::Custom(MENU_PS_ADMIN)) => open_admin(h, here, true),
         Ok(sh::MenuChoice::Custom(MENU_CODE)) => open_code(h, paths),
@@ -452,6 +472,7 @@ fn quick_nav_menu(h: HWND, path: &Path, pinned: bool, onedrive: Option<(u32, &st
             add(MENU_COPY_PATH, "\u{E71B}", copy_path_label());
             if wt().is_some() { add(MENU_TERM, "\u{E756}", term_label()); } else { add(MENU_CMD, "\u{E756}", cmd_label()); }
             if wrt().is_some() { add(MENU_WRT, "\u{E756}", wrt_label()); }
+            if wrt().is_some() && wish().is_some() { add(MENU_WISH, "\u{E756}", wish_label()); }
             add(MENU_PROPERTIES, "\u{E946}", properties_label());
         }
         menu::sep(m);
@@ -506,6 +527,7 @@ pub(super) fn nav_menu(h: HWND, path: PathBuf, pinned_row: bool, row: usize, at:
         Ok(sh::MenuChoice::Custom(MENU_COPY_PATH)) => if let Err(e) = sh::clip_text(h, &path_text(std::slice::from_ref(&path))) { warn(h, &e.message()) },
         Ok(sh::MenuChoice::Custom(MENU_TERM)) => open_term(h, &path),
         Ok(sh::MenuChoice::Custom(MENU_WRT)) => open_wrt(h, &path),
+        Ok(sh::MenuChoice::Custom(MENU_WISH)) => open_wish(h, &path),
         Ok(sh::MenuChoice::Custom(MENU_CMD)) => open_cmd(&path),
         Ok(sh::MenuChoice::Custom(MENU_PROPERTIES)) => properties(&path),
         Ok(_) => ui::nav_refresh(), // e.g. a drive was ejected

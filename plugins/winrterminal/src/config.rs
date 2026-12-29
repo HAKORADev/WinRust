@@ -97,6 +97,9 @@ impl Default for Config {
             profiles: vec![
                 Profile { name: "Command Prompt".into(), cmd: "cmd.exe".into() },
                 Profile { name: "PowerShell".into(), cmd: "powershell.exe".into() },
+                // wish (round 25): the suite's own bash-like shell, built into wish.exe next to
+                // winrterminal.exe — CreateProcess finds it through the emulator's own folder.
+                Profile { name: "wish".into(), cmd: "wish.exe".into() },
             ],
             default_profile: 0,
             font_family: DEFAULT_FONT.into(),
@@ -196,11 +199,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_are_two_shells() {
+    fn defaults_are_three_shells() {
         let c = Config::default();
-        assert_eq!(c.profiles.len(), 2);
+        assert_eq!(c.profiles.len(), 3);
         assert_eq!(c.profiles[0].cmd, "cmd.exe");
         assert_eq!(c.profiles[1].cmd, "powershell.exe");
+        // wish rides in the emulator's own folder: CreateProcessW with a bare command line looks
+        // there first, so the profile needs no absolute path
+        assert_eq!(c.profiles[2].name, "wish");
+        assert_eq!(c.profiles[2].cmd, "wish.exe");
         assert_eq!(c.default_profile, 0);
         assert_eq!(c.opacity, 255);
     }
@@ -226,30 +233,31 @@ mod tests {
     #[test]
     fn garbage_falls_back_to_defaults() {
         let c = Config::parse("this is not a config at all\n\n# comment\nprofile broken\n");
-        assert_eq!(c.profiles.len(), 2);
+        assert_eq!(c.profiles.len(), 3);
         assert_eq!(c.font_family, DEFAULT_FONT);
     }
 
     #[test]
     fn empty_text_is_the_default_config() {
         let c = Config::parse("");
-        assert_eq!(c.profiles.len(), 2);
+        assert_eq!(c.profiles.len(), 3);
     }
 
     #[test]
     fn round_trip_keeps_everything() {
         let mut c = Config::default();
         c.profiles.push(Profile { name: "C/C++ build".into(), cmd: "C:\\tools\\msenv.bat".into() });
-        c.default_profile = 2;
+        c.default_profile = 3;
         c.font_family = "Cascadia Mono".into();
         c.font_px = 20;
         c.opacity = 200;
         c.scrollback = 5000;
         c.theme = "one-half-dark".into();
         let c2 = Config::parse(&c.serialize());
-        assert_eq!(c2.profiles.len(), 3);
-        assert_eq!(c2.profiles[2].name, "C/C++ build");
-        assert_eq!(c2.default_profile, 2);
+        assert_eq!(c2.profiles.len(), 4);
+        assert_eq!(c2.profiles[3].name, "C/C++ build");
+        assert_eq!(c2.profiles[2].name, "wish"); // the default wish profile survives the round trip
+        assert_eq!(c2.default_profile, 3);
         assert_eq!(c2.font_family, "Cascadia Mono");
         assert_eq!(c2.font_px, 20);
         assert_eq!(c2.opacity, 200);

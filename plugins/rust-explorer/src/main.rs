@@ -214,6 +214,7 @@ const MENU_LOCATION: u32 = 0x9019;
 const MENU_OPEN_TAB: u32 = 0x901A;
 const MENU_EDIT: u32 = 0x901E;
 const MENU_WRT: u32 = 0x901F; // WinRTerminal, the suite's own terminal (round 24)
+const MENU_WISH: u32 = 0x9020; // wish, the suite's bash-like shell inside WinRTerminal (round 25)
 
 
 

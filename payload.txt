@@ -18,3 +18,4 @@ wintools.exe = target/release/wintools.exe
 debloat.exe = target/release/debloat.exe
 purge.exe = target/release/purge.exe
 winrterminal.exe = target/release/winrterminal.exe
+wish.exe = target/release/wish.exe
