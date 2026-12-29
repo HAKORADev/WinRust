@@ -317,10 +317,25 @@ round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
 
-- Round 23 (2026-12-29, live session): K un-gated by the user — the terminal talk is captured
-  verbatim in section R BEFORE any code, the debloater audit is section S, and WinRTerminal v1
-  ships this round (plugins/winrterminal: ConPTY, tabs, profiles, opacity, fonts, VT parser with
-  replica tests). After this round the runner's "do not start K" line is obsolete.
+- Round 23 shipped (2026-12-29, live session): **WinRTerminal v1** — K un-gated by the user, the
+  terminal talk captured verbatim in section R BEFORE any code, the debloater audit in section S.
+  `plugins/winrterminal` (winrterminal.exe): ConPTY via a hand-built ProcThreadAttribute list
+  (windows-sys 0.61.2 has no ConPTY helper, HPCON = isize, HANDLE is a raw pointer so threads get
+  usized handles), tabs, profiles from %APPDATA%\winrterminal\config.txt, opacity presets,
+  DPI font keys, drag select + copy, bracketed paste, wheel scrollback, OSC titles, exited-tab
+  note, --cwd/--profile args. vt.rs = pure-std VT parser (SGR 16/256/truecolor, DECSTBM, ?1049,
+  wide CJK cells) — 23 tests; config.rs 6 tests; host replica `scripts/verify_replica_r23.sh`.
+  The installer carries it as a "Terminal" component: tools.rs terminal_install/uninstall,
+  layout plugin_files_for arm, update targets()/plugin_files() arms, payload.txt,
+  ui.rs WIN_H 756->784 (the const-assert fired on the 17th row), Tr texts + tables.rs entries
+  for es/de/fr/tr/tw/uk. Pushed `105b412`, green run **52442034041**; the release asset rebuilds
+  on the green tip. Sandbox recipes used this tick: toolchain reinstall, windres stub recreated,
+  payload dummies recreated, adler2 dodged with CARGO_HOME=.toolchain/cargo-win, the push needs
+  `HEAD:refs/heads/patch-2` (local tag patch-2) and the credential helper must be the bang form
+  (fixed in the clone's config). NEXT (round 24): "Open Terminal here" rows in rust-explorer's
+  right-click + the WinRust Settings right-click page (the "open bash terminal" row waits for
+  wish), icon for the exe, then rounds 25+: wish in C (bash-like shell) + GNU coreutils waves —
+  see section R's round plan. The runner's "do not start K" line is obsolete.
 
 - Round 22 shipped: the last four report items, done on documented interpretations (the tester's
   one-line wording for each never arrived; the user ordered them closed). Pushed as `b978aec`
