@@ -144,14 +144,25 @@ drag a pin to reorder it in the left pane since #692, the order persisted and fi
 Explorer's own pins (#1109); a dedicated editor dialog would be new work needing the report's
 wording), J6 dynamic
 "Disk usage"/"Folder usage" — **done, drive half** (round 13: the This PC grid's drive tiles draw
-the capacity bar and its "free of total" line, shared with the nav pane's bar; the "Folder usage"
-half needs the report's wording — This PC lists drives only), J7 RustDesk row toggle, J9 VBS shortcut desync — J8 clipboard persistence/sync — **done,
+the capacity bar and its "free of total" line, shared with the nav pane's bar; the folder half
+landed in round 22: the six user folders (Desktop, Documents, Downloads, Music, Pictures, Videos)
+follow the drives with their own icons and a dynamic "N items" line, counted off the UI thread and
+refreshed with the listing; the details pane and the columns answer the same way), J7 RustDesk row
+toggle — **done** (round 22: the report's wording never surfaced, so the defensible reading was
+implemented — the Services page could start/stop a service but never touch its autostart; its
+rows now offer "Turn off autostart" (Start = auto) / "Turn on autostart" (disabled, ours or not)
+through the Startup page's own `sc.exe` path with the delayed-auto marker, so both pages agree),
+J9 VBS shortcut desync — **done** (round 22: again on the defensible reading — the Tinkers VBS row
+stated the configured state while VBS only turns over at the next boot; the row now carries
+"still runs until the reboot" / "takes effect after the reboot" when configured and running
+disagree, from one background `Win32_DeviceGuard` probe; pure decision pinned by a test) — J8 clipboard persistence/sync — **done,
 verified** (round 20: both halves landed in patch 1 part 4, `8d0df1c` — the Win+V panel merges
 Windows' own clipboard history on open (`import_system_history`, WinRT `GetHistoryItemsAsync`,
 deduped against what is already there, texts only), and its pinned texts persist to a file
 (`persist`/`load_pins`) so they survive a restart; live copies flow in through the normal read
-path). J7 and J9 still need the report's wording ("VBS" in the suite is the Tinkers memory-integrity
-switch, whose honest state detection already landed, so J9's ask must be about something else).
+path). J7 and J9 closed in round 22 on the interpretations above (the tester's one-line wording never
+became available; the user ordered the four remaining items done — if the report meant something
+else, the wording will rename the surface and the work is small to redo).
 
 Landed beyond the report: the extract menu's two rows, folder windows carry their name + the
 mark, a device that goes away empties the view, "Hide empty optical drives", the 3-dots menu,
@@ -247,6 +258,30 @@ inside a round tick.
 
 ## Handoff notes for the next tick
 
+## Handoff notes for the next tick
+
+- Round 22 shipped: the last four report items, done on documented interpretations (the tester's
+  one-line wording for each never arrived; the user ordered them closed). **J4** — the Performance
+  page's "Disks side by side" (`cfg.all_disks`, remembered in the settings file as `alldisks`,
+  trades places with the graph summary; draw-only view, selection stays in the left list; pure
+  `side_by_side_cells` + test). **J6 folder half** — This PC gains the six user folders after the
+  drives (`SHGetKnownFolderPath`, own icons, opening is the ordinary path open) with a dynamic
+  "N items" line on the tile (`items_text` plurals), counted in a background thread cached in
+  `FOLDER_COUNTS` with one repaint when the probe lands; the details pane and the columns answer
+  via `folder_info`/`drive_text`. **J7** — the Services page rows gain the autostart toggle
+  (context menu items by `service_start_kind`/`svc_off_kind`, executed through `startup::set_enabled`
+  so the delayed-auto memory is shared with the Startup page). **J9** — the Boost VBS row appends
+  the reboot note when configured (HVCI `Enabled`) and running (one background
+  `Win32_DeviceGuard`/`SecurityServicesRunning` probe) disagree; `vbs_restart_note` is pure and
+  tested. CHANGELOG carries all four entries; zh-TW checker 0 errors; clippy windows-gnu
+  `-D warnings` green for rtaskmgr-win32 and rust-explorer; host replica
+  `scripts/verify_replica_r22.sh` (extracts both pure fns, R copied from ui.rs) 2/2. Sandbox event:
+  the recycle took the clone, `.toolchain/`, `scripts/` and `.secrets/` — everything was rebuilt
+  per the recipe (rustup 1.101.0 minimal+clippy, windows-gnu target, payload dummies from
+  `payload.txt`, the windres stub, the adler2 registry wipe before the first fetch). Gate notes:
+  the windres stub dir must be ON PATH for rtaskmgr's build script; the probe thread gets the list
+  HWND as `isize` (HWND is !Send). Progress line after this round: **75/75 = 100 %** (C4 stays
+  deferred by design; M1(p3) likewise; L6 stays closed with the Speed→Tinkers rename).
 - Round 21 shipped: Q3 waves 2+3, pushed as `eab9e6e` (code) + `f7e4d4c` (handoff), green run
   **52392643160** (2026-12-28); the release asset rebuilds on the green tip. The tick before the
   push had found that the prior session's round-21 commit (`68c3df2`, its own run `52336371514`
