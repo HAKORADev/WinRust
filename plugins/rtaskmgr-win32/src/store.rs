@@ -63,6 +63,7 @@ pub struct Settings {
     pub cpu_graph: u8,
     pub kernel_times: bool, // показывать время ядра тёмным слоем под графиком
     pub summary: bool,      // сводка графиков: только графики, без списка слева и чисел
+    pub all_disks: bool,    // J4: все физические диски рядом, каждый со своим графиком
     /// Частота обновления: 0 — высокая (0,5 с), 1 — обычная (1 с), 2 — низкая (4 с), 3 — приостановлено.
     pub speed: u8,
     /// Ширины колонок, заданные перетаскиванием: номер страницы → ширины по колонкам (логические px).
@@ -73,7 +74,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { view: 0, sort: 2, desc: true, pos: (150, 60), size: (1000, 740), to_tray: false, tray_asked: false, theme: 2, etw: true, gpu_temp_always: false, cpu_graph: 0, kernel_times: false, summary: false, speed: 1, colw: HashMap::new(), rules: vec![] }
+        Self { view: 0, sort: 2, desc: true, pos: (150, 60), size: (1000, 740), to_tray: false, tray_asked: false, theme: 2, etw: true, gpu_temp_always: false, cpu_graph: 0, kernel_times: false, summary: false, all_disks: false, speed: 1, colw: HashMap::new(), rules: vec![] }
     }
 }
 
@@ -84,8 +85,8 @@ pub fn dir() -> PathBuf {
 
 pub fn render(s: &Settings) -> String {
     let mut t = format!(
-        "view={}\npsort={}\ndesc={}\nx={}\ny={}\nw={}\nh={}\nto_tray={}\ntray_asked={}\ntheme={}\nnetproc={}\ngputemp={}\ncpugraph={}\nkerneltimes={}\nsummary={}\nspeed={}\n",
-        s.view, s.sort, s.desc as u8, s.pos.0, s.pos.1, s.size.0, s.size.1, s.to_tray as u8, s.tray_asked as u8, s.theme, s.etw as u8, s.gpu_temp_always as u8, s.cpu_graph, s.kernel_times as u8, s.summary as u8, s.speed
+        "view={}\npsort={}\ndesc={}\nx={}\ny={}\nw={}\nh={}\nto_tray={}\ntray_asked={}\ntheme={}\nnetproc={}\ngputemp={}\ncpugraph={}\nkerneltimes={}\nsummary={}\nalldisks={}\nspeed={}\n",
+        s.view, s.sort, s.desc as u8, s.pos.0, s.pos.1, s.size.0, s.size.1, s.to_tray as u8, s.tray_asked as u8, s.theme, s.etw as u8, s.gpu_temp_always as u8, s.cpu_graph, s.kernel_times as u8, s.summary as u8, s.all_disks as u8, s.speed
     );
     for r in &s.rules {
         let act = match r.act {
@@ -127,6 +128,7 @@ pub fn parse(text: &str) -> Settings {
             "cpugraph" => s.cpu_graph = v.parse().unwrap_or(0).min(2),
             "kerneltimes" => s.kernel_times = v == "1",
             "summary" => s.summary = v == "1",
+            "alldisks" => s.all_disks = v == "1",
             "speed" => s.speed = v.parse().unwrap_or(1).min(3),
             "colw" => {
                 // «страница:ширина,ширина,...»

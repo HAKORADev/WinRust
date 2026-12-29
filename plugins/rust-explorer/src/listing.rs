@@ -361,7 +361,7 @@ pub(super) fn date_text(ft: u64) -> String {
 /// Rows of `dir`, folders first. Desktop mode merges the public desktop (absolute names) and hides hidden files.
 /// None = `dir` itself is unreadable. The rows carry their date group; headings are added by the caller.
 pub(super) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> {
-    if this_pc(dir) { return Some(ui::drive_rows()); }
+    if this_pc(dir) { let mut rows = ui::drive_rows(); rows.extend(ui::folder_rows()); return Some(rows); } // J6: the user folders follow the drives
     if let Some(server) = unc_server(dir) { // bare \\server: its shares, like Explorer's network computer
         let mut rows: Vec<Row> = shares_of_cached(&server)?.into_iter().map(|name| Row { name, dir: true, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }).collect();
         sort_rows(&mut rows, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed), false);

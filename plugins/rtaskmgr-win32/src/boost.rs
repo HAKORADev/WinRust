@@ -342,6 +342,58 @@ fn a_defender_exclusion() -> bool {
     false
 }
 
+/// The J9 honesty probe: the row's On/Off says what is CONFIGURED (the registry the group writes), but
+/// VBS itself turns over only at the next boot. The running state comes from Win32_DeviceGuard once per
+/// process (it cannot change while we run), through PowerShell's CIM reader like Windows' own checks.
+const HVCI_STATE_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity";
+
+/// VBS/HVCI actually running now: `SecurityServicesRunning` contains the HVCI service code 2. None while
+/// the background probe has not landed (or when WMI refuses) — the row then stays without the note.
+pub fn vbs_running() -> Option<bool> {
+    static STATE: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    static PROBING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if let Some(v) = STATE.get() {
+        return *v;
+    }
+    if !PROBING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        std::thread::spawn(|| {
+            let v = vbs_running_probe();
+            let _ = STATE.set(v);
+            PROBING.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+    None
+}
+
+fn vbs_running_probe() -> Option<bool> {
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-Command", "(Get-CimInstance -Namespace root/Microsoft/Windows/DeviceGuard -ClassName Win32_DeviceGuard).SecurityServicesRunning"])
+        .creation_flags(0x0800_0000 /* CREATE_NO_WINDOW */)
+        .output()
+        .ok()?;
+    out.status.success().then(|| {
+        let s = String::from_utf8_lossy(&out.stdout);
+        s.split_whitespace().any(|t| t == "2")
+    })
+}
+
+/// Whether the configured state and the running state disagree — the note under the row when the switch
+/// cannot have taken effect yet (or still holds the old state) until the reboot. Pure, so it is pinned.
+pub fn vbs_restart_note(configured_on: bool, running_on: bool) -> Option<String> {
+    (configured_on != running_on).then(|| if running_on {
+        t!("работает до перезагрузки", "still runs until the reboot", ja: "再起動まで動作", pt: "funciona até reiniciar", zh: "重启前仍在运行", es: "sigue hasta el reinicio", de: "läuft bis zum Neustart", fr: "actif jusqu’au redémarrage", tr: "yeniden başlatmaya kadar çalışır", tw: "重開機前仍在運作", uk: "працює до перезавантаження").into()
+    } else {
+        t!("вступит в силу после перезагрузки", "takes effect after the reboot", ja: "再起動後に有効", pt: "entra em vigor após reiniciar", zh: "重启后生效", es: "surte efecto tras reiniciar", de: "wird nach dem Neustart wirksam", fr: "prendra effet au redémarrage", tr: "yeniden başlatmadan sonra etkin", tw: "重開機後生效", uk: "набуде чинності після перезавантаження").into()
+    })
+}
+
+/// The note for the row's own state: memory integrity is configured on when its `Enabled` is 1 (missing
+/// means off, like Windows' own page reads it).
+pub fn vbs_note() -> Option<String> {
+    let configured_on = winrust_common::reg::get_dword(HVCI_STATE_KEY, "Enabled") == Some(1);
+    vbs_running().and_then(|run| vbs_restart_note(configured_on, run))
+}
+
 pub fn state(id: Id, is_admin: bool) -> State {
     if BUSY.lock().unwrap().contains(&id) {
         return State::Busy;
@@ -750,5 +802,18 @@ mod tests {
         assert!(!has_hosts_marker(b"127.0.0.1 localhost"));
         assert!(!has_hosts_marker(b"# >>> WinRust DNS block")); // cut off mid-marker: no block
         assert!(!has_hosts_marker(b""));
+    }
+
+    #[test]
+    fn vbs_row_names_the_reboot_when_states_disagree() {
+        use super::vbs_restart_note;
+        // configured off, still running (and the other way): the note appears
+        assert!(vbs_restart_note(false, true).is_some());
+        assert!(vbs_restart_note(true, false).is_some());
+        // the two notes never agree with each other's direction
+        assert_ne!(vbs_restart_note(false, true), vbs_restart_note(true, false));
+        // the states agree: no note, the plain On/Off stands
+        assert_eq!(vbs_restart_note(true, true), None);
+        assert_eq!(vbs_restart_note(false, false), None);
     }
 }

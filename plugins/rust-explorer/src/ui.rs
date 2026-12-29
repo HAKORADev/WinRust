@@ -645,14 +645,19 @@ unsafe fn draw_drive_bars(list: HWND, dc: HDC) {
     let n = put(list, LVM_GETITEMCOUNT, 0, 0) as usize;
     for i in 0..n {
         if put(list, LVM_ISITEMVISIBLE, i, 0) == 0 { continue; }
-        let Some((free, total)) = ST.with(|c| c.try_borrow().ok()?.rows.get(i).and_then(|r| drive_info(&r.name).and_then(|d| d.2))) else { continue };
+        let Some((name, cap)) = ST.with(|c| c.try_borrow().ok()?.rows.get(i).map(|r| (r.name.clone(), drive_info(&r.name).and_then(|d| d.2)))) else { continue };
         let mut ri: RECT = std::mem::zeroed();
         if put(list, LVM_GETITEMRECT, i, &mut ri as *mut _ as isize) == 0 { continue; }
-        let bar = rc(ri.left + sc(6), ri.bottom - line_h - sc(7), ri.right - sc(6), ri.bottom - line_h - sc(3));
-        fill(dc, bar, mix(pal().bg, pal().text, 0.12), sc(4));
-        let fw = ((bar.right - bar.left) as f32 * bar_used(free, total)) as i32;
-        fill(dc, rc(bar.left, bar.top, bar.left + fw.max(sc(4)), bar.bottom), if bar_over(free, total) { winrust_common::style::BAD } else { pal().accent }, sc(4));
-        text(dc, &drive_usage_text(free, total), rc(bar.left, bar.bottom + sc(1), ri.right - sc(4), ri.bottom - sc(1)), pal().dim, DT_CENTER);
+        if let Some((free, total)) = cap {
+            let bar = rc(ri.left + sc(6), ri.bottom - line_h - sc(7), ri.right - sc(6), ri.bottom - line_h - sc(3));
+            fill(dc, bar, mix(pal().bg, pal().text, 0.12), sc(4));
+            let fw = ((bar.right - bar.left) as f32 * bar_used(free, total)) as i32;
+            fill(dc, rc(bar.left, bar.top, bar.left + fw.max(sc(4)), bar.bottom), if bar_over(free, total) { winrust_common::style::BAD } else { pal().accent }, sc(4));
+            text(dc, &drive_usage_text(free, total), rc(bar.left, bar.bottom + sc(1), ri.right - sc(4), ri.bottom - sc(1)), pal().dim, DT_CENTER);
+        } else if let Some(k) = folder_count(&name) {
+            // J6: a user folder's tile carries its usage line too: how many entries it holds
+            text(dc, &items_text(k as usize), rc(ri.left + sc(6), ri.bottom - line_h - sc(2), ri.right - sc(4), ri.bottom - sc(1)), pal().dim, DT_CENTER);
+        }
     }
     SelectObject(dc, old);
 }
@@ -2961,12 +2966,111 @@ pub(crate) fn drive_usage_text(free: u64, total: u64) -> String {
 }
 
 pub fn drive_text(root: &str, column: i32) -> String {
-    DRIVES.with_borrow(|drives| drives.iter().find(|d| d.root == root).map_or_else(String::new, |d| match column {
-        0 => d.title.clone(),
-        1 => d.cap.map_or_else(String::new, |(free, _)| size_text(free)),
-        2 => d.kind.into(),
-        _ => d.cap.map_or_else(String::new, |(_, total)| size_text(total)),
-    }))
+    let drive = DRIVES.with_borrow(|drives| drives.iter().find(|d| d.root == root).map(|d| (d.title.clone(), d.cap, d.kind)));
+    if let Some((title, cap, kind)) = drive {
+        return match column {
+            0 => title,
+            1 => cap.map_or_else(String::new, |(free, _)| size_text(free)),
+            2 => kind.into(),
+            _ => cap.map_or_else(String::new, |(_, total)| size_text(total)),
+        };
+    }
+    // J6: a user folder's row answers the columns like the drives do: its own name and its entry count
+    match folder_index(root) {
+        Some(i) => match column {
+            0 => folder_titles()[i].to_string(),
+            1 => folder_count(root).map(|k| items_text(k as usize)).unwrap_or_default(),
+            _ => String::new(),
+        },
+        None => String::new(),
+    }
+}
+
+// ---------- the user folders in This PC (J6 folder half) ----------
+
+/// The six folders Windows' own This PC shows under the drives, at the paths they really live at.
+fn user_folder_paths() -> Vec<String> {
+    use windows_sys::Win32::System::Com::CoTaskMemFree; // Shell::* (ids, SHGetKnownFolderPath) comes from main.rs
+    let ids = [&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Music, &FOLDERID_Pictures, &FOLDERID_Videos];
+    ids.iter().filter_map(|id| {
+        let mut p: *mut u16 = ptr::null_mut();
+        if unsafe { SHGetKnownFolderPath(*id, 0, ptr::null_mut(), &mut p) } != 0 || p.is_null() { return None; }
+        let n = unsafe { (0..).take_while(|&i| *p.add(i) != 0).count() };
+        let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, n) });
+        unsafe { CoTaskMemFree(p as *mut _) };
+        (!s.is_empty()).then_some(s)
+    }).collect()
+}
+
+/// (path, title index) of each folder that resolved, asked once per run.
+static FOLDERS: std::sync::OnceLock<Vec<(String, usize)>> = std::sync::OnceLock::new();
+
+fn folder_list() -> &'static [(String, usize)] {
+    FOLDERS.get_or_init(|| user_folder_paths().into_iter().enumerate().map(|(i, p)| (p, i)).collect())
+}
+
+fn folder_index(path: &str) -> Option<usize> {
+    folder_list().iter().find(|(p, _)| p.eq_ignore_ascii_case(path)).map(|(_, i)| *i)
+}
+
+/// The names the tiles and rows show; the suite's own words, like the rest of its texts.
+fn folder_titles() -> [&'static str; 6] {
+    [
+        t!("Рабочий стол", "Desktop", ja: "デスクトップ", pt: "Área de Trabalho", zh: "桌面", es: "Escritorio", de: "Desktop", fr: "Bureau", tr: "Masaüstü", tw: "桌面", uk: "Робочий стіл"),
+        t!("Документы", "Documents", ja: "ドキュメント", pt: "Documentos", zh: "文档", es: "Documentos", de: "Dokumente", fr: "Documents", tr: "Belgeler", tw: "文件", uk: "Документи"),
+        t!("Загрузки", "Downloads", ja: "ダウンロード", pt: "Transferências", zh: "下载", es: "Descargas", de: "Downloads", fr: "Téléchargements", tr: "İndirilenler", tw: "下載", uk: "Завантаження"),
+        t!("Музыка", "Music", ja: "ミュージック", pt: "Música", zh: "音乐", es: "Música", de: "Musik", fr: "Musique", tr: "Müzik", tw: "音樂", uk: "Музика"),
+        t!("Изображения", "Pictures", ja: "ピクチャ", pt: "Imagens", zh: "图片", es: "Imágenes", de: "Bilder", fr: "Images", tr: "Resimler", tw: "圖片", uk: "Зображення"),
+        t!("Видео", "Videos", ja: "ビデオ", pt: "Vídeos", zh: "视频", es: "Vídeos", de: "Videos", fr: "Vidéos", tr: "Videolar", tw: "影片", uk: "Відео"),
+    ]
+}
+
+/// A row per folder, after the drives: its own icon, opened like any folder (its name is the path).
+pub(crate) fn folder_rows() -> Vec<Row> {
+    let mut out = vec![];
+    for (path, i) in folder_list() {
+        let sys = own_icon(&w(path));
+        out.push(Row { name: path.clone(), dir: true, size: 0, time: 0, icon: if sys >= 0 { sys } else { stock_icon(SIID_FOLDER) }, thumb: -1, hdr: false, grp: -1 });
+        let _ = i;
+    }
+    let list = ST.with_borrow(|st| st.main_list) as isize;
+    probe_folder_counts(list);
+    out
+}
+
+/// "Folder usage" (J6): how many entries each folder holds. Probed off the UI thread (Downloads can be
+/// huge); the tile line fills in on the repaint the probe asks for when it lands.
+static FOLDER_COUNTS: std::sync::Mutex<Option<std::collections::HashMap<String, u32>>> = std::sync::Mutex::new(None);
+static COUNTS_PROBING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn probe_folder_counts(list_addr: isize) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if COUNTS_PROBING.swap(true, SeqCst) { return; }
+    std::thread::spawn(move || {
+        let mut m = std::collections::HashMap::new();
+        for (path, _) in folder_list() {
+            let c = std::fs::read_dir(path).map(|it| it.filter_map(|e| e.ok()).count() as u32).unwrap_or(0);
+            m.insert(path.clone(), c);
+        }
+        *FOLDER_COUNTS.lock().unwrap() = Some(m);
+        COUNTS_PROBING.store(false, SeqCst);
+        if list_addr != 0 {
+            let h = list_addr as HWND;
+            unsafe { InvalidateRect(h, ptr::null(), 0); }
+        }
+    });
+}
+
+/// The folder's entry count, once its probe has landed.
+pub(crate) fn folder_count(path: &str) -> Option<u32> {
+    FOLDER_COUNTS.lock().unwrap().as_ref()?.get(path).copied()
+}
+
+/// (title, "N items") for the details pane's folder selection.
+pub(crate) fn folder_info(path: &str) -> Option<(String, String)> {
+    let i = folder_index(path)?;
+    let line = folder_count(path).map(|k| items_text(k as usize)).unwrap_or_default();
+    Some((folder_titles()[i].to_string(), line))
 }
 
 pub fn nav_init(h: HWND) {

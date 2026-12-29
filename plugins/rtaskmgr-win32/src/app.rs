@@ -137,6 +137,8 @@ pub enum Act {
     RuleDelete,
     SvcStart,
     SvcStop,
+    SvcAutoOff,
+    SvcAutoOn,
     StartEnable,
     StartDisable,
     BoostOn,
@@ -147,6 +149,7 @@ pub enum Act {
     ToggleAutostart,
     ToggleEtw,
     ToggleGpuTemp,
+    ToggleAllDisks,
     ShowWindow,
     RelaunchAdmin,
     Exit,
@@ -1230,7 +1233,23 @@ impl App {
                 }
                 v
             }
-            Page::Services => vec![MI::Item(t!("Запустить службу", "Start service", ja: "サービスを開始", pt: "Iniciar serviço", zh: "启动服务", es: "Iniciar servicio", de: "Dienst starten", fr: "Démarrer le service", tr: "Hizmeti başlat", tw: "啟動服務", uk: "Запустити службу"), Act::SvcStart), MI::Item(t!("Остановить службу", "Stop service", ja: "サービスを停止", pt: "Parar serviço", zh: "停止服务", es: "Detener servicio", de: "Dienst beenden", fr: "Arrêter le service", tr: "Hizmeti durdur", tw: "停止服務", uk: "Зупинити службу"), Act::SvcStop)],
+            Page::Services => {
+                // J7: the row's autostart is toggleable in place — off when the service starts on its own,
+                // back on when it sits disabled (ours or somebody else's). The same sc.exe path the Startup
+                // page uses, so its delayed-auto memory applies.
+                let name = self.selected_row().map(|r| r.aux.clone()).unwrap_or_default();
+                let (kind, off) = (crate::startup::service_start_kind(&name), crate::startup::svc_off_kind(&name));
+                let mut v = vec![
+                    MI::Item(t!("Запустить службу", "Start service", ja: "サービスを開始", pt: "Iniciar serviço", zh: "启动服务", es: "Iniciar servicio", de: "Dienst starten", fr: "Démarrer le service", tr: "Hizmeti başlat", tw: "啟動服務", uk: "Запустити службу"), Act::SvcStart),
+                    MI::Item(t!("Остановить службу", "Stop service", ja: "サービスを停止", pt: "Parar serviço", zh: "停止服务", es: "Detener servicio", de: "Dienst beenden", fr: "Arrêter le service", tr: "Hizmeti durdur", tw: "停止服務", uk: "Зупинити службу"), Act::SvcStop),
+                ];
+                match (kind, off) {
+                    (Some(2), _) => v.push(MI::Item(t!("Выключить автозапуск", "Turn off autostart", ja: "自動開始をオフ", pt: "Desativar início automático", zh: "关闭自动启动", es: "Desactivar el inicio automático", de: "Autostart ausschalten", fr: "Désactiver le démarrage automatique", tr: "Otomatik başlatmayı kapat", tw: "關閉自動啟動", uk: "Вимкнути автозапуск"), Act::SvcAutoOff)),
+                    (Some(4), _) | (Some(3), Some(_)) => v.push(MI::Item(t!("Включить автозапуск", "Turn on autostart", ja: "自動開始をオン", pt: "Ativar início automático", zh: "开启自动启动", es: "Activar el inicio automático", de: "Autostart einschalten", fr: "Activer le démarrage automatique", tr: "Otomatik başlatmayı aç", tw: "開啟自動啟動", uk: "Увімкнути автозапуск"), Act::SvcAutoOn)),
+                    _ => {}
+                }
+                v
+            }
             Page::Startup => vec![MI::Item(t!("Включить", "Enable", ja: "有効にする", pt: "Ativar", zh: "启用", es: "Habilitar", de: "Aktivieren", fr: "Activer", tr: "Etkinleştir", tw: "啟用", uk: "Увімкнути"), Act::StartEnable), MI::Item(t!("Отключить", "Disable", ja: "無効にする", pt: "Desativar", zh: "禁用", es: "Deshabilitar", de: "Deaktivieren", fr: "Désactiver", tr: "Devre dışı bırak", tw: "停用", uk: "Вимкнути"), Act::StartDisable), MI::Sep, MI::Item(t!("Открыть расположение файла", "Open file location", ja: "ファイルの場所を開く", pt: "Abrir local do arquivo", zh: "打开文件所在位置", es: "Abrir ubicación del archivo", de: "Dateispeicherort öffnen", fr: "Ouvrir l’emplacement du fichier", tr: "Dosya konumunu aç", tw: "開啟檔案位置", uk: "Відкрити розташування файлу"), Act::OpenDir)],
             Page::Rules => {
                 let rule = self.selected_row().and_then(|r| r.key.parse::<usize>().ok())
@@ -1325,6 +1344,7 @@ impl App {
             v.push(MI::Sep);
         }
         v.push(MI::Check(t!("Сводка графиков", "Graph summary view", ja: "グラフ概要ビュー", pt: "Exibição de resumo do gráfico", zh: "图表摘要视图", es: "Vista de resumen de gráficos", de: "Diagrammzusammenfassung", fr: "Vue résumée du graphique", tr: "Grafik özeti görünümü", tw: "圖表摘要檢視", uk: "Зведений перегляд графіків"), Act::ToggleSummary, d.cfg.summary));
+        v.push(MI::Check(t!("Диски рядом", "Disks side by side", ja: "ディスクを並べて表示", pt: "Discos lado a lado", zh: "磁盘并排显示", es: "Discos lado a lado", de: "Festplatten nebeneinander", fr: "Disques côte à côte", tr: "Diskler yan yana", tw: "磁碟並排顯示", uk: "Диски поруч"), Act::ToggleAllDisks, d.cfg.all_disks));
         // patch 2: the same View section the "…" menu carries, so the speed list (with its 2 s step)
         // is identical everywhere instead of an older four-item copy that only this page had
         v.push(MI::Sub(t!("Вид", "View", ja: "表示", pt: "Exibir", zh: "查看", es: "Ver", de: "Ansicht", fr: "Affichage", tr: "Görünüm", tw: "檢視", uk: "Вигляд"), self.speed_menu(&d)));
@@ -1479,9 +1499,23 @@ impl App {
             Act::ToggleSummary => {
                 let mut d = self.data.borrow_mut();
                 d.cfg.summary = !d.cfg.summary;
+                if d.cfg.summary { d.cfg.all_disks = false; } // the two wide views do not stack
                 drop(d);
                 let mut ui = self.ui.borrow_mut();
                 ui.lay = None; // раскладка другая: список ресурсов появляется или исчезает
+                ui.scroll = 0.0;
+                ui.drag = None;
+                drop(ui);
+                self.save_settings();
+                return self.invalidate();
+            }
+            Act::ToggleAllDisks => {
+                let mut d = self.data.borrow_mut();
+                d.cfg.all_disks = !d.cfg.all_disks;
+                if d.cfg.all_disks { d.cfg.summary = false; } // J4: the disks view replaces the summary one
+                drop(d);
+                let mut ui = self.ui.borrow_mut();
+                ui.lay = None;
                 ui.scroll = 0.0;
                 ui.drag = None;
                 drop(ui);
@@ -1660,6 +1694,22 @@ impl App {
     }
 
     fn act_service(&self, row: &Row, act: Act) {
+        if matches!(act, Act::SvcAutoOff | Act::SvcAutoOn) {
+            // J7: the autostart toggle shares the Startup page's service path, marker included
+            let n = row.aux.clone();
+            let on = act == Act::SvcAutoOn;
+            let it = crate::startup::Item { name: n.clone(), command: String::new(), source: crate::startup::SERVICE, enabled: false };
+            self.toast(&match crate::startup::set_enabled(&it, on) {
+                Ok(()) => if on {
+                    tf!("Служба {n}: автозапуск включён обратно", "Service {n}: autostart is back on", ja: "サービス {n}: 自動開始を戻しました", pt: "Serviço {n}: início automático reativado", zh: "服务 {n}：自动启动已恢复", es: "Servicio {n}: inicio automático restaurado", de: "Dienst {n}: Autostart wieder an", fr: "Service {n} : démarrage automatique réactivé", tr: "Hizmet {n}: otomatik başlatma geri açıldı", tw: "服務 {n}：自動啟動已恢復", uk: "Служба {n}: автозапуск увімкнено назад")
+                } else {
+                    tf!("Служба {n}: автозапуск выключен (запуск вручную)", "Service {n}: autostart off (manual start)", ja: "サービス {n}: 自動開始をオフ (手動開始)", pt: "Serviço {n}: início automático desativado (início manual)", zh: "服务 {n}：自动启动已关闭（手动启动）", es: "Servicio {n}: inicio automático desactivado (inicio manual)", de: "Dienst {n}: Autostart aus (manueller Start)", fr: "Service {n} : démarrage automatique désactivé (démarrage manuel)", tr: "Hizmet {n}: otomatik başlatma kapalı (elle başlatma)", tw: "服務 {n}：自動啟動已關閉（手動啟動）", uk: "Служба {n}: автозапуск вимкнено (запуск вручну)")
+                },
+                Err(5) => tf!("Служба {n}: отказано в доступе — запустите от администратора", "Service {n}: access denied - run as administrator", ja: "サービス {n}: アクセスが拒否されました。管理者として実行してください", pt: "Serviço {n}: acesso negado - execute como administrador", zh: "服务 {n}：拒绝访问——请以管理员身份运行", es: "Servicio {n}: acceso denegado; ejecuta como administrador", de: "Dienst {n}: Zugriff verweigert - als Administrator ausführen", fr: "Service {n} : accès refusé — exécutez en tant qu’administrateur", tr: "Hizmet {n}: erişim reddedildi; yönetici olarak aç", tw: "服務 {n}：存取被拒——請以系統管理員身分執行", uk: "Служба {n}: відмовлено в доступі — запустіть від імені адміністратора"),
+                Err(e) => tf!("Служба {n}: ошибка Win32 {e}", "Service {n}: Win32 error {e}", ja: "サービス {n}: Win32 エラー {e}", pt: "Serviço {n}: erro Win32 {e}", zh: "服务 {n}：Win32 错误 {e}", es: "Servicio {n}: error de Win32 {e}", de: "Dienst {n}: Win32-Fehler {e}", fr: "Service {n} : erreur Win32 {e}", tr: "Hizmet {n}: Win32 hatası {e}", tw: "服務 {n}：Win32 錯誤 {e}", uk: "Служба {n}: помилка Win32 {e}"),
+            });
+            return;
+        }
         let start = match act {
             Act::SvcStart => true,
             Act::SvcStop => false,

@@ -344,6 +344,21 @@ impl App {
         }
 
         let m = lay.perf_main;
+        // J4: «диски рядом» — все физические диски сразу, каждый со своим заголовком и графиком; один диск
+        // или пустой список рисуются как обычно. Щелчки остаются в списке слева, вид — только просмотр.
+        if d.cfg.all_disks && !summary {
+            let disks: Vec<&PerfItem> = items.iter().filter(|i| matches!(i.kind, PerfKind::Disk(_))).collect();
+            if disks.len() >= 2 {
+                let gap = g.px(14.0);
+                let cells = side_by_side_cells(m, disks.len() as i32, gap, g.px(220.0));
+                let title_h = g.px(20.0);
+                for (it, cell) in disks.iter().zip(cells.iter()) {
+                    g.text(R::new(cell.l, cell.t, cell.r, cell.t + title_h), &it.title, Font::Small, th.text);
+                    self.draw_graph_block(g, it, R::new(cell.l, cell.t + title_h + g.px(2.0), cell.r, cell.b));
+                }
+                return;
+            }
+        }
         let it = &items[sel_idx];
         let gap = g.px(16.0);
         let name_w = device_width(m.w(), g.text_w(&it.big_title, Font::Huge), g.text_w(&it.device, Font::Big), gap);
@@ -654,6 +669,21 @@ pub struct PerfLayout {
     pub last_bottom: i32,
     pub content_h: i32,
     pub max_scroll: i32,
+}
+
+/// J4: `n` equal cells over `area` for the disks side by side: as many per row as fit at `min_w`,
+/// wrapping to more rows when they do not; every cell keeps the same size, gaps excluded.
+pub fn side_by_side_cells(area: R, n: i32, gap: i32, min_w: i32) -> Vec<R> {
+    if n <= 0 || area.w() <= 0 || area.h() <= 0 { return vec![]; }
+    let n = n.min(32);
+    let cols = ((area.w() + gap) / (min_w.max(1) + gap)).max(1).min(n);
+    let rows = ((n + cols - 1) / cols).max(1);
+    let cw = (area.w() - gap * (cols - 1)) / cols;
+    let ch = (area.h() - gap * (rows - 1)) / rows;
+    (0..n).map(|i| {
+        let (cx, cy) = (area.l + (i % cols) * (cw + gap), area.t + (i / cols) * (ch + gap));
+        R::new(cx, cy, cx + cw, cy + ch)
+    }).collect()
 }
 
 /// Pure geometry for the Performance right pane so drawing, scrolling, and DPI layout share one source of truth.
@@ -1138,6 +1168,34 @@ mod tests {
         assert_eq!(tile_cols(4, 1200, 600), 2);
         assert_eq!(tile_cols(1, 1200, 600), 1);
         assert_eq!(tile_cols(2, 1200, 600), 2);
+    }
+
+    #[test]
+    fn disks_side_by_side_wrap_and_fill_the_area() {
+        use super::side_by_side_cells;
+        let area = crate::ui::R::new(0, 0, 940, 400);
+        // три диска в широкой области — один ряд, ячейки равные
+        let c3 = side_by_side_cells(area, 3, 10, 220);
+        assert_eq!(c3.len(), 3);
+        assert_eq!(c3[0].t, c3[2].t, "one row");
+        assert_eq!(c3[0].w(), c3[2].w(), "equal widths");
+        assert!(c3[2].r <= area.r && c3[2].r - c3[0].l >= area.w() - 3, "the row fills the area, gaps between, integer slack only");
+        // шесть дисков, где в ряд влезают четыре: две строки, без обрезки
+        let c6 = side_by_side_cells(area, 6, 10, 220);
+        assert_eq!(c6.len(), 6);
+        assert!(c6[0].b <= area.b && c6[5].b <= area.b, "cells stay inside");
+        assert!(c6[4].t > c6[0].t && c6[4].t > c6[3].t, "the second row sits below");
+        // узкая область — по одной ячейке в ряд; пустые и вырожденные входы пусты
+        let one = side_by_side_cells(area, 2, 10, 5000);
+        assert_eq!(one.len(), 2);
+        assert_eq!(one[1].l, one[0].l, "stacked");
+        assert!(side_by_side_cells(area, 0, 10, 220).is_empty());
+        assert!(side_by_side_cells(crate::ui::R::new(0, 0, 0, 0), 3, 10, 220).is_empty());
+    }
+
+    #[test]
+    fn narrow_tall_areas_stack_the_processor_tiles() {
+        use super::tile_cols;
         // узкая высокая область укладывает их в колонку
         assert_eq!(tile_cols(4, 300, 1200), 1);
         // вырожденные размеры не делят на ноль

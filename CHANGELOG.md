@@ -102,6 +102,16 @@ every change of this patch is listed as it lands.
 
 ### rust-explorer (This PC)
 
+- **The folders join This PC with their own usage** (patch 2, J6, the folder half): This PC listed
+  drives only, so the tester's "Folder usage" had nothing to sit on. The six user folders Windows'
+  own This PC shows — Desktop, Documents, Downloads, Music, Pictures, Videos — now follow the
+  drives, at the paths `SHGetKnownFolderPath` resolves (a redirected Documents opens the real one),
+  with their own icons and the suite's words for names. Each folder's tile carries its dynamic
+  usage line like a drive's bar: "N items" with the status line's own plurals, counted off the UI
+  thread (Downloads can hold tens of thousands of entries) and refreshed with the listing — the
+  details pane answers the same way ("User folder", the count, the location), the list columns do
+  too, and the folder rows sort nowhere: they keep their places after the drives. Opening one is
+  the ordinary path open, so nothing about folders-in-This-PC is special except being there.
 - **A drive's big picture follows the tile** (patch 2, J3): drive rows sat out the thumbnail
   pipeline — their image was an index into the small 16 px list while the icon view reads the big
   one, so medium and large icon sizes showed blank cells for every drive. Drives now join the
@@ -116,6 +126,31 @@ every change of this patch is listed as it lands.
 
 ### rtaskmgr (the task manager, numbers)
 
+- **A service's autostart is a toggle on its row** (patch 2, J7): the Services page could start and
+  stop a service but never touch its autostart — the tester's RustDesk row had a Start, a Stop and
+  nothing to keep it from launching at boot. Right-clicking a service row now offers "Turn off
+  autostart" when the service starts on its own (Start = auto) and "Turn on autostart" when it sits
+  disabled (by us or by somebody else). The toggle goes through the Startup page's own path
+  (`startup::set_enabled`, `sc.exe config` with the `StartupSvc` marker remembering a
+  delayed-auto service), so both pages agree: a service switched off here keeps its delayed-auto
+  state when switched back on there, and the same access-denied toast explains an unelevated
+  attempt. Services that only start on demand stay out of it — there is nothing honest to flip.
+- **The VBS row admits what the reboot still holds** (patch 2, J9): the Tinkers row reads the
+  configured state honestly, but VBS itself turns over only at the next boot — after switching it
+  off the row said On (the tweak applied) while Windows kept protecting the kernel, and the switch
+  looked like it lied. The row now carries a note when the configured and running states disagree:
+  "still runs until the reboot" or "takes effect after the reboot", from one `Win32_DeviceGuard`
+  probe (`SecurityServicesRunning` contains service 2) taken in the background on the Boost page's
+  first build — it cannot change while the process runs, so one probe is the whole truth. The pure
+  decision (`vbs_restart_note`) is pinned by a test in both directions.
+- **All the disks side by side** (patch 2, J4): every physical disk already had its own entry on the
+  Performance page; seeing them at once meant clicking through them. The page's "…" menu gains
+  "Disks side by side" (remembered in the settings next to the graph summary, and the two wide
+  views trade places instead of stacking): the right pane fills with every disk's graph in equal
+  cells — one row when the cells fit, wrapping to more rows when they do not — each with its own
+  title, drawn by the same graph block the single view uses. The geometry is a pure function
+  (`side_by_side_cells`), pinned by a test: equal cells, the row fills the area, six disks wrap
+  without clipping, a degenerate area returns nothing. Selection stays in the left list.
 - Tracker hygiene (no code): E5 "the monitor's own CPU/disk appetite" is verified done — the
   monitor lists itself with its real CPU and disk numbers like every other row, pinned by the
   model's own-process tests since #476. J4 "disks-side-by-side view" keeps its recon note: every

@@ -194,9 +194,25 @@ fn tasks() -> Vec<Item> {
 
 // ---------- службы ----------
 
-const SERVICES_KEY: &str = r"SYSTEM\CurrentControlSet\Services";
+pub(crate) const SERVICES_KEY: &str = r"SYSTEM\CurrentControlSet\Services";
 /// Службы, отключённые здесь (Start 2 → 3): имя значения = имя службы.
-const SVC_OFF: &str = r"SOFTWARE\WinRust\rtaskmgr\StartupSvc";
+pub(crate) const SVC_OFF: &str = r"SOFTWARE\WinRust\rtaskmgr\StartupSvc";
+
+/// The service's configured autostart (its `Start` value): 2 auto, 3 demand, 4 disabled (J7).
+pub(crate) fn service_start_kind(name: &str) -> Option<u32> {
+    let k = open(HKEY_LOCAL_MACHINE, &format!(r"{SERVICES_KEY}\{name}"), KEY_READ)?;
+    let v = dword(k, "Start");
+    unsafe { RegCloseKey(k) };
+    v
+}
+
+/// What the Startup page remembers about a service it switched off: 1 was auto, 2 was delayed-auto.
+pub(crate) fn svc_off_kind(name: &str) -> Option<u32> {
+    let k = open(HKEY_LOCAL_MACHINE, SVC_OFF, KEY_READ)?;
+    let v = dword(k, name);
+    unsafe { RegCloseKey(k) };
+    v
+}
 
 fn create(r: HKEY, path: &str) -> Option<HKEY> {
     let mut k: HKEY = null_mut();

@@ -389,7 +389,7 @@ pub fn build_rows(d: &Data, c: &BuildCtx) -> Vec<Row> {
             .map(|&id| {
                 use crate::boost::State;
                 let st = crate::boost::state(id, d.is_admin);
-                let text = match &st {
+                let mut text = match &st {
                     State::On => t!("Включено", "On", ja: "オン", pt: "Ligado", zh: "开", es: "Activado", de: "Ein", fr: "Activé", tr: "Açık", tw: "開啟", uk: "Увімкнено").to_string(),
                     State::AlreadySet => t!("Включено (уже было)", "On (already set)", ja: "オン (設定済み)", pt: "Ligado (já definido)", zh: "开（已设置）", es: "Activado (ya establecido)", de: "Ein (bereits gesetzt)", fr: "Activé (déjà configuré)", tr: "Açık (zaten ayarlı)", tw: "開啟（已設定）", uk: "Увімкнено (уже було)").to_string(),
                     State::Off => t!("Выключено", "Off", ja: "オフ", pt: "Desligado", zh: "关", es: "Desactivado", de: "Aus", fr: "Désactivé", tr: "Kapalı", tw: "關閉", uk: "Вимкнено").to_string(),
@@ -397,6 +397,14 @@ pub fn build_rows(d: &Data, c: &BuildCtx) -> Vec<Row> {
                     State::Info(s) => s.clone(),
                     State::Unavailable(s) => tf!("Недоступно: {s}", "Unavailable: {s}", ja: "利用できません: {s}", pt: "Indisponível: {s}", zh: "不可用：{s}", es: "No disponible: {s}", de: "Nicht verfügbar: {s}", fr: "Indisponible : {s}", tr: "Kullanılamıyor: {s}", tw: "無法使用：{s}", uk: "Недоступно: {s}"),
                 };
+                // J9: VBS turns over only at the reboot — when the configured and running states disagree,
+                // the row says so instead of looking like it lied about the state.
+                if id == crate::boost::Id::Vbs {
+                    if let Some(note) = crate::boost::vbs_note() {
+                        text.push_str(" \u{2014} ");
+                        text.push_str(&note);
+                    }
+                }
                 Row {
                     key: id.key().into(),
                     cells: vec![id.title().into(), text, id.desc().into()],

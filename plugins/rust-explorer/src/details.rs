@@ -275,6 +275,8 @@ struct Info {
 }
 
 fn type_label() -> &'static str { t!("Тип", "Type", ja: "種類", pt: "Tipo", zh: "类型", es: "Tipo", de: "Typ", fr: "Type", tr: "Tür", tw: "類型", ko: "유형", uk: "Тип") }
+fn folder_kind_label() -> &'static str { t!("Папка пользователя", "User folder", ja: "ユーザー フォルダー", pt: "Pasta do usuário", zh: "用户文件夹", es: "Carpeta de usuario", de: "Benutzerordner", fr: "Dossier utilisateur", tr: "Kullanıcı klasörü", tw: "使用者資料夾", ko: "사용자 폴더", uk: "Папка користувача") }
+fn items_label() -> &'static str { t!("Элементов", "Items", ja: "項目", pt: "Itens", zh: "项目数", es: "Elementos", de: "Elemente", fr: "Éléments", tr: "Öğe", tw: "項目數", ko: "항목", uk: "Об'єктів") }
 fn size_label() -> &'static str { t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小", es: "Tamaño", de: "Größe", fr: "Taille", tr: "Boyut", tw: "大小", ko: "크기", uk: "Розмір") }
 fn resolution_label() -> &'static str { t!("Разрешение", "Resolution", ja: "解像度", pt: "Resolução", zh: "分辨率", es: "Resolución", de: "Auflösung", fr: "Résolution", tr: "Çözünürlük", tw: "解析度", ko: "해상도", uk: "Роздільна здатність") }
 fn location_label() -> &'static str { t!("Расположение", "Location", ja: "場所", pt: "Local", zh: "位置", es: "Ubicación", de: "Speicherort", fr: "Emplacement", tr: "Konum", tw: "位置", ko: "위치", uk: "Розташування") }
@@ -310,6 +312,13 @@ fn snapshot() -> Info {
     if drive_view {
         if sel.len() == 1 {
             let root = &sel[0].0;
+            if let Some((title, items)) = ui::folder_info(root) {
+                // J6: a user folder's pane: what it is, how much it holds, where it lives
+                let mut fields = vec![Field { cap: type_label(), val: folder_kind_label().to_string() }];
+                if !items.is_empty() { fields.push(Field { cap: items_label(), val: items }); }
+                fields.push(Field { cap: location_label(), val: location_of(&PathBuf::from(root)) });
+                return Info { path: PathBuf::from(root), name: title, fields, icon: if sel[0].4 >= 0 { sel[0].4 } else { info_icon(&PathBuf::from(root), true) }, can_props: true, pic: false };
+            }
             let (title, kind, cap) = ui::drive_info(root).unwrap_or_else(|| (root.clone(), "", None));
             let mut fields = vec![];
             if !kind.is_empty() { fields.push(Field { cap: type_label(), val: kind.to_string() }); }
