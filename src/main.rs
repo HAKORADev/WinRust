@@ -163,6 +163,18 @@ const PLUGINS: &[Plugin] = &[
         glyph: "\u{E91B}", // picture
     },
     Plugin {
+        name: "winrterminal",
+        title: Tr("Терминал", "Terminal", "ターミナル", "Terminal", "终端"),
+        group: APPS,
+        desc: Tr("Терминал WinRust: обёртка над CMD и PowerShell (и своими профилями — например .bat для окружения Python) в одном окне с вкладками, прозрачностью, настройкой шрифта и прокруткой. Файл в Program Files\\WinRust и ярлык в меню Пуск.", "WinRust's terminal: a wrapper on top of CMD and PowerShell (plus the user's own profiles — e.g. a .bat that activates a Python env) in one tabbed window, with transparency, font settings and scrollback. A file in Program Files\\WinRust and a Start menu shortcut.", "WinRust のターミナル: CMD と PowerShell (独自プロファイルも — Python 環境を有効化する .bat など) を 1 つのタブ付きウィンドウにまとめたもの。透明度、フォント設定、スクロールバックに対応。Program Files\\WinRust にファイルがあり、スタート メニューにショートカットが作られます。", "Terminal do WinRust: um wrapper sobre o CMD e o PowerShell (e perfis próprios — por exemplo, um .bat que ativa um ambiente Python) numa única janela com abas, transparência, configuração de fonte e histórico de rolagem. Um arquivo em Program Files\\WinRust e um atalho no menu Iniciar.", "WinRust 终端：把 CMD、PowerShell（以及用户自己的配置档，例如激活 Python 环境的 .bat）包进一个带标签页的窗口，支持透明度、字体设置和回滚缓冲。文件在 Program Files\\WinRust 里，并建立开始菜单快捷方式。"),
+        warn: Tr("Ничего системного не меняется: файл в Program Files и ярлык в меню Пуск.", "Nothing in the system is changed: a file in Program Files and a Start menu shortcut.", "システムは何も変更されません: Program Files 内のファイルとスタート メニューのショートカットのみです。", "Nada no sistema é alterado: um arquivo em Program Files e um atalho no menu Iniciar.", "不更改系统里的任何东西：只在 Program Files 里放一个文件，并建一个开始菜单快捷方式。"),
+        installed: || has_exe("winrterminal.exe"),
+        actions: Some((terminal_install, terminal_uninstall)),
+        settings: false,
+        bulk: true,
+        glyph: "\u{E756}", // command prompt
+    },
+    Plugin {
         name: "rust-settings",
         title: Tr("Параметры", "Settings", "設定", "Configurações", "设置"),
         group: APPS,

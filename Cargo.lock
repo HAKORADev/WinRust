@@ -3854,6 +3854,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "winrterminal"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
+ "winrust-common",
+]
+
+[[package]]
 name = "winrust-common"
 version = "0.1.0"
 dependencies = [

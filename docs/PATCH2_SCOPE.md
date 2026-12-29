@@ -245,8 +245,9 @@ and when the time is up a tray balloon plus a one-OK message box asks before the
 
 ## P. Deferred by design
 
-M1(p3) rustyfiles good parts; K WinRTerminal — its own dedicated sub-project, never started
-inside a round tick.
+M1(p3) rustyfiles good parts. K WinRTerminal left this section on 2026-12-29: the user lifted the
+"never inside a tick" gate and ordered the terminal built as patch-2 work ("even if you will split
+it into 10 rounds, just do it and accurately") — its captured spec is section R.
 
 ## Q. Notepad batch (round 12 user asks) — done except the highlighter
 
@@ -256,9 +257,70 @@ inside a round tick.
 | Q2 | An option to render/view Markdown files in their normal look | done (round 12 — View → "Rendered view" (Ctrl+M) on `.md`/`.markdown`/`.mdown`/`.mkd`/`.mdwn` tabs renders the tab's own text through `md.rs` (Markdown → RTF, pure ASCII) into the read-only rich-text window; 12 tests pin the writer) |
 | Q3 | The coding-language parsers/highlighters ("not sure if done or not") | **waves 1-3 done** (rounds 20-21): the notepad's View menu gains "Syntax colors" — the tab's text goes through the new pure tokenizer (`highlight.rs`) into the read-only rich-text window, colored from the user's own theme (keywords = lightened accent, strings/numbers fixed hues pulled toward the text colour, comments dim), so dark, light and overridden palettes all read. **Wave 1** (round 20): Rust, C, C++, C#, Java, Python, JS, TS, JSON, TOML, YAML, XML, HTML, CSS by extension. **Wave 2** (round 21): Go, PHP, Ruby, Lua, SQL, Kotlin, Swift, Shell, PowerShell, INI, Makefile (by bare name too — it has no extension) and Diff — Go backtick strings span lines without escapes, Lua's `--[[ ]]`/`[[ ]]` span lines with the block matched before the `--` line comment, SQL keywords match in any case, PHP takes both `//` and `#`, PowerShell `<# #>` spans lines, Kotlin/Swift `"""` spans lines, INI colors sections/keys/comments, Makefile colors the names before `=`/`:` and leaves tab-run recipe lines plain, a patch colors `+`/`-`/`@@` lines with `+++`/`---` headers plain. **Wave 3** (round 21): Edit → "Go to line…" (Ctrl+G, id 21) — 1-based ask, 0 counts as 1, an overshoot clamps to the last line, non-numbers say so; the mapping is the pure `goto_target`, pinned by a test. The guarantee is nothing shows wrongly: the token slices rebuild the source exactly (pinned per language), missed keywords stay plain, unterminated strings/comments color to their end, Rust raw strings count their `#`s, lifetimes do not pair across quotes, C `#` directives color whole, Python triples span lines, XML tag names + attribute values, CSS hex numbers. 19 tests on the module; host replicas `scripts/verify_replica_r20.sh` and `scripts/verify_replica_r21.sh`. Later wave (queued): the editor pane itself, the theme picker. |
 
-## Handoff notes for the next tick
+## R. WinRTerminal — the user's spec (captured 2026-12-29, before any code)
+
+Written down because the user found the original terminal talk was never recorded (the tracker
+only carried "K WinRTerminal — its own dedicated sub-project, never started"). This section is
+the verbatim intent from the user's messages; nothing below is invented.
+
+**WinRTerminal / winrterminal** — a terminal emulator that matches the WinRust vibe:
+- Design reference: Microsoft's open-source Windows Terminal project — "take a look so you build a
+  cool design".
+- A wrapper on top of CMD and PowerShell with one interface (tabs, one window).
+- "That opacity stuff" — per-window transparency.
+- A proper font that supports different Unicodes.
+- Settings so users can add different fonts, tweak stuff, and add their own terminals — e.g. a .bat
+  file that activates a Python environment, or one that sets up C/C++ compiling (custom profiles).
+- "winrterminal should be an installable thing from the main installer, it's worth it!"
+
+**wish (windows shell) — native bash on Windows, no WSL:**
+- Add bash/zsh to the terminal as well — there are existing projects that bring bash to Windows;
+  integrate it so it is usable here, then update the idea.
+- Linux GNU core utilities inside that bash thing, so developers get native bash on Windows that
+  is not a WSL: "port each one to native windows code".
+- The shell itself: "develop native bash/zsh ... wrap it in our terminal wrapper ... write it in
+  pure C/C++ native bare bones code to be accurate, then the terminal emulator in rust for now ofc".
+- The user's own name for it: "like wish (windows shell) — anyway word Wish sounds cool too".
+- Right-click context menu: in the terminal option, add "open bash terminal" here.
+- Pace: "go go! even if you will split it into 10 rounds, just do it and accurately".
+
+**Round plan (patch-2, terminal track):**
+- Round 23: WinRTerminal v1 — ConPTY-backed window, tabs, profiles (Command Prompt, PowerShell,
+  custom .bat profiles from the settings file), opacity, font family/size settings, UTF-8 in/out
+  with a double-width-aware grid, scrollback, copy/paste, an "open here" argument so explorer and
+  Win+R can spawn it in a folder; the pure VT parser module pinned by host-replica tests.
+- Round 24: context-menu integration ("Open Terminal here" in rust-explorer's right-click and the
+  WinRust Settings right-click page; the "open bash terminal" row goes live the round wish lands),
+  the installer list entry, and a Windows Terminal design-study pass (themes, opacity slider).
+- Round 25+: wish in C — a bash-like POSIX shell interpreter (lex/parse/exec, pipes, redirections,
+  env, globs) built as bare C against the Windows CRT, then the GNU coreutils subset in the same
+  style (wave 1: ls cp mv cat echo mkdir rm touch pwd head tail wc grep; later waves by use). wish
+  ships as wish.exe next to winrterminal.exe; the emulator gains a "wish" profile and the "open
+  bash terminal" menu row. Honest naming: this is a new shell inspired by bash, not GNU bash
+  itself — full bash compatibility is out of reach and not promised; the user's own "wish" name
+  makes that the design, not a shortfall.
+- Every wave lands with the standing gates (clippy `-D warnings` on the Windows target, zh-TW zero
+  errors, host replicas for the pure halves) and a CHANGELOG entry.
+
+## S. The original "holy feedback" vs the tracker (audit 2026-12-29)
+
+The user reported "docs/patch2_scope.md lists tons of things still pending". Audited: the copy
+that said that was the round-20 backup (`upload/patch2-backup/PATCH2_SCOPE.md`); the current
+tracker is 75/75 report items done (round 22). Everything from the original feedback is done or
+tracked except the terminal (section R), C4 (deferred by design) and M1(p3) (patch 3 by
+definition). The debloater the user missed: their script (`upload/services_debloater.bat`) is the
+debloat plugin's `services` group (the kill list) plus the `hibernate` and `watermark` groups
+(the script's parts 3-5); toggled from Task Manager → Tinkers page ("Services debloater",
+`Id::SvcKill` in `rtaskmgr-win32/src/boost.rs`) with per-group undo files, honestly labelled
+(printing, search indexing and shadow copies stop — the description says so). It shipped before
+round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
+
+- Round 23 (2026-12-29, live session): K un-gated by the user — the terminal talk is captured
+  verbatim in section R BEFORE any code, the debloater audit is section S, and WinRTerminal v1
+  ships this round (plugins/winrterminal: ConPTY, tabs, profiles, opacity, fonts, VT parser with
+  replica tests). After this round the runner's "do not start K" line is obsolete.
 
 - Round 22 shipped: the last four report items, done on documented interpretations (the tester's
   one-line wording for each never arrived; the user ordered them closed). Pushed as `b978aec`

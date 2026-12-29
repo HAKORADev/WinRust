@@ -321,6 +321,22 @@ pub(crate) fn pv_uninstall() -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn terminal_dir() -> PathBuf {
+    winrust_dir()
+}
+
+/// WinRTerminal: the ConPTY terminal over CMD/PowerShell/custom profiles. A file in the WinRust
+/// folder and a "WinRTerminal" Start menu shortcut; nothing else in the system changes.
+pub(crate) fn terminal_install() -> Result<(), String> {
+    tool_install("winrterminal.exe", &terminal_dir(), Some("WinRTerminal"))?;
+    Ok(())
+}
+
+pub(crate) fn terminal_uninstall() -> Result<(), String> {
+    tool_remove("winrterminal.exe", &terminal_dir(), Some("WinRTerminal"));
+    Ok(())
+}
+
 /// Installing = applying: debloat.exe --apply writes an undo file first, uninstalling plays it back.
 pub(crate) fn db_install() -> Result<(), String> {
     tool_install("debloat.exe", &db_dir(), None)?;

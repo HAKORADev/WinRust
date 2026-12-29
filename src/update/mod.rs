@@ -92,6 +92,7 @@ fn targets(name: &str) -> Vec<PathBuf> {
         "wintools.exe" => vec![wt_dir().join(name)],
         "wiztree.exe" => vec![wz_dir().join(name)], // never Program Files\wiztree: that path is also the real WizTree.exe (#410)
         "photoview.exe" | "rust-settings.exe" | "rust-shortcuts.exe" | "purge.exe" => vec![pf.join(name.trim_end_matches(".exe")).join(name)],
+        "winrterminal.exe" => vec![terminal_dir().join(name)],
         _ => vec![],
     };
     v.extend(legacy_targets(name));
@@ -122,6 +123,7 @@ fn plugin_files(plugin: &str) -> Vec<(&'static str, PathBuf)> {
         "rust-explorer" => vec![("rust-explorer.exe", rx_dir().join("rust-explorer.exe")), ("rs-shell.exe", rx_dir().join("rs-shell.exe"))],
         "wiztree" => vec![("wiztree.exe", wz_dir().join("wiztree.exe"))],
         "photoview" => vec![("photoview.exe", pv_dir().join("photoview.exe"))],
+        "winrterminal" => vec![("winrterminal.exe", terminal_dir().join("winrterminal.exe"))],
         "rust-settings" => vec![("rust-settings.exe", st_dir().join("rust-settings.exe")), ("rs-wallpaper.exe", st_dir().join("rs-wallpaper.exe"))],
         "rust-shortcuts" => vec![("rust-shortcuts.exe", ks_dir().join("rust-shortcuts.exe"))],
         _ => vec![],

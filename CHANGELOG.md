@@ -100,6 +100,30 @@ every change of this patch is listed as it lands.
   filled from Explorer's own pins the first time (#1109). A dedicated editor dialog would be new
   work and needs the report's wording.
 
+### winrterminal (new: the terminal, patch 2 item K)
+
+- **WinRTerminal v1 lands** (patch 2, K — the user's spec is section R of the scope doc): a new
+  `plugins/winrterminal` crate builds `winrterminal.exe`, a ConPTY-backed terminal emulator with
+  the WinRust graphite look. One window, many tabs (Ctrl+Shift+T / Ctrl+Shift+W / Ctrl+Tab), each
+  tab its own pseudo console. Profiles: Command Prompt, PowerShell, and the user's own — lines in
+  `%APPDATA%\winrterminal\config.txt` like `profile Python env = C:\env\activate.bat`, so a .bat
+  that activates a Python env or sets up a C/C++ build is one menu row away. The "opacity stuff"
+  is real (a layered window, presets 100..60 % in the right-click menu, persisted), the font is
+  configurable (family/size, Ctrl+= / Ctrl+-, a monospaced ClearType face, DPI-aware), and the
+  renderer is a full VT parser written as a pure std module (`vt.rs`): SGR 16/256/truecolor,
+  bold/underline/reverse, cursor moves, erase/insert/delete, scroll regions (DECSTBM), alt
+  screens (?1049), bracketed paste, app cursor keys, OSC titles, DSR/DA replies — so cmd,
+  PowerShell and full-screen apps render right, and CJK/emoji take their two cells (wide-aware
+  wrapping, no half glyphs). Scrollback up to 2000 lines on the wheel, drag-to-select +
+  Ctrl+Shift+C copies, Ctrl+Shift+V pastes (bracketed when the shell asks), the tab shows the
+  shell's title from OSC, an exited shell leaves the tab open with an "Enter closes" note, and
+  `--cwd` / `--profile` arguments let other components open it in a folder later. The installer
+  carries it as a new "Terminal" component (file + Start menu shortcut, honestly labelled, nothing
+  else in the system changes). Tests: 23 on the VT parser + 6 on the config parser, all pure std
+  — host replica `scripts/verify_replica_r23.sh`; the Windows half is compile-checked
+  (clippy `-D warnings` on the windows-gnu target). The wish shell (native bash in C) and the
+  context-menu rows stay queued — rounds 24-25 of the terminal track.
+
 ### rust-explorer (This PC)
 
 - **The folders join This PC with their own usage** (patch 2, J6, the folder half): This PC listed

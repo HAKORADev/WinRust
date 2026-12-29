@@ -80,6 +80,7 @@ pub(crate) fn plugin_files_for(base: &Path, name: &str) -> Vec<PathBuf> {
         "wintools" => &["wintools.exe"],
         "debloat" => &["debloat.exe"],
         "purge" => &["purge.exe"],
+        "winrterminal" => &["winrterminal.exe"],
         _ => &[],
     };
     files.iter().map(|f| dir.join(f)).collect()
