@@ -306,7 +306,10 @@ the verbatim intent from the user's messages; nothing below is invented.
   bash, not GNU bash itself — full bash compatibility is out of reach and not promised; the
   user's own "wish" name makes that the design, not a shortfall, and wutils prints its honest
   subset (no `( )` regex groups, no `ls` owners, no `touch -t`) rather than pretending.
-  Later coreutils waves by use, next one queued as round 27.
+  **Wave 2 shipped (`6fd448f`, run 52863599987)**: `sort uniq sed find ln rmdir dirname
+  basename tee sleep true false yes date df du` in the same multi-call exe (29 applets), plus
+  the wave-1 gap-fills (`ls -R`, `head/tail -c`, `grep -w`, `mkdir -v`). Later coreutils waves
+  by use, next one queued as round 28.
 - Every wave lands with the standing gates (clippy `-D warnings` on the Windows target, zh-TW zero
   errors, host replicas for the pure halves) and a CHANGELOG entry.
 
@@ -325,6 +328,46 @@ round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
 
+- Round 27 shipped, green on the second CI try (2026-12-31, this tick): **wutils wave 2, the
+  wave-2 coreutils subset**, landed as `3fdb119` + the CI-fix round **`6fd448f`**, green run
+  **52863599987** on `6fd448f`; the release asset rebuilds on the green tip. What landed:
+  1. `plugins/winrterminal/wutils/wu_wave2.c` — `sort uniq sed find ln rmdir dirname basename
+     tee sleep true false yes date df du` join the busybox table (**29 applets now**), wish's
+     fallback picks them up through the shared `wu_applets.h` with no changes on its side.
+     Honest scope printed in wutils' usage: sort -r -n -u -f -kN; uniq -c -d -u -i; sed's
+     s/d/p/q with N, $, /re/ and N,M addresses (no `( )` groups, no backrefs, no -i); find
+     ANDs -name -iname -type -maxdepth -mtime with -print (implied) and -delete (depth-first,
+     refusing . .. and roots) behind `wu_fnmatch`; df/du in byte sizes; date's +FORMAT knows
+     %Y %m %d %H %M %S %T %F %%; ln does hard links and -s symlinks (honest error on stock
+     Windows). The usage also warns that System32's own find.exe/sort.exe win on PATH in wish —
+     `wutils find ...` reaches the applets directly.
+  2. **Wave-1 gap-fills**: `ls -R` (subdirs in listing order, headers, GNU block spacing),
+     `head/tail -c N`, `grep -w` (word boundaries for the regex subset and -F), `mkdir -v`.
+  3. **The regex engine gained positions**: one shared engine now backs `wu_rx_match_ex`, the
+     new `wu_rx_search_ex` (match offsets from an offset — what sed's s needs) and
+     `wu_rx_word_match_ex` (-w). Anchor-only patterns fixed: `^$` matches an empty line, `$`
+     anchors the end of any line (the r26 loop never tried the end position). **129 unit
+     checks** in `wu_tests.c`.
+  4. **wish's POSIX fallback is cd-independent**: the replica branch looked for wutils in the
+     cwd, so `cd` stranded it; it now resolves the exe's own folder first (procfs), then
+     argv[0]'s folder, then the cwd copy — the same story the Windows branch always had.
+  5. `scripts/verify_replica_r27.sh`: the 129-check unit harness plus an end-to-end battery
+     (every wave-2 applet, the gap-fills, and the fallback through an empty PATH after a cd).
+     r25 (95 checks) and r26 stay green on the same sources; the r26 build line now carries
+     wu_wave2.c.
+  The CI round one failed on a bug class the r25 note predicted but only half-fixed: clang's
+  **harmless** `-Wstring-compare` note on `wu_yes`'s string-literal compare still killed the
+  build, because pwsh 7.4 turns a *redirected* native stderr line (2>&1) into an ErrorRecord
+  even with PSNativeCommandUseErrorActionPreference off — only the un-redirected case was
+  covered. Fixed both ways: `yes` owns its joined word through a flag, and `Build-CExe` now
+  lowers ErrorActionPreference around the compiler calls via `Invoke-CCompiler` (exit code
+  alone decides). The audit-per-_WIN32-include lesson stands; add: keep clang-warning-quiet
+  too, the replica's gcc is laxer than the CI's clang.
+  NEXT (round 28): **coreutils wave 3** in the same exe — candidates by use: `seq cut tr env
+  which stat nl`, plus the wave-2 gap-fills worth doing first if time is tight (`uniq -f/-s`,
+  `sort -h`, `sed` addresses with `!` negation, `find -newer`). Same discipline: dual branch,
+  clang-quiet C (no string-literal compares, no unused variables), replica script per tick,
+  additive-only changes to `wu_applets.h`, and the payload/purpose notes in the usage text.
 - Round 26 shipped and green on the first CI try (2026-12-31, this tick): **wutils, the wave-1
   coreutils subset in bare C**, landed as `03d6fb1`, green run **52798932145**; the release asset
   rebuilds on the green tip. What landed:
