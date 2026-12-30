@@ -10,6 +10,42 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### wutils (the wave-1 tools, round 26 of the terminal track)
+
+- **wutils v1, the wave-1 file and text tools in bare C** (patch 2, R — round 26):
+  `plugins/winrterminal/wutils/` carries the GNU-coreutils-flavoured subset from the plan's
+  wave 1 — `cat cp echo grep head ls mkdir mv pwd rm tail touch wc` — as ONE multi-call exe,
+  busybox-style: `wutils ls ...` dispatches on the first argument, a copy under an applet name
+  dispatches on its own basename, anything else prints the honest usage. The Windows side does
+  its path work through wide APIs (FindFirstFileW, CreateDirectoryW, MoveFileExW with a
+  copy+delete cross-volume fallback, CopyFileW, SetFileTime) with UTF-8 in and out through the
+  shell's codec; the POSIX branch mirrors every primitive so the host replica builds and tests
+  the same logic. Honest scope, printed in the usage: grep speaks a regex subset (literal, `.`,
+  `*`, `^`, `$`, `[class]` with ranges/negation/leading `]`, `\x` escapes; `-E` adds top-level
+  `|`, `+`, `?` and `{m}` `{m,}` `{m,n}` — no `( )` grouping, `-F` is plain text), `ls -l`
+  shows mode/size/date but no owners, `touch` has no `-t`, `head`/`tail` count lines only.
+- **The host replica r26** (patch 2): `scripts/verify_replica_r26.sh` compiles the unit harness
+  (`wu_tests.c`: 84 checks over the regex subset incl. anchors, classes, escapes, braces,
+  alternation, the `( )` rejection and a pathological-pattern bound; the applet table and
+  basename dispatch incl. `.exe` stripping; mode strings; path joins) and then runs the real
+  multi-call exe and a real `wish` through an end-to-end battery on a temp tree: every applet's
+  happy path and exit codes (2 usage, 1 errors, grep 0/1/2), `cp`/`mv` into directories,
+  `cp -r`, `rm -r` with the dot and preserve-root guards, `ls -1`/plain/`-l` shapes, `echo -n`
+  /`-e`, and the shell fallback (`cd a; ls -1`, `cat | wc -l`, `echo | grep | wc -l`).
+- **wish falls back to wutils** (patch 2): `wish_exec.c` includes the shared
+  `wu_applets.h` table, and an external command CreateProcess cannot resolve (error 2/3) whose
+  name is an applet is retried through the `wutils.exe` that ships beside wish — so `ls`,
+  `grep`, `wc` & friends work in the shell with one exe in the payload, a real tool on PATH
+  still wins, and a name in no table still reports `command not found` (127). The POSIX replica
+  branch retries through `wutils` in the same folder. wish without a sibling wutils keeps
+  working, it just reports not-found.
+- **The build and the payload** (patch 2): `build-plugins.ps1` gained the same compiler cascade
+  for `wutils.exe` (clang, cl, vswhere, gcc — refactored into `Build-CExe`/`Outdated` helpers
+  shared with the wish block; wutils links the shell's `wish_util.c`/`wish_utf.c`), payload.txt
+  carries it beside wish.exe, and the installer's Terminal component installs and removes it in
+  the WinRust folder with no shortcut of its own (plugin_files_for, the update targets and the
+  payload-name stale check all list it).
+
 ### wish (the shell, round 25 of the terminal track)
 
 - **wish v1, a new shell in bare C** (patch 2, R — round 25): `plugins/winrterminal/wish/` carries

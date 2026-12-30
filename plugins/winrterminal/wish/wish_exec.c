@@ -9,6 +9,7 @@
  * POSIX path (the host replica build): fork/exec/pipe, builtins inside pipelines via fork.
  * No platform code leaks into lex/parse/expand/glob. */
 #include "wish.h"
+#include "../wutils/wu_applets.h" /* the wave-1 applet table, shared with wutils.exe */
 
 #include <errno.h>
 
@@ -349,6 +350,28 @@ static char *self_exe_path(void) {
     return wish_utf8(w);
 }
 
+/* The multi-call wutils.exe ships beside wish.exe after the install; the full path when the
+ * file is really there, NULL otherwise (a portable wish copy without wutils keeps working, it
+ * just reports not-found for the applet names). */
+static char *wutils_path(void) {
+    char *self = self_exe_path();
+    if (!self) return NULL;
+    const char *base = self;
+    for (const char *p = self; *p; p++) if (*p == '/' || *p == '\\') base = p + 1;
+    size_t dir = (size_t)(base - self);
+    char *p = (char *)malloc(dir + strlen("wutils.exe") + 1);
+    if (!p) { free(self); return NULL; }
+    memcpy(p, self, dir);
+    strcpy(p + dir, "wutils.exe");
+    free(self);
+    wchar_t *w = wish_utf16(p);
+    if (!w) { free(p); return NULL; }
+    DWORD a = GetFileAttributesW(w);
+    free(w);
+    if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_DIRECTORY)) { free(p); return NULL; }
+    return p;
+}
+
 static HANDLE open_redirect_file(const char *file, int kind) {
     wchar_t *w = wish_utf16(file);
     if (!w) return INVALID_HANDLE_VALUE;
@@ -481,15 +504,38 @@ static int exec_pipeline_win(Cmd *cmds, int bg) {
         } else if (first_word_is_builtin(c)) {
             status = spawn_builtin(argvs[i], in, out, err);
         } else {
-            Buf cl; buf_init(&cl);
-            for (int a = 0; argvs[i][a]; a++) { if (a) buf_putc(&cl, ' '); quote_arg(&cl, argvs[i][a]); }
-            char *line = buf_take(&cl);
+            char *line;
+            {
+                Buf cl;
+                buf_init(&cl);
+                for (int a = 0; argvs[i][a]; a++) { if (a) buf_putc(&cl, ' '); quote_arg(&cl, argvs[i][a]); }
+                line = buf_take(&cl);
+            }
             DWORD pid = 0;
             HANDLE h = spawn_one(line, in, out, err, &pid);
+            if (!h && wu_applet_id_of_arg0(argvs[i][0]) >= 0) {
+                /* the wave-1 tools: an applet name CreateProcess could not resolve rides the
+                 * wutils.exe beside us before the "command not found" line */
+                DWORD e = GetLastError();
+                if (e == 2 || e == 3 /* FILE_NOT_FOUND / PATH_NOT_FOUND */) {
+                    char *wu = wutils_path();
+                    if (wu) {
+                        Buf cl;
+                        buf_init(&cl);
+                        quote_arg(&cl, wu);
+                        for (int a = 0; argvs[i][a]; a++) { buf_putc(&cl, ' '); quote_arg(&cl, argvs[i][a]); }
+                        char *line2 = buf_take(&cl);
+                        h = spawn_one(line2, in, out, err, &pid);
+                        free(line2);
+                        free(wu);
+                    }
+                }
+            }
             free(line);
             if (!h) {
                 DWORD e = GetLastError();
-                fprintf(stderr, "wish: %s: %s\n", argvs[i][0], e == 2 ? "command not found" : "cannot start");
+                fprintf(stderr, "wish: %s: %s\n", argvs[i][0],
+                        (e == 2 || e == 3) ? "command not found" : "cannot start");
                 status = 127;
             } else if (bg && last) {
                 printf("[%lu] %lu\n", (unsigned long)pid, (unsigned long)pid);
@@ -627,6 +673,20 @@ static int exec_pipeline_posix(Cmd *cmds, int bg) {
             if (!argvs[i][0]) _exit(127);
             if (builtin_id(argvs[i][0])) _exit(run_builtin_argv(argvs[i]));
             execvp(argvs[i][0], argvs[i]);
+            if (errno == ENOENT && wu_applet_id_of_arg0(argvs[i][0]) >= 0 &&
+                access("wutils", X_OK) == 0) {
+                /* the wave-1 tools ship as wutils beside wish; the replica layout keeps them
+                 * in one folder, so the child retries through the multi-call dispatch */
+                int n = 0;
+                while (argvs[i][n]) n++;
+                char **nv = (char **)malloc((size_t)(n + 2) * sizeof(char *));
+                if (nv) {
+                    nv[0] = (char *)"wutils";
+                    for (int a = 0; a < n; a++) nv[a + 1] = argvs[i][a];
+                    nv[n + 1] = NULL;
+                    execv("wutils", nv);
+                }
+            }
             fprintf(stderr, "wish: %s: %s\n", argvs[i][0], errno == ENOENT ? "command not found" : "cannot start");
             _exit(errno == ENOENT ? 127 : 126);
         }

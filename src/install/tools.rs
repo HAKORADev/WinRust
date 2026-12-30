@@ -327,16 +327,19 @@ pub(crate) fn terminal_dir() -> PathBuf {
 
 /// WinRTerminal: the ConPTY terminal over CMD/PowerShell/custom profiles. A file in the WinRust
 /// folder and a "WinRTerminal" Start menu shortcut; wish.exe (round 25's bash-like shell) rides
-/// along beside it with no shortcut of its own. Nothing else in the system changes.
+/// along beside it with no shortcut of its own, and wutils.exe (round 26's wave-1 tools) rides
+/// beside wish so the shell's `ls`, `grep` & friends resolve. Nothing else in the system changes.
 pub(crate) fn terminal_install() -> Result<(), String> {
     tool_install("winrterminal.exe", &terminal_dir(), Some("WinRTerminal"))?;
     tool_install("wish.exe", &terminal_dir(), None)?;
+    tool_install("wutils.exe", &terminal_dir(), None)?;
     Ok(())
 }
 
 pub(crate) fn terminal_uninstall() -> Result<(), String> {
     tool_remove("winrterminal.exe", &terminal_dir(), Some("WinRTerminal"));
     tool_remove("wish.exe", &terminal_dir(), None);
+    tool_remove("wutils.exe", &terminal_dir(), None);
     Ok(())
 }
 

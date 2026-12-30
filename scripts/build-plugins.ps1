@@ -14,21 +14,10 @@ function Build([string]$dir, [string[]]$a) {
 Build $root '--workspace', '--exclude', 'plugin-launcher' # the launcher embeds payload\, so it is built after the copy
 Build "$root\plugins\rust-search" @()                     # outside the workspace (needs panic = unwind, see Cargo.toml)
 
-# wish (round 25): a bare C shell compiled straight to target\release\wish.exe. The first C
-# compiler on the list wins: clang (no environment dance), cl (a dev prompt), the VS developer
-# environment via vswhere (CI's plain step has no cl on PATH), gcc. A source change rebuilds it.
-$wishSrc = "$root\plugins\winrterminal\wish"
-$wishExe = "$root\target\release\wish.exe"
-$wishDirty = $true
-if (Test-Path $wishExe) {
-    $wishTime = (Get-Item $wishExe).LastWriteTime
-    $wishDirty = $false
-    foreach ($f in @(Get-ChildItem "$wishSrc\*.c" -ErrorAction SilentlyContinue) + @(Get-ChildItem "$wishSrc\*.h" -ErrorAction SilentlyContinue)) {
-        if ($f -and $f.LastWriteTime -gt $wishTime) { $wishDirty = $true }
-    }
-}
-if ($wishDirty) {
-    $wishFiles = Get-ChildItem "$wishSrc\*.c" | Where-Object { $_.Name -ne 'wish_tests.c' } | ForEach-Object { $_.FullName }
+# wish (round 25) and wutils (round 26): bare C compiled straight into target\release. The first
+# C compiler on the list wins: clang (no environment dance), cl (a dev prompt), the VS developer
+# environment via vswhere (CI's plain step has no cl on PATH), gcc. A source change rebuilds.
+function Build-CExe([string]$exe, [string[]]$files) {
     $clang = Get-Command clang -ErrorAction SilentlyContinue
     $cl = Get-Command cl -ErrorAction SilentlyContinue
     $gcc = Get-Command gcc -ErrorAction SilentlyContinue
@@ -38,29 +27,58 @@ if ($wishDirty) {
         if ($dev) { $devcmd = Join-Path $dev 'Common7\Tools\VsDevCmd.bat'; if (Test-Path $devcmd) { $cl = $devcmd } }
     }
     if ($clang) {
-        $out = & clang -O2 -o $wishExe @wishFiles 2>&1
+        $out = & clang -O2 -o $exe @files 2>&1
         $out | ForEach-Object { Write-Host "$_" }
-        if ($LASTEXITCODE) { throw 'wish: clang failed' }
+        if ($LASTEXITCODE) { throw "${exe}: clang failed" }
     } elseif ($cl -is [string]) {
         # cl is not directly runnable: one temp .cmd file sets the VS environment and compiles
         # (a temp file dodges cmd /c's nested-quote stripping)
-        $bat = Join-Path $env:TEMP 'build-wish.cmd'
-        $clArgs = ($wishFiles | ForEach-Object { "`"$_`"" }) -join ' '
-        "@echo off`r`ncall `"$cl`" -arch x64 >nul`r`ncl /nologo /O2 /Fe:`"$wishExe`" $clArgs`r`n" | Set-Content -Path $bat -Encoding ASCII
+        $bat = Join-Path $env:TEMP ('build-' + (Split-Path $exe -Leaf) + '.cmd')
+        $clArgs = ($files | ForEach-Object { "`"$_`"" }) -join ' '
+        "@echo off`r`ncall `"$cl`" -arch x64 >nul`r`ncl /nologo /O2 /Fe:`"$exe`" $clArgs`r`n" | Set-Content -Path $bat -Encoding ASCII
         $out = cmd /c $bat 2>&1
         $out | ForEach-Object { Write-Host "$_" }
-        if ($LASTEXITCODE) { throw 'wish: cl failed' }
+        if ($LASTEXITCODE) { throw "${exe}: cl failed" }
     } elseif ($cl) {
-        $out = & cl /nologo /O2 /Fe:"$wishExe" @wishFiles 2>&1
+        $out = & cl /nologo /O2 /Fe:"$exe" @files 2>&1
         $out | ForEach-Object { Write-Host "$_" }
-        if ($LASTEXITCODE) { throw 'wish: cl failed' }
+        if ($LASTEXITCODE) { throw "${exe}: cl failed" }
     } elseif ($gcc) {
-        $out = & gcc -O2 -o $wishExe @wishFiles -lshell32 2>&1
+        $out = & gcc -O2 -o $exe @files -lshell32 2>&1
         $out | ForEach-Object { Write-Host "$_" }
-        if ($LASTEXITCODE) { throw 'wish: gcc failed' }
+        if ($LASTEXITCODE) { throw "${exe}: gcc failed" }
     } else {
-        throw 'wish: no C compiler found (clang, cl, vswhere, gcc were tried)'
+        throw "${exe}: no C compiler found (clang, cl, vswhere, gcc were tried)"
     }
+}
+
+function Outdated([string]$exe, [string[]]$dirs) {
+    if (-not (Test-Path $exe)) { return $true }
+    $t = (Get-Item $exe).LastWriteTime
+    foreach ($d in $dirs) {
+        foreach ($f in @(Get-ChildItem "$d\*.c" -ErrorAction SilentlyContinue) + @(Get-ChildItem "$d\*.h" -ErrorAction SilentlyContinue)) {
+            if ($f -and $f.LastWriteTime -gt $t) { return $true }
+        }
+    }
+    return $false
+}
+
+$wishSrc = "$root\plugins\winrterminal\wish"
+$wishExe = "$root\target\release\wish.exe"
+if (Outdated $wishExe @($wishSrc)) {
+    $wishFiles = Get-ChildItem "$wishSrc\*.c" | Where-Object { $_.Name -ne 'wish_tests.c' } | ForEach-Object { $_.FullName }
+    Build-CExe $wishExe $wishFiles
+}
+
+# wutils (round 26): the wave-1 coreutils subset as one multi-call exe that wish falls back to.
+# It links the shell's pure util and utf files, so the applets speak the same UTF-8 in, wide
+# paths out story; wu_tests.c is the host harness, never part of the exe.
+$wuSrc = "$root\plugins\winrterminal\wutils"
+$wuExe = "$root\target\release\wutils.exe"
+if (Outdated $wuExe @($wuSrc, $wishSrc)) {
+    $wuFiles = @("$wishSrc\wish_util.c", "$wishSrc\wish_utf.c") +
+        (Get-ChildItem "$wuSrc\*.c" | Where-Object { $_.Name -ne 'wu_tests.c' } | ForEach-Object { $_.FullName })
+    Build-CExe $wuExe $wuFiles
 }
 
 New-Item -ItemType Directory -Force "$root\payload" | Out-Null
