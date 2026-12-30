@@ -321,6 +321,38 @@ round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
 
+- Round 25 shipped and now green (2026-12-30, this tick): **wish, the bash-like shell in bare C**,
+  landed as `686f344` (code) + `84b001f` (the CI-fix round), green run **52654797493** on
+  `84b001f`; the release asset rebuilds on the green tip. The first two Windows CI runs failed on
+  bugs the POSIX replica structurally cannot see — everything inside `#ifdef _WIN32`:
+  1. pwsh 7.4+ escalates native stderr lines to terminating errors under
+     `ErrorActionPreference='Stop'`, so clang's harmless secure-CRT deprecation note on `getenv`
+     killed the build with exit 0. Fixed both ways: `_CRT_SECURE_NO_WARNINGS` defined once in
+     `wish.h` (every .c includes it before any CRT header), and
+     `$PSNativeCommandUseErrorActionPreference = $false` in `build-plugins.ps1` — native tools'
+     exit codes alone decide.
+  2. `wish_glob.c`'s Windows branch used `WIN32_FIND_DATAW` without including `windows.h`
+     (exec/main had theirs; glob's was simply absent). Added in-branch.
+  3. `wish_main.c` called `_isatty`/`_fileno` — needs `<io.h>`; modern clang makes implicit
+     declarations hard errors. Added.
+  4. The worst one: `wish_utf16`/`wish_utf8` were declared in `wish.h` and called from exec /
+     main / glob but **defined nowhere** — the link step would have failed after every compile
+     error was fixed, one 10-minute CI cycle at a time. `wish_utf.c` now carries a hand-rolled
+     strict pure-C codec (overlongs, encoded surrogates, >U+10FFFF, truncated and stray bytes
+     rejected; surrogate pairs handled, lone ones refused), compiled on both platforms, and the
+     prototypes moved out of the `#ifdef` so the host can test it.
+  The replica grew to **95 checks, 0 failures** (24 new codec checks) via the updated
+  `scripts/verify_replica_r25.sh`; CHANGELOG records the fix round. **Wish is wired**: the
+  emulator's profiles are CMD / PowerShell / `wish` (the `wish = wish.exe` profile needs no
+  absolute path — CreateProcessW searches the calling exe's folder first), and the
+  "open bash terminal" context-menu rows exist with the honest-naming wording (a new shell
+  inspired by bash, not GNU bash). NEXT (round 26): **GNU coreutils wave 1** in C next to wish
+  — `ls cp mv cat echo mkdir rm touch pwd head tail wc grep` as one or few exes (decide: separate
+  exes vs. busybox-style multi-call binary dispatching on argv[0]; the multi-call form matches
+  the wave plan's "in waves" and keeps the payload small); keep the r25 lesson — every
+  `_WIN32` branch must compile on the CI's clang, so audit includes before pushing, and run the
+  replica script each tick.
+
 - Round 24 shipped (2026-12-29, live session): pushed as **`b35975e`**, the round plan's "Open
   Terminal here" rows, the design-study pass and the icon. **rust-explorer**: an "Open in
   WinRTerminal" row (`MENU_WRT`, 0x901F) next to the Windows Terminal row in the selection menu,
