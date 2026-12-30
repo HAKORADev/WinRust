@@ -296,13 +296,17 @@ the verbatim intent from the user's messages; nothing below is invented.
   schemes (the shipped look pinned byte-exact, the four others carry microsoft/terminal's own MIT
   scheme values), a live opacity slider popup, and the exe icon. The "open bash terminal" row and
   the wish profile wait for wish (rounds 25+).
-- Round 25+: wish in C — a bash-like POSIX shell interpreter (lex/parse/exec, pipes, redirections,
-  env, globs) built as bare C against the Windows CRT, then the GNU coreutils subset in the same
-  style (wave 1: ls cp mv cat echo mkdir rm touch pwd head tail wc grep; later waves by use). wish
-  ships as wish.exe next to winrterminal.exe; the emulator gains a "wish" profile and the "open
-  bash terminal" menu row. Honest naming: this is a new shell inspired by bash, not GNU bash
-  itself — full bash compatibility is out of reach and not promised; the user's own "wish" name
-  makes that the design, not a shortfall.
+- Round 25+ shipped in two rounds: wish in C — a bash-like POSIX shell interpreter
+  (lex/parse/exec, pipes, redirections, env, globs) built as bare C against the Windows CRT
+  **shipped (`84b001f`, run 52654797493)**, with the emulator's "wish" profile and the "open
+  bash terminal" menu rows; then the GNU coreutils subset in the same style — **wave 1 shipped
+  (`03d6fb1`, run 52798932145)**: `cat cp echo grep head ls mkdir mv pwd rm tail touch wc` as
+  one multi-call exe (`wutils.exe`, busybox-style dispatch on argv[0] or the first argument)
+  that wish falls back to through a shared applet table. Honest naming: a new shell inspired by
+  bash, not GNU bash itself — full bash compatibility is out of reach and not promised; the
+  user's own "wish" name makes that the design, not a shortfall, and wutils prints its honest
+  subset (no `( )` regex groups, no `ls` owners, no `touch -t`) rather than pretending.
+  Later coreutils waves by use, next one queued as round 27.
 - Every wave lands with the standing gates (clippy `-D warnings` on the Windows target, zh-TW zero
   errors, host replicas for the pure halves) and a CHANGELOG entry.
 
@@ -321,6 +325,38 @@ round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
 
+- Round 26 shipped and green on the first CI try (2026-12-31, this tick): **wutils, the wave-1
+  coreutils subset in bare C**, landed as `03d6fb1`, green run **52798932145**; the release asset
+  rebuilds on the green tip. What landed:
+  1. `plugins/winrterminal/wutils/` — `cat cp echo grep head ls mkdir mv pwd rm tail touch wc`
+     as ONE multi-call exe (busybox-style): `wutils <applet> args` dispatches on argv[1], a copy
+     named `ls.exe` dispatches on its basename (shared table in `wu_applets.h`), anything else
+     prints the honest usage. Windows side uses wide APIs for paths (FindFirstFileW,
+     CreateDirectoryW, MoveFileExW + a copy+delete cross-volume fallback, CopyFileW,
+     SetFileTime, GetCurrentDirectoryW) with UTF-8 through the shell's codec; the POSIX branch
+     mirrors every primitive. `ls` gets -a/-l/-1 and a tty column mode; grep speaks a regex
+     subset (literal . * ^ $ [class] \esc, -E adds | + ? {m,n} — **no ( ) grouping**, rejected
+     as a bad pattern; -F fixed text); rm has the dot and preserve-root guards.
+  2. **wish falls back to wutils**: wish_exec.c includes `../wutils/wu_applets.h`; a spawn that
+     fails with error 2/3 whose name is an applet retries through the wutils.exe beside wish, so
+     `ls`, `grep`, `wc` work in the shell with one payload exe, a real tool on PATH still wins,
+     and unknown names still give 127. The POSIX replica child retries through `wutils` in cwd.
+  3. `build-plugins.ps1`: the wish compiler cascade refactored into `Build-CExe`/`Outdated`
+     helpers, wutils built the same way (it links the shell's wish_util.c/wish_utf.c;
+     wu_tests.c is host-only). payload.txt + the installer's Terminal component (layout,
+     update targets, tools install/remove) carry wutils.exe with no shortcut of its own.
+  4. `scripts/verify_replica_r26.sh`: 84 unit checks (regex subset incl. anchors, classes,
+     escapes, braces, alternation, the `( )` rejection and a pathological-pattern depth bound;
+     applet dispatch incl. .exe stripping; mode strings — 11 bytes, the r26 buffer lesson; path
+     joins) + the end-to-end battery of every applet and the shell fallback. Sandbox note: the
+     recycled target dir rebuilt from cold — payload dummies had to be recreated from
+     payload.txt before clippy (the build.rs assert fired exactly as the handoff said).
+  NEXT (round 27): **coreutils wave 2** in the same multi-call exe — candidates by use:
+  `sort uniq sed find ln rmdir dirname basename tee sleep true false yes date df du`, plus the
+  wave-1 gap-fills worth doing first if time is tight (`ls -R`, `head/tail -c`, `grep` word
+  anchors, `mkdir -v`). Same discipline: dual branch, the r25/r26 lesson (audit every _WIN32
+  include before pushing — this round passed CI first try by doing that), replica script per
+  tick, and only additive changes to `wu_applets.h` so wish's fallback keeps compiling.
 - Round 25 shipped and now green (2026-12-30, this tick): **wish, the bash-like shell in bare C**,
   landed as `686f344` (code) + `84b001f` (the CI-fix round), green run **52654797493** on
   `84b001f`; the release asset rebuilds on the green tip. The first two Windows CI runs failed on
