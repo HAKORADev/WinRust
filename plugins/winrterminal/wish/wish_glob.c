@@ -71,6 +71,11 @@ int glob_match(const char *pat, const char *str) {
 
 #ifdef _WIN32
 
+/* the branch's own headers: FindFirstFileW's WIN32_FIND_DATAW lives in windows.h, and nothing
+ * else in this translation unit pulls it in (the host POSIX replica below never compiles this,
+ * so only a real Windows compile can catch a missing include here) */
+#include <windows.h>
+
 static wchar_t *dir_plus_pattern_w(const char *dir, const char *pat) {
     Buf b; buf_init(&b);
     if (*dir) { buf_puts(&b, dir); if (dir[strlen(dir) - 1] != '/' && dir[strlen(dir) - 1] != '\\') buf_putc(&b, '\\'); }
