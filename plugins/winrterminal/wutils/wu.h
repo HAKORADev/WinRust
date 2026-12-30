@@ -22,6 +22,12 @@
 #include <string.h>
 
 #ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601 /* CreateSymbolicLinkW is declared from Vista's SDK level up */
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h> /* inside the branch: the r25 lesson, the CI's clang compiles this half */
 #endif
 
@@ -39,6 +45,24 @@ int wu_touch(int argc, char **argv);
 int wu_cp(int argc, char **argv);
 int wu_mv(int argc, char **argv);
 int wu_ls(int argc, char **argv);
+
+/* ------------------------------------------------ wave-2 applets (round 27) --- */
+int wu_basename(int argc, char **argv);
+int wu_date(int argc, char **argv);
+int wu_df(int argc, char **argv);
+int wu_dirname(int argc, char **argv);
+int wu_du(int argc, char **argv);
+int wu_false(int argc, char **argv);
+int wu_find(int argc, char **argv);
+int wu_ln(int argc, char **argv);
+int wu_rmdir(int argc, char **argv);
+int wu_sed(int argc, char **argv);
+int wu_sleep(int argc, char **argv);
+int wu_sort(int argc, char **argv);
+int wu_tee(int argc, char **argv);
+int wu_true(int argc, char **argv);
+int wu_uniq(int argc, char **argv);
+int wu_yes(int argc, char **argv);
 
 /* ------------------------------------------------------- shared fs primitives --- */
 /* All return 0 on success, -1 on failure; the callers print. Paths are UTF-8 everywhere:
@@ -67,6 +91,15 @@ void wu_free_ents(WuEnt *e, int count);
 /* malloc'd "a/b" (POSIX) or "a\b" (Windows); NULL only when out of memory */
 char *wu_path_join(const char *a, const char *b);
 
+/* stats one path into a WuEnt; dispname is what a listing prints (a "." row keeps the
+ * short name) and is borrowed into e->name — the caller owns that storage, not WuEnt */
+int wu_stat_ent(const char *path, const char *dispname, WuEnt *e);
+
+/* guards shared by rm and find -delete: an operand that is . or .. in its last component,
+ * and a filesystem root ("/", "\\", "C:", "C:\\") */
+int wu_final_dot(const char *p);
+int wu_root_like(const char *p);
+
 /* --------------------------------------------------- pure helpers the tests hit --- */
 /* The grep pattern subset, compiled and matched with a small backtracker:
  *   literal  .  *  ^  $  [class] (ranges, leading ^ or ! negates, ] may be first)  \x escape
@@ -76,12 +109,33 @@ char *wu_path_join(const char *a, const char *b);
 int wu_rx_match_ex(const char *pat, const char *s, int icase, int ere);
 int wu_rx_match(const char *pat, const char *s); /* the plain, case-sensitive default */
 
+/* the same subset with positions: the first match at or after s[from], 1 with the match
+ * offsets set, 0 without, -1 on a malformed pattern. sed's s command is built on it. */
+int wu_rx_search_ex(const char *pat, const char *s, long from, int icase, int ere,
+                    long *mstart, long *mend);
+
+/* grep -w semantics: the match must start on a word boundary and end on one */
+int wu_rx_word_match_ex(const char *pat, const char *s, int icase, int ere);
+
+/* the find -name glob subset: * ? [class] (ranges, !/^ negation, a leading ] is literal),
+ * \x escapes. 1 match, 0 not, -1 malformed (unmatched [ or trailing \) */
+int wu_fnmatch(const char *pat, const char *s);
+
 /* "drwxr-xr-x"-style string from the flags wu_list_dir reports; out needs 11 bytes */
 void wu_mode_str(int isdir, int readonly, char out[11]);
 
 /* --------------------------------------------------------------- misc helpers --- */
 
 void wu_die(void); /* out of memory: one line and exit(2), same convention as wish */
+
+/* the shared line reader (\n kept, so byte counts stay exact); 1 line read, 0 EOF.
+ * Public since wave 2: sort, uniq, sed and tee walk the same streams. */
+int wu_read_line(FILE *f, char **out, size_t *cap);
+
+/* the shared stream openers: "-" means stdin, paths are UTF-8, NULL on failure */
+FILE *wu_open_read(const char *path);
+void wu_close_read(FILE *f);
+void wu_print_open_error(const char *prog, const char *path);
 
 /* the utf codec lives in the shell's wish_utf.c, linked into this exe too */
 wchar_t *wish_utf16(const char *s);

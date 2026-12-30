@@ -279,7 +279,7 @@ int wu_pwd(int argc, char **argv) {
 }
 
 /* is this operand a filesystem root? preserve-root: rm never removes "/", "\", "C:", "C:\" */
-static int is_root_path(const char *p) {
+int wu_root_like(const char *p) {
     if (!*p) return 1;
     int seps = 0;
     for (const char *q = p; *q; q++) if (*q == '/' || *q == '\\') seps++;
@@ -292,7 +292,7 @@ static int is_root_path(const char *p) {
 }
 
 /* the honest dot guard: operand's final component is "." or ".." */
-static int final_is_dot(const char *p) {
+int wu_final_dot(const char *p) {
     const char *last = p;
     for (const char *q = p; *q; q++)
         if (*q == '/' || *q == '\\') last = q + 1;
@@ -300,7 +300,7 @@ static int final_is_dot(const char *p) {
 }
 
 static int rm_tree(const char *path) {
-    if (final_is_dot(path) || is_root_path(path)) {
+    if (wu_final_dot(path) || wu_root_like(path)) {
         fprintf(stderr, "rm: refusing to remove '%s' (it is ., .. or a root)\n", path);
         return 1;
     }
@@ -334,7 +334,7 @@ int wu_rm(int argc, char **argv) {
     int rc = 0;
     for (int k = i; k < argc; k++) {
         const char *p = argv[k];
-        if (final_is_dot(p) && rec) {
+        if (wu_final_dot(p) && rec) {
             fprintf(stderr, "rm: refusing to remove '%s' (it is . or ..)\n", p);
             rc = 1;
             continue;
@@ -346,7 +346,7 @@ int wu_rm(int argc, char **argv) {
         if (wu_is_dir(p)) {
             if (!rec) { fprintf(stderr, "rm: %s: is a directory (use -r)\n", p); rc = 1; continue; }
             rc |= rm_tree(p);
-        } else if (is_root_path(p) && strlen(p) <= 3) {
+        } else if (wu_root_like(p) && strlen(p) <= 3) {
             fprintf(stderr, "rm: refusing to remove '%s' (preserve-root)\n", p);
             rc = 1;
         } else if (wu_unlink_one(p)) {
@@ -357,8 +357,9 @@ int wu_rm(int argc, char **argv) {
     return rc;
 }
 
-/* mkdir with parents: creates every prefix that does not exist yet; returns 0/1 */
-static int mkdir_parents(const char *path) {
+/* mkdir with parents: creates every prefix that does not exist yet; returns 0/1.
+ * verbose prints GNU's "created directory" line for each dir it really creates. */
+static int mkdir_parents(const char *path, int verbose) {
     char *tmp = wu_strdup_n(path, strlen(path));
     size_t n = strlen(tmp);
     while (n > 1 && (tmp[n - 1] == '/' || tmp[n - 1] == '\\')) tmp[--n] = 0; /* trailing seps */
@@ -371,29 +372,40 @@ static int mkdir_parents(const char *path) {
 #endif
         char sep = tmp[k];
         tmp[k] = 0;
-        if (!wu_exists(tmp) && wu_mkdir_one(tmp)) {
+        int created = 0;
+        if (!wu_exists(tmp)) {
+            if (wu_mkdir_one(tmp)) {
+                fprintf(stderr, "mkdir: %s: cannot create\n", tmp);
+                free(tmp);
+                return 1;
+            }
+            created = 1;
+        }
+        if (verbose && created) fprintf(stderr, "mkdir: created directory '%s'\n", tmp);
+        tmp[k] = sep;
+    }
+    int created = 0;
+    if (!wu_exists(tmp)) {
+        if (wu_mkdir_one(tmp)) {
             fprintf(stderr, "mkdir: %s: cannot create\n", tmp);
             free(tmp);
             return 1;
         }
-        tmp[k] = sep;
+        created = 1;
     }
-    if (!wu_exists(tmp) && wu_mkdir_one(tmp)) {
-        fprintf(stderr, "mkdir: %s: cannot create\n", tmp);
-        free(tmp);
-        return 1;
-    }
+    if (verbose && created) fprintf(stderr, "mkdir: created directory '%s'\n", tmp);
     free(tmp);
     return 0;
 }
 
 int wu_mkdir(int argc, char **argv) {
-    int parents = 0, i = 1;
+    int parents = 0, verbose = 0, i = 1;
     for (; i < argc; i++) {
         const char *a = argv[i];
         if (a[0] != '-' || !a[1]) break;
         for (const char *p = a + 1; *p; p++) {
             if (*p == 'p') parents = 1;
+            else if (*p == 'v') verbose = 1;
             else { fprintf(stderr, "mkdir: unknown flag -%c\n", *p); return 2; }
         }
     }
@@ -404,8 +416,9 @@ int wu_mkdir(int argc, char **argv) {
             if (!parents) { fprintf(stderr, "mkdir: %s: exists\n", argv[k]); rc = 1; }
             continue;
         }
-        if (parents) rc |= mkdir_parents(argv[k]);
+        if (parents) rc |= mkdir_parents(argv[k], verbose);
         else if (wu_mkdir_one(argv[k])) { fprintf(stderr, "mkdir: %s: cannot create\n", argv[k]); rc = 1; }
+        else if (verbose) fprintf(stderr, "mkdir: created directory '%s'\n", argv[k]);
     }
     return rc;
 }
@@ -580,9 +593,68 @@ static void ls_long(const WuEnt *e) {
     printf("%s %10lld %s %s\n", mode, e->size, date, e->name);
 }
 
+typedef struct LsOpt {
+    int all, longf, one, columns, rec;
+} LsOpt;
+
+/* prints one directory block (optionally the dot rows, the entries, then -R recursion into
+ * the subdirectories in listing order, each with its own header); returns 0 or 1 */
+static int ls_dir(const char *path, const LsOpt *o, int *blocks, int header) {
+    int count = 0;
+    WuEnt *e = wu_list_dir(path, &count);
+    if (!e) { fprintf(stderr, "ls: %s: cannot read\n", path); return 1; }
+    if ((*blocks)++) printf("\n");
+    if (header) printf("%s:\n", path);
+    if (o->all) {
+        /* . and .. lead the listing, with their own metadata when long-form */
+        WuEnt dots[2];
+        if (o->longf) {
+            char *d1 = wu_path_join(path, ".");
+            char *d2 = wu_path_join(path, "..");
+            if (wu_stat_ent(d1, ".", &dots[0])) { free(d1); }
+            else ls_long(&dots[0]);
+            if (wu_stat_ent(d2, "..", &dots[1])) { free(d2); }
+            else ls_long(&dots[1]);
+            free(d1); free(d2);
+        } else {
+            printf(".\n..\n");
+        }
+    }
+    if (o->longf) {
+        for (int j = 0; j < count; j++) ls_long(&e[j]);
+    } else if (o->columns) {
+        int width = tty_width(), maxlen = 1;
+        for (int j = 0; j < count; j++) {
+            int l = (int)strlen(e[j].name);
+            if (l > maxlen) maxlen = l;
+        }
+        int col = maxlen + 2;
+        if (col > width) col = width;
+        int per = width / col; if (per < 1) per = 1;
+        for (int j = 0; j < count; j++) {
+            if (j && j % per == 0) printf("\n");
+            if (j % per == per - 1 || j == count - 1) printf("%s\n", e[j].name);
+            else printf("%-*s", col, e[j].name);
+        }
+    } else {
+        for (int j = 0; j < count; j++) printf("%s\n", e[j].name);
+    }
+    int rc = 0;
+    if (o->rec) {
+        for (int j = 0; j < count; j++) {
+            if (!e[j].isdir) continue;
+            char *full = wu_path_join(path, e[j].name);
+            rc |= ls_dir(full, o, blocks, 1);
+            free(full);
+        }
+    }
+    wu_free_ents(e, count);
+    return rc;
+}
+
 /* stats one path into a WuEnt; dispname is what ls prints (a "." or ".." row keeps the
- * short name). Returns 0 or -1. */
-static int wu_stat_ent(const char *path, const char *dispname, WuEnt *e) {
+ * short name). Returns 0 or -1. Public since round 27: find and du use it too. */
+int wu_stat_ent(const char *path, const char *dispname, WuEnt *e) {
 #ifdef _WIN32
     wchar_t *w = wish_utf16(path);
     WIN32_FIND_DATAW fd;
@@ -607,14 +679,16 @@ static int wu_stat_ent(const char *path, const char *dispname, WuEnt *e) {
 }
 
 int wu_ls(int argc, char **argv) {
-    int all = 0, longf = 0, one = 0, i = 1;
+    LsOpt o = {0, 0, 0, 0, 0};
+    int i = 1;
     for (; i < argc; i++) {
         const char *a = argv[i];
         if (a[0] != '-' || !a[1]) break;
         for (const char *p = a + 1; *p; p++) {
-            if (*p == 'a') all = 1;
-            else if (*p == 'l') longf = 1;
-            else if (*p == '1') one = 1;
+            if (*p == 'a') o.all = 1;
+            else if (*p == 'l') o.longf = 1;
+            else if (*p == '1') o.one = 1;
+            else if (*p == 'R') o.rec = 1;
             else { fprintf(stderr, "ls: unknown flag -%c\n", *p); return 2; }
         }
     }
@@ -629,7 +703,7 @@ int wu_ls(int argc, char **argv) {
 #else
     tty = isatty(1);
 #endif
-    int columns = tty && !longf && !one ? 1 : 0;
+    o.columns = tty && !o.longf && !o.one ? 1 : 0;
 
     int rc = 0, blocks = 0;
     for (int k = 0; k < nops; k++) {
@@ -637,7 +711,7 @@ int wu_ls(int argc, char **argv) {
         if (!wu_exists(path)) { fprintf(stderr, "ls: %s: no such file\n", path); rc = 1; continue; }
         if (!wu_is_dir(path)) {
             WuEnt e;
-            if (longf) {
+            if (o.longf) {
                 if (wu_stat_ent(path, path, &e)) { fprintf(stderr, "ls: %s: cannot read\n", path); rc = 1; continue; }
                 if (blocks++) printf("\n");
                 ls_long(&e);
@@ -647,46 +721,7 @@ int wu_ls(int argc, char **argv) {
             }
             continue;
         }
-        int count = 0;
-        WuEnt *e = wu_list_dir(path, &count);
-        if (!e) { fprintf(stderr, "ls: %s: cannot read\n", path); rc = 1; continue; }
-        if (blocks++) printf("\n");
-        if (nops > 1) printf("%s:\n", path);
-        if (all) {
-            /* . and .. lead the listing, with their own metadata when long-form */
-            WuEnt dots[2];
-            if (longf) {
-                char *d1 = wu_path_join(path, ".");
-                char *d2 = wu_path_join(path, "..");
-                if (wu_stat_ent(d1, ".", &dots[0])) { free(d1); }
-                else ls_long(&dots[0]);
-                if (wu_stat_ent(d2, "..", &dots[1])) { free(d2); }
-                else ls_long(&dots[1]);
-                free(d1); free(d2);
-            } else {
-                printf(".\n..\n");
-            }
-        }
-        if (longf) {
-            for (int j = 0; j < count; j++) ls_long(&e[j]);
-        } else if (columns) {
-            int width = tty_width(), maxlen = 1;
-            for (int j = 0; j < count; j++) {
-                int l = (int)strlen(e[j].name);
-                if (l > maxlen) maxlen = l;
-            }
-            int col = maxlen + 2;
-            if (col > width) col = width;
-            int per = width / col; if (per < 1) per = 1;
-            for (int j = 0; j < count; j++) {
-                if (j && j % per == 0) printf("\n");
-                if (j % per == per - 1 || j == count - 1) printf("%s\n", e[j].name);
-                else printf("%-*s", col, e[j].name);
-            }
-        } else {
-            for (int j = 0; j < count; j++) printf("%s\n", e[j].name);
-        }
-        wu_free_ents(e, count);
+        rc |= ls_dir(path, &o, &blocks, nops > 1 || o.rec);
     }
     return rc;
 }

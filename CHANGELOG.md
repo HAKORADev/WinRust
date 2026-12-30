@@ -10,6 +10,49 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### wutils wave 2 (round 27 of the terminal track)
+
+- **wutils wave 2, sixteen more applets in the same multi-call exe** (patch 2, R — round 27):
+  `wu_wave2.c` adds `sort uniq sed find ln rmdir dirname basename tee sleep true false yes
+  date df du` to the busybox table (29 applets total), and wish's fallback picks them up
+  automatically through the shared `wu_applets.h`. The honest scope is printed in wutils'
+  usage and pinned by tests: `sort` speaks -r -n -u -f and -k N (field-to-end, blank
+  separated); `uniq` speaks -c -d -u -i; `sed` speaks s/RE/repl/[g][i] with any delimiter,
+  `&` as the whole match and \n \t \\ \& escapes, plus d/p/q and the addresses N, $, /RE/
+  and N,M / /re/,N / /re/,$ / /re/,/re2/ — no ( ) groups, no backreferences, no -i; `find`
+  ANDs -name -iname -type f|d -maxdepth -mtime [-+]N with -print (implied) and -delete
+  (depth-first, and refusing . .. and roots), with its own glob subset in `wu_fnmatch`;
+  `df`/`du` report byte sizes, not allocated blocks (du prints children before their
+  directory); `date`'s +FORMAT knows %Y %m %d %H %M %S %T %F %%; `ln` does hard links
+  (CreateHardLinkW / link()) and -s symlinks (CreateSymbolicLinkW with the unprivileged
+  flag, honest error when stock Windows refuses). The usage also says what wish users see
+  on Windows: System32's own find.exe/sort.exe win on PATH, `wutils find ...` reaches the
+  applets directly.
+- **The wave-1 gap-fills** (patch 2): `ls -R` (subdirectories in listing order, each with
+  its own header, GNU block spacing preserved); `head`/`tail -c N` (tail buffers the
+  stream; documented); `grep -w` (word-boundary matching for both the regex subset and -F,
+  with GNU's word-constituent rule — `_id` inside `my_id` is not a whole word); `mkdir -v`
+  (the created-directory line goes to stderr, matching coreutils' error()).
+- **The regex engine gained positions** (patch 2): the wave-1 backtracker is refactored
+  into one shared engine behind `wu_rx_match_ex`, the new `wu_rx_search_ex` (first match at
+  or after an offset, with its offsets — what sed's s command needs) and
+  `wu_rx_word_match_ex` (grep -w). Anchor-only patterns got fixed on the way: `^$` now
+  matches an empty line and `$` anchors the end of any line (the r26 loop never tried the
+  end position). 129 unit checks in `wu_tests.c` now cover the engine, the -name glob and
+  the grown applet table.
+- **wish's POSIX fallback is cd-independent** (patch 2): the replica branch used to look
+  for `wutils` in the current directory, so `cd` stranded it; it now resolves the exe's own
+  folder first (procfs), then argv[0]'s folder, then the legacy cwd copy — the same story
+  the Windows branch always had. The r27 battery exercises the fallback through an empty
+  PATH after a cd.
+- **The host replica r27** (patch 2): `scripts/verify_replica_r27.sh` — 129 unit checks
+  plus an end-to-end battery: every wave-2 applet's happy paths and exit codes (sort
+  flags, uniq counts, sed addresses and the honest bad-pattern rejections, find with
+  -delete on a real tree, ln hard+symlink with -f, rmdir -p chains, tee to several files,
+  sleep/true/false/yes, date against the system clock, df's header, du's byte totals), the
+  four gap-fills, and wish's fallback. r25 (95 checks) and r26 stay green on the same
+  sources.
+
 ### wutils (the wave-1 tools, round 26 of the terminal track)
 
 - **wutils v1, the wave-1 file and text tools in bare C** (patch 2, R — round 26):

@@ -638,6 +638,45 @@ static int wait_child(pid_t pid) {
     return 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 1);
 }
 
+/* Where a cd-independent wutils retry can find the multi-call exe, POSIX side: the exe's own
+ * folder first (procfs is exact even after a PATH exec), then argv[0]'s folder, then the
+ * legacy cwd copy. NULL when none of the three exists — the honest not-found follows. */
+static char *posix_wutils_beside(const char *argv0) {
+    char self[4096];
+    ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (n > 0) {
+        self[n] = 0;
+        char *cut = strrchr(self, '/');
+        if (cut) {
+            size_t dirlen = (size_t)(cut - self) + 1;
+            char *p = (char *)malloc(dirlen + sizeof "wutils");
+            if (p) {
+                memcpy(p, self, dirlen);
+                strcpy(p + dirlen, "wutils");
+                if (access(p, X_OK) == 0) return p;
+                free(p);
+            }
+        }
+    }
+    if (argv0 && strchr(argv0, '/')) {
+        const char *cut = strrchr(argv0, '/');
+        size_t dirlen = (size_t)(cut - argv0) + 1;
+        char *p = (char *)malloc(dirlen + sizeof "wutils");
+        if (p) {
+            memcpy(p, argv0, dirlen);
+            strcpy(p + dirlen, "wutils");
+            if (access(p, X_OK) == 0) return p;
+            free(p);
+        }
+    }
+    if (access("wutils", X_OK) == 0) {
+        char *p = (char *)malloc(sizeof "wutils");
+        if (p) strcpy(p, "wutils");
+        return p;
+    }
+    return NULL;
+}
+
 static int exec_pipeline_posix(Cmd *cmds, int bg) {
     int n = 0;
     for (Cmd *c = cmds; c; c = c->pipe_next) n++;
@@ -673,18 +712,22 @@ static int exec_pipeline_posix(Cmd *cmds, int bg) {
             if (!argvs[i][0]) _exit(127);
             if (builtin_id(argvs[i][0])) _exit(run_builtin_argv(argvs[i]));
             execvp(argvs[i][0], argvs[i]);
-            if (errno == ENOENT && wu_applet_id_of_arg0(argvs[i][0]) >= 0 &&
-                access("wutils", X_OK) == 0) {
-                /* the wave-1 tools ship as wutils beside wish; the replica layout keeps them
-                 * in one folder, so the child retries through the multi-call dispatch */
-                int n = 0;
-                while (argvs[i][n]) n++;
-                char **nv = (char **)malloc((size_t)(n + 2) * sizeof(char *));
-                if (nv) {
-                    nv[0] = (char *)"wutils";
-                    for (int a = 0; a < n; a++) nv[a + 1] = argvs[i][a];
-                    nv[n + 1] = NULL;
-                    execv("wutils", nv);
+            if (errno == ENOENT && wu_applet_id_of_arg0(argvs[i][0]) >= 0) {
+                /* the wave-1 tools ship as wutils beside wish; the retry looks beside the
+                 * exe (and then the cwd copy), so `cd` does not strand the fallback */
+                char *wu = posix_wutils_beside(argvs[i][0]);
+                if (wu) {
+                    int n = 0;
+                    while (argvs[i][n]) n++;
+                    char **nv = (char **)malloc((size_t)(n + 2) * sizeof(char *));
+                    if (nv) {
+                        nv[0] = wu;
+                        for (int a = 0; a < n; a++) nv[a + 1] = argvs[i][a];
+                        nv[n + 1] = NULL;
+                        execv(wu, nv);
+                        free(nv);
+                    }
+                    free(wu);
                 }
             }
             fprintf(stderr, "wish: %s: %s\n", argvs[i][0], errno == ENOENT ? "command not found" : "cannot start");

@@ -19,7 +19,7 @@ void wu_die(void) { fputs("wutils: out of memory\n", stderr); exit(2); }
 /* --------------------------------------------------------------- shared streams --- */
 
 /* Opens a UTF-8 path for reading; "-" means stdin. NULL on failure (caller prints). */
-static FILE *open_read(const char *path) {
+FILE *wu_open_read(const char *path) {
     if (strcmp(path, "-") == 0) return stdin;
 #ifdef _WIN32
     wchar_t *w = wish_utf16(path);
@@ -32,9 +32,9 @@ static FILE *open_read(const char *path) {
 #endif
 }
 
-static void close_read(FILE *f) { if (f && f != stdin) fclose(f); }
+void wu_close_read(FILE *f) { if (f && f != stdin) fclose(f); }
 
-static void print_open_error(const char *prog, const char *path) {
+void wu_print_open_error(const char *prog, const char *path) {
     fprintf(stderr, "%s: %s: cannot open\n", prog, path);
 }
 
@@ -50,8 +50,9 @@ static const char *strcasestr_fallback(const char *hay, const char *needle) {
 }
 
 /* reads one '\n'-terminated line into a growable buffer; the '\n' is kept so byte counts stay
- * exact for wc. Returns 0 at EOF with nothing read; the buffer persists across calls. */
-static int read_line(FILE *f, char **out, size_t *cap) {
+ * exact for wc. Returns 0 at EOF with nothing read; the buffer persists across calls.
+ * Public since wave 2 — sort, uniq, sed and tee walk the same streams. */
+int wu_read_line(FILE *f, char **out, size_t *cap) {
     if (!*out) {
         *cap = 256;
         *out = (char *)malloc(*cap);
@@ -87,12 +88,12 @@ int wu_cat(int argc, char **argv) {
         return 0;
     }
     for (int i = 1; i < argc; i++) {
-        FILE *f = open_read(argv[i]); /* "-" is stdin by the same rule */
-        if (!f) { print_open_error("cat", argv[i]); rc = 1; continue; }
+        FILE *f = wu_open_read(argv[i]); /* "-" is stdin by the same rule */
+        if (!f) { wu_print_open_error("cat", argv[i]); rc = 1; continue; }
         size_t n;
         while ((n = fread(buf, 1, sizeof buf, f)) > 0) fwrite(buf, 1, n, stdout);
         if (ferror(f)) { fprintf(stderr, "cat: %s: read error\n", argv[i]); rc = 1; }
-        close_read(f);
+        wu_close_read(f);
     }
     return rc;
 }
@@ -150,23 +151,29 @@ static long head_stream(FILE *f, long n) {
     char *line = NULL;
     size_t cap = 0;
     long k = 0;
-    while (k < n && read_line(f, &line, &cap)) { fputs(line, stdout); k++; }
+    while (k < n && wu_read_line(f, &line, &cap)) { fputs(line, stdout); k++; }
     free(line);
     return k;
 }
 
-static int head_file(const char *path, long n) {
-    FILE *f = open_read(path);
-    if (!f) { print_open_error("head", path); return 1; }
-    head_stream(f, n);
-    close_read(f);
-    return 0;
+/* head -c N: exactly N bytes, in chunks */
+static void head_bytes(FILE *f, long n) {
+    char buf[65536];
+    while (n > 0) {
+        size_t want = n < (long)sizeof buf ? (size_t)n : sizeof buf;
+        size_t got = fread(buf, 1, want, f);
+        if (!got) break;
+        fwrite(buf, 1, got, stdout);
+        n -= (long)got;
+    }
 }
 
-/* parses the leading count options; returns the new i or -1 on a malformed flag */
-static int count_opt(int argc, char **argv, const char *prog, long *n) {
+/* parses the leading count options; returns the new i or -1 on a malformed flag.
+ * *n is the line count, *bytes the byte count (-1 when -c was not given). */
+static int count_opt(int argc, char **argv, const char *prog, long *n, long *bytes) {
     int i = 1;
     *n = 10;
+    *bytes = -1;
     for (; i < argc; i++) {
         const char *a = argv[i];
         if (a[0] != '-' || !a[1]) break;
@@ -176,29 +183,44 @@ static int count_opt(int argc, char **argv, const char *prog, long *n) {
                 return -1;
             }
             *n = atol(argv[++i]);
+            *bytes = -1;
         } else if (a[1] == 'n' && a[2]) {
             *n = atol(a + 2);
-        } else if (a[1] == 'c') {
-            fprintf(stderr, "%s: -c (byte counts) is not in wave 1; line counts only\n", prog);
-            return -1;
+            *bytes = -1;
+        } else if (strcmp(a, "-c") == 0) {
+            if (i + 1 >= argc || !argv[i + 1][0] || argv[i + 1][0] == '-') {
+                fprintf(stderr, "%s: -c needs a number of bytes\n", prog);
+                return -1;
+            }
+            *bytes = atol(argv[++i]);
+        } else if (a[1] == 'c' && a[2]) {
+            *bytes = atol(a + 2);
         } else if (a[1] >= '0' && a[1] <= '9') { /* GNU's head -5 form */
             *n = atol(a + 1);
+            *bytes = -1;
         } else break;
     }
     if (*n < 0) *n = 0;
+    if (*bytes < 0 && *bytes != -1) *bytes = 0;
     return i;
 }
 
 int wu_head(int argc, char **argv) {
-    long n;
-    int i = count_opt(argc, argv, "head", &n);
+    long n, bytes;
+    int i = count_opt(argc, argv, "head", &n, &bytes);
     if (i < 0) return 2;
     int files = argc - i;
-    if (files == 0) { head_stream(stdin, n); return 0; }
+    if (files == 0) {
+        if (bytes >= 0) head_bytes(stdin, bytes); else head_stream(stdin, n);
+        return 0;
+    }
     int rc = 0;
     for (int k = i; k < argc; k++) {
         if (files > 1) printf("%s==> %s <==\n", k > i ? "\n" : "", argv[k]);
-        if (head_file(argv[k], n)) rc = 1;
+        FILE *f = wu_open_read(argv[k]);
+        if (!f) { wu_print_open_error("head", argv[k]); rc = 1; continue; }
+        if (bytes >= 0) head_bytes(f, bytes); else head_stream(f, n);
+        wu_close_read(f);
     }
     return rc;
 }
@@ -209,7 +231,7 @@ int wu_head(int argc, char **argv) {
 static long tail_stream(FILE *f, long n) {
     if (n <= 0) { /* still read to EOF so a pipe behaves, but print nothing */
         char *line = NULL; size_t cap = 0;
-        while (read_line(f, &line, &cap)) { if (n > 0) fputs(line, stdout); }
+        while (wu_read_line(f, &line, &cap)) { if (n > 0) fputs(line, stdout); }
         free(line);
         return 0;
     }
@@ -218,7 +240,7 @@ static long tail_stream(FILE *f, long n) {
     long count = 0, at = 0;
     char *line = NULL;
     size_t cap = 0;
-    while (read_line(f, &line, &cap)) {
+    while (wu_read_line(f, &line, &cap)) {
         free(ring[at]);
         ring[at] = line;
         line = NULL; cap = 0;
@@ -234,19 +256,37 @@ static long tail_stream(FILE *f, long n) {
     return show;
 }
 
+/* tail -c N: the last N bytes (the whole stream is buffered; honest for terminal use) */
+static void tail_bytes(FILE *f, long n) {
+    size_t cap = 65536, len = 0;
+    char *all = (char *)malloc(cap);
+    if (!all) wu_die();
+    size_t got;
+    while ((got = fread(all + len, 1, cap - len, f)) > 0) {
+        len += got;
+        if (len == cap) { cap *= 2; char *p = (char *)realloc(all, cap); if (!p) wu_die(); all = p; }
+    }
+    if (n > 0 && (size_t)n < len) fwrite(all + len - (size_t)n, 1, (size_t)n, stdout);
+    else fwrite(all, 1, len, stdout);
+    free(all);
+}
+
 int wu_tail(int argc, char **argv) {
-    long n;
-    int i = count_opt(argc, argv, "tail", &n);
+    long n, bytes;
+    int i = count_opt(argc, argv, "tail", &n, &bytes);
     if (i < 0) return 2;
     int files = argc - i;
-    if (files == 0) { tail_stream(stdin, n); return 0; }
+    if (files == 0) {
+        if (bytes >= 0) tail_bytes(stdin, bytes); else tail_stream(stdin, n);
+        return 0;
+    }
     int rc = 0;
     for (int k = i; k < argc; k++) {
         if (files > 1) printf("%s==> %s <==\n", k > i ? "\n" : "", argv[k]);
-        FILE *f = open_read(argv[k]);
-        if (!f) { print_open_error("tail", argv[k]); rc = 1; continue; }
-        tail_stream(f, n);
-        close_read(f);
+        FILE *f = wu_open_read(argv[k]);
+        if (!f) { wu_print_open_error("tail", argv[k]); rc = 1; continue; }
+        if (bytes >= 0) tail_bytes(f, bytes); else tail_stream(f, n);
+        wu_close_read(f);
     }
     return rc;
 }
@@ -289,8 +329,8 @@ int wu_wc(int argc, char **argv) {
         long long l, w, b;
         if (strcmp(argv[k], "-") == 0) { wc_one(stdin, &l, &w, &b); }
         else {
-            FILE *f = open_read(argv[k]);
-            if (!f) { print_open_error("wc", argv[k]); rc = 1; continue; }
+            FILE *f = wu_open_read(argv[k]);
+            if (!f) { wu_print_open_error("wc", argv[k]); rc = 1; continue; }
             wc_one(f, &l, &w, &b);
             fclose(f);
         }
@@ -452,8 +492,12 @@ static long rx_run(const RxNode *nodes, int hi, const char *s, long k, int icase
     return i;
 }
 
-int wu_rx_match_ex(const char *pat, const char *s, int icase, int ere) {
-    if (!pat) return -1;
+/* the shared engine under wu_rx_match_ex / wu_rx_search_ex / the -w matcher: tries the top-
+ * level | branches in order (| inside [...] never splits), then the whole pattern; at every
+ * offset >= from it anchors one attempt and reports where it ended. Returns 1 with the match
+ * offsets, 0 without, -1 on a malformed pattern. */
+static int rx_engine(const char *pat, const char *s, long from, int icase, int ere,
+                     long *mstart, long *mend) {
     while (ere) { /* top-level alternation: try each | branch; | inside [...] never splits */
         const char *p = pat;
         int inclass = 0, found = 0;
@@ -471,12 +515,53 @@ int wu_rx_match_ex(const char *pat, const char *s, int icase, int ere) {
         memcpy(branch, pat, n); branch[n] = 0;
         Rx r;
         if (rx_compile_branch(&r, branch, ere) < 0) return -1;
-        for (long k = 0; s[k]; k++) if (rx_run(r.n, r.len, s, k, icase, 0) >= 0) return 1;
+        for (long k = from; ; k++) {
+            long e = rx_run(r.n, r.len, s, k, icase, 0);
+            if (e >= 0) { if (mstart) *mstart = k; if (mend) *mend = e; return 1; }
+            if (!s[k]) break;
+        }
         pat = p + 1; /* the rest becomes the next branch (and may split again) */
     }
     Rx r;
     if (rx_compile_branch(&r, pat, ere) < 0) return -1;
-    for (long k = 0; s[k]; k++) if (rx_run(r.n, r.len, s, k, icase, 0) >= 0) return 1;
+    for (long k = from; ; k++) {
+        long e = rx_run(r.n, r.len, s, k, icase, 0);
+        if (e >= 0) { if (mstart) *mstart = k; if (mend) *mend = e; return 1; }
+        if (!s[k]) break;
+    }
+    return 0;
+}
+
+int wu_rx_match_ex(const char *pat, const char *s, int icase, int ere) {
+    if (!pat) return -1;
+    return rx_engine(pat, s, 0, icase, ere, NULL, NULL);
+}
+
+int wu_rx_search_ex(const char *pat, const char *s, long from, int icase, int ere,
+                    long *mstart, long *mend) {
+    if (!pat) return -1;
+    if (from < 0) from = 0;
+    return rx_engine(pat, s, from, icase, ere, mstart, mend);
+}
+
+/* ASCII word char for -w */
+static int rx_word(unsigned char c) {
+    return isalnum(c) || c == '_';
+}
+
+int wu_rx_word_match_ex(const char *pat, const char *s, int icase, int ere) {
+    if (!pat) return -1;
+    for (long k = 0; ; k++) {
+        long ms, me;
+        int r = rx_engine(pat, s, k, icase, ere, &ms, &me);
+        if (r < 0) return -1;
+        if (r == 1) {
+            int before_ok = (ms == 0) || !rx_word((unsigned char)s[ms - 1]);
+            int after_ok = !rx_word((unsigned char)s[me]);
+            if (before_ok && after_ok) return 1;
+        }
+        if (!s[k]) break;
+    }
     return 0;
 }
 
@@ -484,21 +569,46 @@ int wu_rx_match(const char *pat, const char *s) { return wu_rx_match_ex(pat, s, 
 
 typedef struct GrepOpt {
     int icase, invert, lineno, count, quiet, lflag, ere, fixed;
+    int word; /* -w: the match must start and end on word boundaries */
     int prefix; /* filename prefix, automatic with more than one file */
 } GrepOpt;
+
+/* -F with -w: word-bounded substring hits */
+static int fixed_word_hit(const char *hay, const char *needle, int icase) {
+    size_t nl = strlen(needle);
+    if (!nl) return 1;
+    for (const char *h = hay; *h; h++) {
+        const char *at = icase ? strcasestr_fallback(h, needle) : strstr(h, needle);
+        if (!at) return 0;
+        size_t off = (size_t)(at - hay);
+        long end = (long)off + (long)nl;
+        int before_ok = (off == 0) || !rx_word((unsigned char)hay[off - 1]);
+        int after_ok = !rx_word((unsigned char)hay[end]); /* hay[end] is NUL at the string end */
+        if (before_ok && after_ok) return 1;
+        h = at; /* keep scanning from this occurrence */
+    }
+    return 0;
+}
 
 static int grep_stream(const char *path, FILE *f, const char *pat, const GrepOpt *o, long long *hits) {
     char *line = NULL;
     size_t cap = 0;
     long long lineno = 0, nhit = 0;
-    while (read_line(f, &line, &cap)) {
+    while (wu_read_line(f, &line, &cap)) {
         lineno++;
         size_t n = strlen(line);
         if (n && line[n - 1] == '\n') line[n - 1] = 0;
-        int m = o->fixed
-            ? (o->icase ? strcasestr_fallback(line, pat) != NULL : strstr(line, pat) != NULL)
-            : (wu_rx_match_ex(pat, line, o->icase, o->ere) == 1);
-        if (m < 0) { free(line); return -1; }
+        int m;
+        if (o->fixed) {
+            m = o->word
+                ? fixed_word_hit(line, pat, o->icase)
+                : (o->icase ? strcasestr_fallback(line, pat) != NULL : strstr(line, pat) != NULL);
+        } else {
+            m = o->word ? wu_rx_word_match_ex(pat, line, o->icase, o->ere)
+                        : wu_rx_match_ex(pat, line, o->icase, o->ere);
+            if (m < 0) { free(line); return -1; }
+            m = (m == 1);
+        }
         if (m != o->invert) {
             nhit++;
             if (!o->count && !o->quiet && !o->lflag) {
@@ -514,7 +624,7 @@ static int grep_stream(const char *path, FILE *f, const char *pat, const GrepOpt
 }
 
 int wu_grep(int argc, char **argv) {
-    GrepOpt o = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    GrepOpt o = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     int nopfx = 0;
     int i = 1;
     for (; i < argc; i++) {
@@ -528,6 +638,7 @@ int wu_grep(int argc, char **argv) {
                 case 'c': o.count = 1; break;
                 case 'q': o.quiet = 1; break;
                 case 'l': o.lflag = 1; break;
+                case 'w': o.word = 1; break;
                 case 'H': break; /* the filename prefix is already the default with files */
                 case 'h': nopfx = 1; break;
                 case 'E': o.ere = 1; break;
@@ -549,11 +660,11 @@ int wu_grep(int argc, char **argv) {
     o.prefix = files > 1 && !nopfx;
     int rc = 0, matched_any = 0;
     for (int k = i; k < argc; k++) {
-        FILE *f = open_read(argv[k]);
-        if (!f) { print_open_error("grep", argv[k]); rc = 2; continue; }
+        FILE *f = wu_open_read(argv[k]);
+        if (!f) { wu_print_open_error("grep", argv[k]); rc = 2; continue; }
         long long hits;
         if (grep_stream(argv[k], f, pat, &o, &hits) < 0) { fclose(f); fputs("grep: bad pattern\n", stderr); return 2; }
-        close_read(f);
+        wu_close_read(f);
         if (o.count) printf("%lld\n", hits);
         if (o.lflag && hits > 0) puts(argv[k]);
         if (hits > 0) matched_any = 1;
