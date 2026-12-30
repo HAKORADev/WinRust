@@ -16,6 +16,7 @@
 #include <shellapi.h>
 #include <direct.h>
 #include <process.h>
+#include <io.h> /* _isatty, _fileno */
 #pragma comment(lib, "shell32.lib")
 #else
 #include <unistd.h>

@@ -116,10 +116,10 @@ extern int g_busy;         /* a child is running (defined in wish_exec.c, used b
 char *which_search(const char *name);
 
 /* ------------------------------------------------------------ utf16 helpers --- */
-#ifdef _WIN32
+/* declared unconditionally: the codec in wish_utf.c is pure C and the host tests exercise it;
+ * only the Windows code paths call it in production */
 wchar_t *wish_utf16(const char *s);   /* malloc'd UTF-16 from UTF-8, NULL on failure */
 char *wish_utf8(const wchar_t *w);    /* malloc'd UTF-8 from UTF-16, NULL on failure */
-#endif
 
 /* -------------------------------------------------------------------- utils --- */
 int wish_strcasecmp(const char *a, const char *b);

@@ -13,10 +13,10 @@ trap 'rm -rf "$WORK"' EXIT
 CC="${CC:-cc}"
 echo "wish replica: compiler = $CC"
 $CC -O1 -Wall -Wextra -o "$WORK/wish_tests" \
-    "$SRC/wish_util.c" "$SRC/wish_lex.c" "$SRC/wish_parse.c" "$SRC/wish_expand.c" \
+    "$SRC/wish_util.c" "$SRC/wish_utf.c" "$SRC/wish_lex.c" "$SRC/wish_parse.c" "$SRC/wish_expand.c" \
     "$SRC/wish_glob.c" "$SRC/wish_exec.c" "$SRC/wish_tests.c" || exit 1
 $CC -O1 -Wall -Wextra -o "$WORK/wish" \
-    "$SRC/wish_util.c" "$SRC/wish_lex.c" "$SRC/wish_parse.c" "$SRC/wish_expand.c" \
+    "$SRC/wish_util.c" "$SRC/wish_utf.c" "$SRC/wish_lex.c" "$SRC/wish_parse.c" "$SRC/wish_expand.c" \
     "$SRC/wish_glob.c" "$SRC/wish_exec.c" "$SRC/wish_main.c" || exit 1
 
 cd "$WORK"

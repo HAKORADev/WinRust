@@ -26,12 +26,21 @@ every change of this patch is listed as it lands.
   says so. CLI: `wish` (interactive REPL, PS1 with `\u \h \w \$`), `wish -c "<line>"`,
   `wish script args...`, `--cwd <dir>` for the emulator and the context menu.
 - **The host replica r25** (patch 2): `scripts/verify_replica_r25.sh` compiles the pure halves
-  plus the executor's POSIX branch with the host compiler and runs `wish_tests.c` — 71 checks
+  plus the executor's POSIX branch with the host compiler and runs `wish_tests.c` — 95 checks
   over the lexer (quoting, escapes, the `2>` word-boundary rule), the parser (pipelines,
   connectors, redirects, background), expansion (vars, quotes, `$?`, positional), the pure glob
-  matcher, and end-to-end lines through a real child `wish -c` (redirects to files, pipes,
-  `&& ||`, `$?` propagation, `export` reaching children, `cd`, status 127 for a missing
-  command, sorted globs, unmatched patterns kept literal).
+  matcher, the UTF-8<->UTF-16 codec (round trips of 1..4-byte chars, surrogate pairs, rejection
+  of overlongs, encoded surrogates, truncated and stray bytes, lone surrogates), and end-to-end
+  lines through a real child `wish -c` (redirects to files, pipes, `&& ||`, `$?` propagation,
+  `export` reaching children, `cd`, status 127 for a missing command, sorted globs, unmatched
+  patterns kept literal).
+- **The CI-fix round on wish** (patch 2): the first Windows compile surfaced what the POSIX
+  replica structurally cannot see — the `_WIN32` branches. wish_glob's Windows half was missing
+  its `windows.h`; wish_main needed `io.h` for `_isatty`; `wish_utf16`/`wish_utf8` were declared
+  and called but never defined (a link failure the host would never hit), so wish_utf.c now
+  carries a hand-rolled strict codec tested on the host; and the secure-CRT deprecation noise
+  is silenced once in wish.h (every .c includes it first) while build-plugins.ps1 stops pwsh
+  from escalating native stderr into a fatal error — clang's exit code alone decides.
 
 ### winrterminal (the wish profile)
 

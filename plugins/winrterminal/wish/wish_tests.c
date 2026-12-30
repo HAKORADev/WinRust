@@ -312,6 +312,63 @@ static void test_utils(void) {
     CHECK(wish_strcasecmp("Abc", "aBCd") != 0);
 }
 
+static void test_utf(void) {
+    /* the codec must exist on the host too: a missing definition only shows up at the
+     * Windows link step, which is exactly what the first CI runs found */
+    wchar_t h[6] = { 'h', 'e', 'l', 'l', 'o', 0 };
+    char *u8 = wish_utf8(h);
+    CHECK_STR(u8, "hello");
+    free(u8);
+
+    /* UTF-8 -> UTF-16 -> UTF-8 round trips (1..4 byte chars, one of each) */
+    const char *cases[] = {
+        "plain",
+        "caf\xc3\xa9",           /* é, 2 bytes */
+        "\xe2\x82\xac",          /* euro sign, 3 bytes */
+        "\xe4\xb8\xad",          /* CJK, 3 bytes */
+        "\xf0\x9f\x98\x80",      /* emoji, 4 bytes -> surrogate pair */
+        "a\xe4\xb8\xad\xf0\x9f\x98\x80z" /* mixed */
+    };
+    for (int i = 0; i < 6; i++) {
+        wchar_t *w = wish_utf16(cases[i]);
+        CHECK(w != NULL);
+        char *back = wish_utf8(w);
+        CHECK_STR(back, cases[i]);
+        free(w);
+        free(back);
+    }
+
+    /* the emoji really encodes as D83D DE00 */
+    wchar_t *w = wish_utf16("\xf0\x9f\x98\x80");
+    CHECK(w && w[0] == (wchar_t)0xD83D && w[1] == (wchar_t)0xDE00 && w[2] == 0);
+    free(w);
+
+    /* invalid UTF-8 is rejected, never mangled */
+    CHECK(wish_utf16("\xc0\x80") == NULL);          /* overlong NUL */
+    CHECK(wish_utf16("\xed\xa0\x80") == NULL);      /* encoded surrogate */
+    CHECK(wish_utf16("\xf4\x90\x80\x80") == NULL);  /* beyond U+10FFFF */
+    CHECK(wish_utf16("\xe4\xb8") == NULL);          /* truncated */
+    CHECK(wish_utf16("\x80") == NULL);              /* stray continuation */
+    CHECK(wish_utf16(NULL) == NULL);
+
+    /* surrogate pair decodes back to the emoji; a lone one is refused */
+    wchar_t pair[3] = { 0xD83D, 0xDE00, 0 };
+    char *e = wish_utf8(pair);
+    CHECK(e && strlen(e) == 4 && memcmp(e, "\xf0\x9f\x98\x80", 4) == 0);
+    free(e);
+    wchar_t lone[2] = { 0xD83D, 0 };
+    CHECK(wish_utf8(lone) == NULL);
+
+    /* empties stay empty but non-null */
+    wchar_t empty[1] = { 0 };
+    char *ee = wish_utf8(empty);
+    CHECK(ee && ee[0] == 0);
+    free(ee);
+    wchar_t *we = wish_utf16("");
+    CHECK(we && we[0] == 0);
+    free(we);
+}
+
 int main(void) {
     g_ctx.pid = (unsigned long)getpid();
     test_lexer();
@@ -319,6 +376,7 @@ int main(void) {
     test_expand();
     test_glob_match();
     test_utils();
+    test_utf();
     test_end_to_end();
     printf("wish tests: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
