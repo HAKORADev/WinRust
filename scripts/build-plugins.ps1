@@ -17,6 +17,17 @@ Build "$root\plugins\rust-search" @()                     # outside the workspac
 # wish (round 25) and wutils (round 26): bare C compiled straight into target\release. The first
 # C compiler on the list wins: clang (no environment dance), cl (a dev prompt), the VS developer
 # environment via vswhere (CI's plain step has no cl on PATH), gcc. A source change rebuilds.
+# The compiler invocations run with ErrorActionPreference locally lowered: under pwsh 7.4 a
+# redirected native stderr line (2>&1) becomes an ErrorRecord even with
+# PSNativeCommandUseErrorActionPreference off, and the script's global Stop would kill the
+# build on a harmless note (round 27's -Wstring-compare did exactly that). Only the compiler's
+# exit code decides, checked right after each call.
+function Invoke-CCompiler([string]$exe, [scriptblock]$call) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $out = & $call 2>&1 } finally { $ErrorActionPreference = $prev }
+    $out | ForEach-Object { Write-Host "$_" }
+}
 function Build-CExe([string]$exe, [string[]]$files) {
     $clang = Get-Command clang -ErrorAction SilentlyContinue
     $cl = Get-Command cl -ErrorAction SilentlyContinue
@@ -27,8 +38,7 @@ function Build-CExe([string]$exe, [string[]]$files) {
         if ($dev) { $devcmd = Join-Path $dev 'Common7\Tools\VsDevCmd.bat'; if (Test-Path $devcmd) { $cl = $devcmd } }
     }
     if ($clang) {
-        $out = & clang -O2 -o $exe @files 2>&1
-        $out | ForEach-Object { Write-Host "$_" }
+        Invoke-CCompiler $exe { & clang -O2 -o $exe @files }
         if ($LASTEXITCODE) { throw "${exe}: clang failed" }
     } elseif ($cl -is [string]) {
         # cl is not directly runnable: one temp .cmd file sets the VS environment and compiles
@@ -36,16 +46,13 @@ function Build-CExe([string]$exe, [string[]]$files) {
         $bat = Join-Path $env:TEMP ('build-' + (Split-Path $exe -Leaf) + '.cmd')
         $clArgs = ($files | ForEach-Object { "`"$_`"" }) -join ' '
         "@echo off`r`ncall `"$cl`" -arch x64 >nul`r`ncl /nologo /O2 /Fe:`"$exe`" $clArgs`r`n" | Set-Content -Path $bat -Encoding ASCII
-        $out = cmd /c $bat 2>&1
-        $out | ForEach-Object { Write-Host "$_" }
+        Invoke-CCompiler $exe { cmd /c $bat }
         if ($LASTEXITCODE) { throw "${exe}: cl failed" }
     } elseif ($cl) {
-        $out = & cl /nologo /O2 /Fe:"$exe" @files 2>&1
-        $out | ForEach-Object { Write-Host "$_" }
+        Invoke-CCompiler $exe { & cl /nologo /O2 /Fe:"$exe" @files }
         if ($LASTEXITCODE) { throw "${exe}: cl failed" }
     } elseif ($gcc) {
-        $out = & gcc -O2 -o $exe @files -lshell32 2>&1
-        $out | ForEach-Object { Write-Host "$_" }
+        Invoke-CCompiler $exe { & gcc -O2 -o $exe @files -lshell32 }
         if ($LASTEXITCODE) { throw "${exe}: gcc failed" }
     } else {
         throw "${exe}: no C compiler found (clang, cl, vswhere, gcc were tried)"

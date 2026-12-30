@@ -252,6 +252,7 @@ int wu_false(int argc, char **argv) { (void)argc; (void)argv; return 1; }
 
 int wu_yes(int argc, char **argv) {
     char *word = (char *)"y";
+    int own = 0; /* the joined copy is ours to free; the "y" literal is not */
     if (argc > 1) {
         size_t need = 0;
         for (int k = 1; k < argc; k++) need += strlen(argv[k]) + 1;
@@ -266,13 +267,14 @@ int wu_yes(int argc, char **argv) {
         }
         j[off] = 0;
         word = j;
+        own = 1;
     }
     /* stop honestly when the reader leaves (the write fails), never spin forever */
     for (;;) {
         if (fputs(word, stdout) == EOF || fputc('\n', stdout) == EOF) break;
         if (fflush(stdout) != 0) break;
     }
-    if (word != (char *)"y") free(word);
+    if (own) free(word);
     return 0;
 }
 
