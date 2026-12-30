@@ -2,6 +2,10 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\build-plugins.ps1
 # cargo only rebuilds what changed, so this is also the fast path after editing one plugin.
 $ErrorActionPreference = 'Stop'
+# pwsh 7.4+ escalates native stderr lines to terminating errors while ErrorActionPreference is
+# Stop, which once killed the build on clang's harmless CRT-deprecation note. Native tools keep
+# writing notes on stderr; only their exit codes decide success here.
+$PSNativeCommandUseErrorActionPreference = $false
 $root = Split-Path $PSScriptRoot
 function Build([string]$dir, [string[]]$a) {
     Push-Location $dir

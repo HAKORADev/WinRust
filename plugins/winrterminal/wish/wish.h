@@ -11,6 +11,13 @@
 #ifndef WISH_H
 #define WISH_H
 
+/* MSVC's secure-CRT deprecation noise (getenv, strcpy, ...) is exactly that: noise. Every .c
+ * includes this header first, so one define here silences it for clang/cl alike before any CRT
+ * header is seen; a bare clang on the CI box turned that stderr line into a fatal pwsh error. */
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS 1
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
