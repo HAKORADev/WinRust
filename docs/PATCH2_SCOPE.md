@@ -331,6 +331,77 @@ round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
 
+- Round 31 shipped, green on the FIRST CI try (2027-01-01, this tick): **wutils round 31 —
+  grep -o, sed -i, sort -t, and the ln junction fallback**, landed as `4492db7`, green run
+  **53027619835**; the release asset rebuilds on the green tip. What landed:
+  1. `grep -o` (wu_text.c): each match on its own line with the usual prefix/-n decoration.
+     GNU probed: `-c` still counts LINES with `-o`; a line whose only matches are empty
+     still counts as matched (`-o 'a*'` on "bbb" is rc 0 and `-c` gives 1) but prints
+     nothing; `-w` counts only word-bounded matches; `-v` selects lines first and then -o
+     prints within them (normally none); `-c`/`-q`/`-l` suppress the match printing.
+  2. The -E alternation engine now speaks GNU's LEFTMOST-LONGEST (the earliest start wins,
+     the longest branch match at that start wins) — grep and sed share the engine, so both
+     benefit; `-o 'a|ab'` on "ab" prints "ab", not "a". The rewrite also fixed a latent OOB:
+     the search API read one byte past a string when `from > strlen` (present since the
+     search API landed; the new unit pin "b" from=5 on "abcb" caught it under ASan; k ==
+     strlen stays — it is the legal empty-match position). Branch cap: 16, per-branch 512
+     bytes, honest scope.
+  3. `sed -i[SUFFIX]` (wu_wave2.c): per-operand temp file in the same directory + rename;
+     `-i.bak` keeps a backup of the ORIGINAL bytes. GNU probed and matched: line numbers
+     restart per file, the last `-i` wins, `-` is NOT stdin under -i ("can't read"), an
+     unreadable operand is exit 2 (the remaining operands still run, stdout path included),
+     no operands at all is exit 4 ("no input files"), a missing trailing newline survives
+     (read_streams grew an optional final_nl out-param; on stdout `p` always ends its own
+     copy in \n and only the cycle-end print honours the missing newline), POSIX mode bits
+     are kept (stat+chmod around the rename; Windows has none to carry and a readonly
+     original simply fails the rename, like GNU).
+  4. `sort -t C`: fields split on single occurrences of one separator; keys still run to
+     the END of the line (-k2 on "a:b:c" is "b:c" — confirmed with GNU `sort --debug`,
+     which underlines the key extent and is the definitive oracle for -k questions);
+     -k1 sorts as the whole line (GNU's whole-line key optimisation, also -k1f-probed);
+     fewer fields sort with an empty key; adjacent seps start the next field at the second
+     separator; multi-character ("multi-character tab") and empty ("empty tab") separators
+     are rejected with exit 2. sort also gained GNU's flag/operand permutation (an operand
+     index list like head/tail's count_opt) and now ABORTS on the first unreadable input
+     with no output and exit 2 (GNU does; sed continues — the two differ). Key extraction
+     lives in the pure `wu_sort_key_ex` (wu.h), pinned by the unit harness.
+  5. `ln -s` junction fallback on stock Windows (wu_wave2.c): when CreateSymbolicLinkW
+     fails (no symlink privilege) and the target is an existing directory, ln -s creates
+     the directory and writes a mount-point reparse buffer byte for byte (SubstituteName =
+     "\??\" + absolute target with its length INCLUDING the terminating NUL — the mount-
+     point quirk; PrintName = the bare target, same NUL rule; ReparseDataLength = 8 + both
+     strings) via FSCTL_SET_REPARSE_POINT on a FILE_FLAG_OPEN_REPARSE_POINT|BACKUP_SEMANTICS
+     handle; on any failure the empty dir is removed so ln reports honestly. readlink
+     decodes junctions already (wave 4). The POSIX symlink branch is host-tested; the
+     junction path is compile-checked on CI (green, first try — the winioctl include and
+     the guards held).
+  6. Gates: the unit harness reached 252 checks (leftmost-longest pins, sort key pins);
+     `verify_replica_r31.sh` (new, 77 checks) computes its expectations LIVE from the
+     host's real GNU grep/sed/sort on the same inputs — the strongest fidelity check yet
+     (error TEXT is ours, so only stdout+rc are diffed; GNU's rc values come from the
+     probes recorded above). r25-r30 all green (r26/r27 build lines unchanged — no new
+     shared C file this round); ASan+LSan clean over the success AND error flows (sed -i
+     with/without backup, grep -o variants, sort -t, the can't-read paths); zh-TW 0 errors;
+     clippy -D warnings green on plugin-launcher and winrterminal.
+  7. Round-31 harness lessons: GNU `sort --debug` is the definitive oracle for key extents
+     (three plausible models collapsed to "key runs to EOL" in one probe); `-i.bak -i` and
+     `-i -i.bak` DIFFER (the last -i's suffix wins — mirror GNU's order in any diff check);
+     GNU sort aborts on unreadable input while sed continues, so their rc-parity checks
+     need different shapes; the r31 battery's first run had 9 failures of which 7 were
+     battery authoring bugs (reused filenames, mismatched flag orders, a name-compare
+     where an existence-compare was meant) — re-read every check's operands before trusting
+     a failure.
+  NEXT (round 32): the natural candidates, pick or steer — (a) wish ARRAYS, the biggest
+  missing bash chunk (`arr=(a b c)`, `${arr[0]}`, `"${arr[@]}"`, `arr+=`, `${#arr[@]}`,
+  `unset arr`), which touches lexer/expander/ctrl together; (b) a `printf` APPLET (GNU
+  coreutils ships /usr/bin/printf; wish's builtin already has the format engine — the
+  applet would reuse it, and xargs' no-command default would follow GNU's /usr/bin/printf
+  shape); (c) `()` GROUPS in the -E regex engine (`(ab)+`, `(a|b)c`) — the natural next
+  step after leftmost-longest, small backtracking extension; (d) find's `-o` and
+  parentheses. Same discipline: dual branch, clang-quiet C with every POSIX call guarded
+  for the Windows half, replica script per tick, additive-only wu_applets.h, honest usage
+  notes. If the user steers elsewhere, anything else queues on request.
+
 - Round 30 shipped, green on the second CI try (2026-12-31/2027-01-01, this tick): **wutils
   round 30 — coreutils wave 4, the by-use extras**, landed as `56e7b92` + the CI-fix round
   `7b1090b`, green run **53017422920** on `7b1090b`; the release asset rebuilds on the green
