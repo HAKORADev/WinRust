@@ -331,6 +331,96 @@ round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
 
+- Round 32 shipped, green on the FIRST CI try (2027-01-01, this tick): **wutils round 32 —
+  wish arrays, the printf applet, and ( ) groups in the -E engine**, landed as `6af4b95`,
+  green run **53041576113**; the release asset rebuilds on the green tip. What landed:
+  1. **wish ARRAYS** (the biggest missing bash chunk since round 29) — touches
+     wish_ctrl.c (the table + shell_getenv/shell_setenv hooks), wish_expand.c (the
+     ${...} forms), wish_exec.c (the compound assignments, unset, subshell isolation)
+     and wish.h (the API). What works, each pinned live against real bash:
+     `arr=(a b c)` create/replace (elements expand and field-split per word; quoted stay
+     whole), `arr+=(x y)` append, `arr+=x` append to element 0 (and scalar `x+=cd` —
+     both bash rules), `arr[i]=v` set (subscript arithmetic: `arr[i+1]`, `arr[$i]`,
+     an unset name counting 0), `arr=()` empty, `unset arr` / `unset arr[i]`,
+     `${arr[i]}` `${arr[@]}` `${arr[*]}` `${#arr[@]}` `${#arr[i]}`, bare `$arr` (elem 0),
+     arithmetic refs `$(( arr[0] + arr[1] ))` / `(( arr[0] += 2 ))`, `for x in "${arr[@]}"`,
+     use in [[ ]] / case / if heads / heredocs. Storage is a shell-side table (never in
+     the child environment — `env | grep -c secret` proves it), dense with unset holes
+     (`unset arr[1]` empties the slot; ${#arr[@]} counts set elements only). Subshells
+     snapshot/rollback the whole table (wish_capture + run_isolated on the Windows half;
+     POSIX fork is isolated for free). A scalar converts to an array and back (one name,
+     one storage slot, bash's rule); `${x[@]}` on a scalar reads it as one element and
+     `${x[N>0]}` is empty (bash probed). The r32 battery's array section runs EVERY
+     expression under bash AND wish and diffs the pair (the `both` helper) — the
+     strongest oracle the track has used.
+  2. **the printf APPLET** (wu_wave5.c; the table is at 41 applets, ids appended so the
+     established ones stay stable): the /usr/bin/printf shape, NOT the bash builtin's —
+     the format repeats over the arguments, a missing argument is silent empty/0 (rc 0)
+     while an INVALID numeric warns "expected a numeric value", yields 0 and the final
+     rc is 1; escapes \\ \" \' \a \b \f \n \r \t \v \e, \0NNN/\NNN octal (3 digits),
+     \xHH (2), an unknown escape keeps the backslash (GNU), and \c stops ALL output
+     (format and %b alike, rc 0); %b re-escapes its argument, %q quotes with GNU's
+     bare/double/single algorithm (safe set alnum + %#+,-./:=@_^~), and the numeric +
+     %f/%e/%g conversions take - + 0 space #, width, precision and the * forms. An
+     invalid conversion warns and stops with rc 1. The battery diffs against
+     /usr/bin/printf live, error rc included. wish's builtin printf is UNCHANGED (a
+     shell speaks its own builtin; the applet serves PATH-style callers).
+  3. **( ) groups in the -E engine** (wu_text.c): the top-level | split became paren-,
+     class- and escape-aware; rx_compile_branch recurses into group bodies (their own
+     alternation split, compile depth cap 8, 16 branches per level); the matcher was
+     REWRITTEN as a position-set fold (every node maps a set of reachable offsets,
+     groups recurse, unbounded reps iterate to a fixpoint) — this keeps r31's
+     leftmost-longest exact (it now takes the true longest end per offset) and makes
+     `(a|ab)x` on "abx" print "abx", `(ab){2,3}` and `((a)b)+` correct. An unmatched )
+     stays a LITERAL (GNU grep's rule — probed); an unmatched ( errors (rc 2). BRE
+     parens stay literals. **sed gained -E/-r** (the flavor rides in each parsed cmd;
+     s command, addresses and validation all honour it) — `sed -E 's/(ab)+c/X/'` now
+     matches GNU byte-for-byte. The engine rewrite also deleted the old first-match
+     backtracker (rx_run) — one code path, unit-pinned at 285 checks.
+  4. **two pre-existing shell gaps the bash-live battery exposed, fixed in passing**:
+     `(( x += 2 )); echo more` swallowed the rest of the line (the (( executor returned
+     without running the tail — now run_tail(q+2, ...) past the closing pair), and
+     `x=5; f(){ ...; }; f` failed because a function definition was only recognised at
+     chunk start (`name() {` is now a compound opener anywhere a command can start, via
+     find_compound_start calling looks_like_function_def at command positions).
+  5. **two latent correctness bugs fixed along the way**: scan_group and
+     scan_word_to_brace dropped the closing paren/brace when reconstructing a nested
+     $(...)/${...} inside a command substitution — `echo "$(echo ${x})"` failed with
+     "unexpected end of input" since the r29 API landed (ASan-blind: a correctness bug,
+     not a memory one); and bi_local validated the whole `name=value` word instead of
+     just the name, so every `local name=value` errored (the r29 e2e caught it on the
+     first all-batteries run — the local fix restored r29's greet fixture).
+  6. Gates: wutils unit harness **285 checks** (a new test_rx_groups block with GNU-probed
+     pins: leftmost-longest inside groups, nested, {m,n} on groups, empty groups,
+     `(a|)` end positions, the literal-) rule, BRE unchanged); **verify_replica_r32.sh**
+     (new, 106 checks: 37 array `both` pairs vs live bash, 23 group diffs vs live GNU
+     grep/sed, 40+ printf diffs vs live /usr/bin/printf with error rcs, wish end-to-end);
+     r25-r31 all green (their build lines gained wu_wave5.c — the same lesson as r28's
+     wu_wave3.c); the r26 "( ) grouping is honestly not in wave 1" pin updated honestly
+     (groups match now; the file has no "group" line so GNU gives rc 1); ASan/LSan clean
+     over the success and error flows (the 88-byte wb_flush leak in the wish unit-main
+     teardown is pre-existing — verified identical on the r31 baseline); zh-TW 0 errors;
+     clippy -D warnings green on plugin-launcher and winrterminal.
+  7. Round-32 harness lessons: (a) **live-bash `both` pairs** catch semantic drift that
+     hand-written expectations miss — two of them exposed the ((-tail and fn-def gaps
+     immediately; (b) an oracle passed as ONE quoted string cannot carry shell quotes —
+     pass oracle words separated by `--` (the r32 battery's wchk shape); (c) `cd "$WORK"`
+     after the unit-harness block, or the relative ./wish ./wutils calls 127 (r31's
+     script had it, the first r32 draft dropped it); (d) a Vec of owned pointers freed
+     with word_free must NOT then go through vec_free (frees the pointers again) —
+     free(ws.v) container-only; (e) GNU's %q safe set is wider than it looks (alnum +
+     %#+,-./:=@_^~) — derive it from probes, not intuition.
+  NEXT (round 33): the queue after "do the remaining" — (a) find's `-o` and parentheses
+  (the last unclaimed candidate; needs find's flat FindPred struct lifted into a small
+  expression tree with ! > -a > -o precedence, then find_act becomes an evaluator); (b)
+  `${arr[@]:offset:length}` slices and `arr[-1]`-from-the-end if bash fidelity is to be
+  pushed further; (c) wish `declare`/`typeset` basics (`-a` at least) since arrays made
+  the honest rejection the only remaining gap; (d) sed `\1` backreferences would need the
+  group engine to remember capture spans — a bigger step, honest scope first. Same
+  discipline: dual branch, clang-quiet C with every POSIX call guarded for the Windows
+  half, replica script per tick, additive-only wu_applets.h, honest usage notes. If the
+  user steers elsewhere, anything else queues on request.
+
 - Round 31 shipped, green on the FIRST CI try (2027-01-01, this tick): **wutils round 31 —
   grep -o, sed -i, sort -t, and the ln junction fallback**, landed as `4492db7`, green run
   **53027619835**; the release asset rebuilds on the green tip. What landed:
