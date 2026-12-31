@@ -333,6 +333,64 @@ round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
 
+- Round 29 shipped, green on the second CI try (2026-12-31, this tick): **wish round 29 — bash
+  syntax, .sh execution, wishrc, PATH, icon**, landed as `76290ff` + the CI-fix round `bd3b6a6`,
+  green run **52973262321** on `bd3b6a6`; the release asset rebuilds on the green tip. What
+  landed:
+  1. `plugins/winrterminal/wish/wish_ctrl.c` (new, ~1700 lines) — the compound-command layer
+     behind `run_text` → `scan_next_command` → `exec_chunk`: a quote/heredoc/nesting-aware
+     scanner returns the next complete command (compounds span lines, `&& || |` keep a command
+     open across newlines, `;` chains stay in one chunk, heredoc bodies are collected), and
+     `exec_chunk` dispatches if/elif/else, for (no `in` iterates "$@") with break/continue N,
+     while/until, case (| alternatives, optional leading `(`, glob + literal match), function
+     definitions `name() { ... }` / `function name` with `local` frames and `return`, `( )`
+     subshells, `{ }` grouping, `(( ))` arithmetic commands, and a mid-chunk compound splitter
+     so `cd d && for f in *; do ...; done` is one line. The plain path folds backslash
+     continuations and cuts at the first newline so heredoc bodies never reach the lexer.
+  2. Expansion (wish_expand.c rewritten): bash field semantics via `expand_word_fields` —
+     literal/P_DQUOTE parts glue, bare parts split on space/tab/newline, `"$@"` one field per
+     argument, empty unquoted expansions vanish, quoted empties stay one argument; `${VAR:-}`,
+     `:=` (writes), `:+`, `:?`, `${#V}`, `${V#pat}`/`##`/`%`/`%%` (shortest/longest, prefix and
+     suffix), `${10}`-style parameters, `$#`/`$!`; command substitution `$( )` and backticks
+     via `wish_capture` (POSIX: fork; Windows: in-process with env+flag snapshot/restore and an
+     fd-1/CRT redirect so in-process builtins land in the pipe); `$(( ))` arithmetic and the
+     (( )) command (integer only, honest scope); a leading `~` on unquoted words. New builtins:
+     test/[ , printf (with bash's format-reuse loop), read [-r], eval, source/. (with args and
+     return), local, shift, break/continue, return; `echo -n/-e/-E` with escapes; `set -e`/
+     `-o errexit` (unwinds scripts, returns to the prompt interactively; the &&/|| left side
+     and if/while heads are condition contexts); `set --`/positional replacement through the
+     owned `ctx_set_args`/`ctx_shift`.
+  3. wish_main.c: `-c line name args...` sets $0..$N; `--version`/`--help`; unknown options
+     exit 2 with usage; scripts parse as whole files; the REPL accumulates with a PS2 prompt
+     until the construct closes; `~/.wishrc` sources before the first prompt of an interactive
+     shell (like bash's ~/.bashrc).
+  4. Installer (src/install/tools.rs): the WinRust folder joins the **user PATH**
+     (HKCU\Environment as REG_EXPAND_SZ, only our folder appended, WM_SETTINGCHANGE broadcast
+     so new CMD/PowerShell resolve `wish` immediately; uninstall removes only its exact entry),
+     the **.sh file type** (ProgID `WinRust.WishScript` with the wish icon and `wish.exe "%1"`,
+     set as the .sh default — stock Windows ships none — plus an Open With entry; uninstall
+     deletes our keys and restores .sh only while it still points at us), and wish gained a
+     "wish" Start menu shortcut.
+  5. The build: `wish.rc` + the generated `wish.ico` (16-256 px terminal-prompt glyph) embed via
+     Build-CExe's new `-Res` path with llvm-windres → windres → rc.exe and an honest no-icon
+     fallback; Outdated now watches .rc/.ico.
+  6. Discipline notes worth remembering: the _WIN32 halves of the C never compile on the host —
+     the first CI try caught windows.h missing in wish_ctrl.c (the test -f/-d checks) and
+     _O_WRONLY needing fcntl.h (`bd3b6a6`); bash-accurate lessons encoded in the batteries:
+     `$R29Vy` reads the variable R29Vy (use ${R29V}y to glue), an if with no branch taken
+     returns 0, unquoted $@ word-splits "p 2", `$*` counts, `test -z ""` needs the empty
+     argument to survive mid-stream lexing (finish_word now materializes quoted-empty words),
+     the putenv registry reuses strings so loop counters do not leak, and word_free walks the
+     whole word chain (a r25-era leak surfaced by the ASan pass).
+  7. Gates: replica r29 (177 unit + 76 end-to-end checks, all green), r25 (95), r26/r27/r28
+     green; zh-TW 0 errors; clippy -D warnings green on plugin-launcher and winrterminal; the
+     smoke battery runs ASan+LSan clean.
+  NEXT (round 30): **coreutils wave 4, the by-use extras** — candidates `xargs realpath readlink
+  tac`, plus the gap-fills worth doing first if time is tight (`wc -m` through the shell's utf
+  codec, `head/tail -q/-v`, and now `rm` as an applet so scripts do not depend on System32).
+  Same discipline: dual branch, clang-quiet C, replica script per tick, additive-only changes
+  to `wu_applets.h`, honest usage notes. If the user steers elsewhere (more wish surface, the
+  terminal track is ~95% done), anything else queues on request.
 - Round 28 shipped and green on the first CI try (2026-12-31, this tick): **wutils wave 3, the
   wave-3 coreutils subset**, landed as `12f0841`, green run **52885873481**; the release asset
   rebuilds on the green tip. What landed:
