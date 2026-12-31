@@ -242,7 +242,10 @@ static int w4_win_exists(const char *abs, int upto_all) {
 
 /* the POSIX canonicalizer behind realpath's default mode and readlink -f: realpath(3) when
  * everything exists, else (GNU's all-but-last rule) the canonical parent plus the tail.
- * 0 ok with out filled, -1 on failure (errno preserved for the caller's message). */
+ * 0 ok with out filled, -1 on failure (errno preserved for the caller's message).
+ * POSIX-only: realpath(3) has no mingw declaration (the CI lesson from round 29's
+ * windows.h — the Windows flavour stays lexical). */
+#if !defined(_WIN32)
 static int w4_canon_posix(const char *in, char *out, size_t outn) {
     char *r = realpath(in, NULL);
     if (r) {
@@ -290,6 +293,7 @@ static int w4_canon_posix(const char *in, char *out, size_t outn) {
     free(dir);
     return ok ? 0 : -1;
 }
+#endif /* !_WIN32 */
 
 int wu_realpath(int argc, char **argv) {
     int mode = 0; /* 0 default (all but last must exist), 1 = -e, 2 = -m */
