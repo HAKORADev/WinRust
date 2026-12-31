@@ -28,7 +28,7 @@ function Invoke-CCompiler([string]$exe, [scriptblock]$call) {
     try { $out = & $call 2>&1 } finally { $ErrorActionPreference = $prev }
     $out | ForEach-Object { Write-Host "$_" }
 }
-function Build-CExe([string]$exe, [string[]]$files) {
+function Build-CExe([string]$exe, [string[]]$files, [string]$resRc = "") {
     $clang = Get-Command clang -ErrorAction SilentlyContinue
     $cl = Get-Command cl -ErrorAction SilentlyContinue
     $gcc = Get-Command gcc -ErrorAction SilentlyContinue
@@ -37,22 +37,51 @@ function Build-CExe([string]$exe, [string[]]$files) {
         $dev = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
         if ($dev) { $devcmd = Join-Path $dev 'Common7\Tools\VsDevCmd.bat'; if (Test-Path $devcmd) { $cl = $devcmd } }
     }
+    # the exe icon (round 29): compile the .rc into a linkable object with whatever resource
+    # compiler the chosen toolchain ships; a missing tool costs the icon, never the build
+    $resObj = ""
+    if ($resRc -and (Test-Path $resRc)) {
+        $resBase = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($exe), [System.IO.Path]::GetFileNameWithoutExtension($exe) + "_res")
+        if ($clang) {
+            $wr = Get-Command llvm-windres -ErrorAction SilentlyContinue
+            if (-not $wr) { $wr = Get-Command windres -ErrorAction SilentlyContinue }
+            if ($wr) {
+                Invoke-CCompiler $exe { & $wr.Source "$resRc" "-O" "coff" "-o" "$resBase.o" }
+                if (-not $LASTEXITCODE -and (Test-Path "$resBase.o")) { $resObj = "$resBase.o" }
+            }
+        } elseif ($gcc) {
+            $wr = Get-Command windres -ErrorAction SilentlyContinue
+            if ($wr) {
+                Invoke-CCompiler $exe { & $wr.Source "$resRc" "-O" "coff" "-o" "$resBase.o" }
+                if (-not $LASTEXITCODE -and (Test-Path "$resBase.o")) { $resObj = "$resBase.o" }
+            }
+        } elseif ($cl) {
+            $rcExe = Get-Command rc -ErrorAction SilentlyContinue
+            if ($rcExe) {
+                Invoke-CCompiler $exe { & $rcExe.Source "/nologo" "$resRc" }
+                if (-not $LASTEXITCODE -and (Test-Path "$resBase.res")) { $resObj = "$resBase.res" }
+            }
+        }
+        if (-not $resObj) { Write-Host "note: no resource compiler found, $exe ships without its icon" }
+    }
+    $linkFiles = $files
+    if ($resObj) { $linkFiles = @($files) + @($resObj) }
     if ($clang) {
-        Invoke-CCompiler $exe { & clang -O2 -o $exe @files }
+        Invoke-CCompiler $exe { & clang -O2 -o $exe @linkFiles }
         if ($LASTEXITCODE) { throw "${exe}: clang failed" }
     } elseif ($cl -is [string]) {
         # cl is not directly runnable: one temp .cmd file sets the VS environment and compiles
         # (a temp file dodges cmd /c's nested-quote stripping)
         $bat = Join-Path $env:TEMP ('build-' + (Split-Path $exe -Leaf) + '.cmd')
-        $clArgs = ($files | ForEach-Object { "`"$_`"" }) -join ' '
+        $clArgs = ($linkFiles | ForEach-Object { "`"$_`"" }) -join ' '
         "@echo off`r`ncall `"$cl`" -arch x64 >nul`r`ncl /nologo /O2 /Fe:`"$exe`" $clArgs`r`n" | Set-Content -Path $bat -Encoding ASCII
         Invoke-CCompiler $exe { cmd /c $bat }
         if ($LASTEXITCODE) { throw "${exe}: cl failed" }
     } elseif ($cl) {
-        Invoke-CCompiler $exe { & cl /nologo /O2 /Fe:"$exe" @files }
+        Invoke-CCompiler $exe { & cl /nologo /O2 /Fe:"$exe" @linkFiles }
         if ($LASTEXITCODE) { throw "${exe}: cl failed" }
     } elseif ($gcc) {
-        Invoke-CCompiler $exe { & gcc -O2 -o $exe @files -lshell32 }
+        Invoke-CCompiler $exe { & gcc -O2 -o $exe @linkFiles -lshell32 }
         if ($LASTEXITCODE) { throw "${exe}: gcc failed" }
     } else {
         throw "${exe}: no C compiler found (clang, cl, vswhere, gcc were tried)"
@@ -63,7 +92,7 @@ function Outdated([string]$exe, [string[]]$dirs) {
     if (-not (Test-Path $exe)) { return $true }
     $t = (Get-Item $exe).LastWriteTime
     foreach ($d in $dirs) {
-        foreach ($f in @(Get-ChildItem "$d\*.c" -ErrorAction SilentlyContinue) + @(Get-ChildItem "$d\*.h" -ErrorAction SilentlyContinue)) {
+        foreach ($f in @(Get-ChildItem "$d\*.c" -ErrorAction SilentlyContinue) + @(Get-ChildItem "$d\*.h" -ErrorAction SilentlyContinue) + @(Get-ChildItem "$d\*.rc" -ErrorAction SilentlyContinue) + @(Get-ChildItem "$d\*.ico" -ErrorAction SilentlyContinue)) {
             if ($f -and $f.LastWriteTime -gt $t) { return $true }
         }
     }
@@ -74,7 +103,7 @@ $wishSrc = "$root\plugins\winrterminal\wish"
 $wishExe = "$root\target\release\wish.exe"
 if (Outdated $wishExe @($wishSrc)) {
     $wishFiles = Get-ChildItem "$wishSrc\*.c" | Where-Object { $_.Name -ne 'wish_tests.c' } | ForEach-Object { $_.FullName }
-    Build-CExe $wishExe $wishFiles
+    Build-CExe $wishExe $wishFiles -Res "$wishSrc\wish.rc"
 }
 
 # wutils (round 26): the wave-1 coreutils subset as one multi-call exe that wish falls back to.

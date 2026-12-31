@@ -325,22 +325,116 @@ pub(crate) fn terminal_dir() -> PathBuf {
     winrust_dir()
 }
 
+/// The .sh ProgID the association registers (round 29).
+const WISH_PROG: &str = "WinRust.WishScript";
+
 /// WinRTerminal: the ConPTY terminal over CMD/PowerShell/custom profiles. A file in the WinRust
 /// folder and a "WinRTerminal" Start menu shortcut; wish.exe (round 25's bash-like shell) rides
-/// along beside it with no shortcut of its own, and wutils.exe (round 26's wave-1 tools) rides
-/// beside wish so the shell's `ls`, `grep` & friends resolve. Nothing else in the system changes.
+/// along beside it with a "wish" Start menu shortcut of its own, and wutils.exe (round 26's
+/// wave-1 tools) rides beside wish so the shell's `ls`, `grep` & friends resolve. Round 29 adds
+/// the user PATH entry for that folder (typing `wish` opens the shell in any new CMD or
+/// PowerShell) and the .sh file type (the wish icon, double-click runs the script in wish).
 pub(crate) fn terminal_install() -> Result<(), String> {
     tool_install("winrterminal.exe", &terminal_dir(), Some("WinRTerminal"))?;
-    tool_install("wish.exe", &terminal_dir(), None)?;
+    tool_install("wish.exe", &terminal_dir(), Some("wish"))?;
     tool_install("wutils.exe", &terminal_dir(), None)?;
+    soft("wish on PATH", terminal_path_install());
+    soft("wish .sh association", terminal_assoc_install());
     Ok(())
 }
 
 pub(crate) fn terminal_uninstall() -> Result<(), String> {
+    soft("wish PATH entry", terminal_path_remove());
+    soft("wish .sh association", terminal_assoc_remove());
     tool_remove("winrterminal.exe", &terminal_dir(), Some("WinRTerminal"));
-    tool_remove("wish.exe", &terminal_dir(), None);
+    tool_remove("wish.exe", &terminal_dir(), Some("wish"));
     tool_remove("wutils.exe", &terminal_dir(), None);
     Ok(())
+}
+
+/// The terminal folder on the user PATH (HKCU\Environment), so `wish` resolves in new shells.
+/// REG_EXPAND_SZ keeps %SystemRoot%-style entries working; only our folder is appended and only
+/// our exact entry is removed on uninstall.
+fn user_path_now() -> Option<String> {
+    let o = out("reg", &["query", r"HKCU\Environment", "/v", "Path"]).ok()?;
+    // the query prints "    Path    REG_EXPAND_SZ    C:\...;D:\...": name, type, then the data
+    // (splitn keeps spaces inside the data column intact)
+    let line = o.lines().find(|l| l.trim().to_uppercase().starts_with("PATH"))?;
+    let mut cols = line.trim_start().splitn(3, char::is_whitespace);
+    let _name = cols.next()?;
+    let typ = cols.next()?;
+    if !typ.eq_ignore_ascii_case("REG_EXPAND_SZ") { return None; } // unexpected shape: do not touch it
+    Some(cols.next().unwrap_or("").trim().to_string())
+}
+
+fn user_path_has(parts: &str, dir: &str) -> bool {
+    parts.split(';').any(|p| p.trim().eq_ignore_ascii_case(dir))
+}
+
+pub(crate) fn terminal_path_install() -> Result<(), String> {
+    let dir = terminal_dir().display().to_string();
+    if let Some(cur) = user_path_now() {
+        if user_path_has(&cur, &dir) {
+            return Ok(());
+        }
+        let mut parts: Vec<String> = cur.split(';').filter(|p| !p.trim().is_empty()).map(|p| p.trim().to_string()).collect();
+        parts.push(dir);
+        let joined = parts.join(";");
+        set_user_path(&joined)?;
+    } else {
+        // no readable value: set ours alone rather than overwrite blind
+        set_user_path(&dir)?;
+    }
+    broadcast_environment_change();
+    Ok(())
+}
+
+pub(crate) fn terminal_path_remove() -> Result<(), String> {
+    let dir = terminal_dir().display().to_string();
+    let Some(cur) = user_path_now() else { return Ok(()) };
+    if !user_path_has(&cur, &dir) {
+        return Ok(());
+    }
+    let joined: Vec<&str> = cur.split(';').filter(|p| !p.trim().eq_ignore_ascii_case(&dir)).collect();
+    set_user_path(&joined.join(";"))?;
+    broadcast_environment_change();
+    Ok(())
+}
+
+fn set_user_path(data: &str) -> Result<(), String> {
+    run("reg", &["add", r"HKCU\Environment", "/v", "Path", "/t", "REG_EXPAND_SZ", "/d", data, "/f"])
+}
+
+/// New processes see a PATH change only after Explorer hears WM_SETTINGCHANGE.
+fn broadcast_environment_change() {
+    let _ = run("powershell", &["-NoProfile", "-Command",
+        "Add-Type -Namespace W -Name E -MemberDefinition '[DllImport(\"user32.dll\", SetLastError = true)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r);'; $r = [UIntPtr]::Zero; [W.E]::SendMessageTimeout([IntPtr]0xFFFF, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r) | Out-Null"]);
+}
+
+/// The .sh file type: our ProgID with the wish icon and `wish.exe "%1"` as the open command,
+/// set as the default for .sh (stock Windows ships none) and offered in Open With. Uninstall
+/// removes our keys and restores .sh only when it still points at us.
+pub(crate) fn terminal_assoc_install() -> Result<(), String> {
+    let exe = terminal_dir().join("wish.exe").display().to_string().replace('\\', r"\\");
+    let reg = format!(
+        "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\{WISH_PROG}]\r\n@=\"Wish Shell Script\"\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\{WISH_PROG}\\DefaultIcon]\r\n@=\"{exe},0\"\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\{WISH_PROG}\\shell\\open\\command]\r\n@=\"\\\"{exe}\\\" \\\"%1\\\"\"\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.sh]\r\n@=\"{WISH_PROG}\"\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.sh\\OpenWithProgids]\r\n\"{WISH_PROG}\"=hex(0):\r\n"
+    );
+    // the .reg lives in the WinRust folder (admin-written), not %TEMP%
+    let f = terminal_dir().join("wishassoc.reg");
+    fs::write(&f, reg).map_err(|e| format!("{}: {e}", f.display()))?;
+    let r = run("reg", &["import", &f.display().to_string()]);
+    let _ = fs::remove_file(&f);
+    r
+}
+
+pub(crate) fn terminal_assoc_remove() -> Result<(), String> {
+    // .sh keeps its default only while it still points at our ProgID
+    if let Ok(o) = out("reg", &["query", r"HKLM\SOFTWARE\Classes\.sh", "/ve"]) {
+        if o.to_lowercase().contains(&WISH_PROG.to_lowercase()) {
+            let _ = run("reg", &["delete", r"HKLM\SOFTWARE\Classes\.sh", "/f"]);
+        }
+    }
+    run("reg", &["delete", &format!(r"HKLM\SOFTWARE\Classes\{WISH_PROG}"), "/f"])
 }
 
 /// Installing = applying: debloat.exe --apply writes an undo file first, uninstalling plays it back.

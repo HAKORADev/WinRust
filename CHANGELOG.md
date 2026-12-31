@@ -10,6 +10,51 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### wish round 29 — bash syntax, .sh files, wishrc, PATH, icon
+
+- **wish moves to bash syntax** (patch 2, R — round 29): the shell gained the compound-command
+  layer it was missing, so real .sh scripts run the way they do under bash. New: `if/then/elif/
+  else/fi`, `for [in ...]; do ...; done` (no `in` iterates "$@"), `while`/`until` loops with
+  `break`/`continue N`, `case ... in pat|pat) ... ;; esac` with optional leading `(` and glob
+  and literal matching, `name() { ...; }` and `function name` definitions with calls (in
+  pipelines too on the POSIX side; Windows reports honestly and runs plain calls in-process),
+  `( list )` subshells with fresh variables, `{ list }` grouping, `!` negation, `[[ ... ]]`
+  (== / != glob when the right side is unquoted, -f -d -e -s -r -w -x -z -n, string and
+  arithmetic compares, && || ! ( ) — no =~), `test`/`[` with the same operators, heredocs
+  `<<EOF`/`<<-` (quoted delimiters stay literal, `<<-` strips leading tabs), command
+  substitution `$(...)` and backticks (POSIX runs them as a fork subshell; Windows runs them
+  in-process with an environment and flag snapshot so nothing leaks out), arithmetic
+  `$(( ))` and `(( ))` (integer only: + - * / % ** ( ) shifts, comparisons, && || !, ~, & ^ |,
+  assignments x= / x+= -= /= %=), bash field splitting for unquoted expansions (`"$@"` makes
+  one argument per parameter, `echo $list` splits, quoted text never splits), `${VAR:-def}`,
+  `${VAR:=def}`, `${VAR:+alt}`, `${VAR:?msg}`, `${#VAR}`, `${VAR#pat}`/`##`/`%`/`%%`, `$#`,
+  `$!`, `${10}`-style parameters, a leading `~` on an unquoted word, `NAME=value cmd` as a
+  per-command assignment prefix (restored after the command), `NAME=value` alone as a
+  persistent assignment, `#` comments, `echo -n/-e/-E` with escapes, and the builtins
+  `printf` (%s %d %i %u %o %x %X %c %b with width/flags and bash's format-reuse loop),
+  `read [-r]`, `eval`, `source`/`.`, `local` (real function-scoped shadows over the flat
+  exported variable space), `shift`, `set -e`/`-o errexit` (unwinds scripts, returns to the
+  prompt interactively), `set -- words`, and `return`. `wish -c 'line' name args...` now sets
+  $0..$N like bash, unknown options print a usage line and exit 2, and `wish --version` prints
+  an honest version line. Multi-line input works everywhere: the REPL prompts with PS2 until
+  the construct closes, scripts are parsed whole (so compounds and heredocs in files just
+  work), and a trailing `&&`/`||`/`|` keeps the command open across lines. `~/.wishrc` is
+  sourced at startup of an interactive shell, like bash's ~/.bashrc. Compound openers after
+  `&&`/`;` on one line (`cd d && for f in *; do ...; done`) work as one command. Honest
+  limits, listed in `wish help`: no arrays, trap, getopts, aliases, job tables, ${v/p/r},
+  [[ =~ ]], process substitution or line-editing history; all variables are exported; IFS is
+  fixed to space/tab/newline.
+- **wish.exe carries an icon and the install wires it up** (patch 2, R — round 29): a small
+  terminal-prompt icon (`wish.ico`, generated, 16-256 px) is embedded through `wish.rc` with
+  whatever resource compiler the chosen C toolchain ships (llvm-windres / windres / rc.exe);
+  a missing compiler costs the icon, never the build. The installer now adds the WinRust
+  folder to the user PATH (HKCU\Environment, REG_EXPAND_SZ preserved, WM_SETTINGCHANGE
+  broadcast so new CMD/PowerShell windows resolve `wish` immediately) and registers the .sh
+  file type with that icon (ProgID `WinRust.WishScript`, default handler for .sh plus an
+  Open With entry — stock Windows ships no .sh handler). Uninstall removes exactly its own
+  PATH entry and registry keys, and wish now has a "wish" Start menu shortcut beside the
+  WinRTerminal one.
+
 ### wutils wave 3 (round 28 of the terminal track)
 
 - **wutils wave 3, seven more applets in the same multi-call exe** (patch 2, R — round 28):

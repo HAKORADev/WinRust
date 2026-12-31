@@ -1,13 +1,15 @@
 /* wish.h — wish, the Windows shell. A small POSIX-flavoured shell written in bare C against the
  * Windows CRT (a POSIX fallback keeps the same source buildable on a host for the replica tests).
  *
- * Honest naming: this is a NEW shell inspired by bash. It is NOT GNU bash and does not aim at
- * full bash compatibility; the user named it "wish" and that is the design, not a shortfall.
+ * Honest naming: this is a NEW shell inspired by bash. It is NOT GNU bash; round 29 moved it
+ * much closer to bash syntax (compound commands, command substitution, functions, arithmetic,
+ * field splitting, [[ ]], heredocs) but full 1:1 bash compatibility is still not the goal.
  *
- * v1 scope: lex / parse / exec, pipes, redirections, environment variables, globs, builtins
- * (cd pwd echo exit export unset env set which type clear help), scripts via -c or a file.
- * Deliberately not in v1: job control tables, IFS word splitting of $var, command substitution,
- * functions, arithmetic, arrays, for/if/while. */
+ * v2 scope: lex / parse / exec, pipes, redirections (incl. heredocs), environment variables,
+ * globs, field splitting of unquoted expansions, compound commands (if/for/while/until/case,
+ * functions, { }), command substitution $() and backticks, arithmetic $(( )) and (( )), [[ ]],
+ * test/[ , the builtins listed in help. Deliberately not here: arrays, trap, getopts, aliases,
+ * job tables, ${var/pat/rep}, [[ =~ ]], process substitution, set -x/-u. */
 #ifndef WISH_H
 #define WISH_H
 
@@ -48,11 +50,15 @@ enum {
     TK_APPEND2, /* 2>>      */
     TK_ALL,     /* &>       */
     TK_DUP21,   /* 2>&1     */
+    TK_HEREDOC, /* <<       */
+    TK_HEREDOC_DASH, /* <<- */
     TK_EOF
 };
-/* One part of a word: a run of characters with the same quoting rule. Single-quoted text and
- * backslash escapes are literal (P_LITERAL); bare and double-quoted text expand $vars. */
+/* One part of a word: a run of characters with the same quoting rule. P_LITERAL parts (single
+ * quotes, escapes) pass through untouched; P_DQUOTE parts (double quotes) expand $ but their
+ * result is never field-split; bare parts (0) expand AND split like bash's default IFS. */
 #define P_LITERAL 1
+#define P_DQUOTE  2
 typedef struct Part { struct Part *next; char *text; int flags; } Part;
 typedef struct Word { Part *head, *tail; int quoted; struct Word *next; } Word;
 typedef struct Tok { int kind; Word *word; struct Tok *next; } Tok;
@@ -64,17 +70,24 @@ void word_add(Word *w, const char *text, int flags); /* appends one part */
 void word_free(Word *w);
 
 /* -------------------------------------------------------------------- parser --- */
-enum { R_IN = 0, R_OUT, R_APPEND, R_OUT2, R_APPEND2, R_ALL, R_DUP21 };
 enum { C_SEQ = 0, C_AND, C_OR }; /* how a segment connects to the one after it */
-typedef struct Redirect { struct Redirect *next; int kind; char *file; } Redirect;
+enum { R_IN = 0, R_OUT, R_APPEND, R_OUT2, R_APPEND2, R_ALL, R_DUP21, R_HEREDOC };
+typedef struct Redirect {
+    struct Redirect *next; int kind; char *file;
+    /* heredoc only: file holds the delimiter; hd_body is attached by the compound
+     * executor from the lines the scanner collected; hd_expand = unquoted delimiter */
+    char *hd_body; int hd_dash; int hd_expand;
+} Redirect;
 typedef struct Cmd {
     Word *argv;            /* NULL argv (all-empty word) is not produced by the parser */
     Redirect *redirs;
     struct Cmd *pipe_next; /* next command of the same pipeline */
+    int dbl;               /* the first word was [[ : argv stays unexpanded for the evaluator */
 } Cmd;
 typedef struct Seg {
     Cmd *cmds;      /* the pipeline */
     int bg;         /* trailing & : run without waiting */
+    int negate;     /* a leading ! : the pipeline status is inverted */
     int conn;       /* connection to the NEXT segment (C_SEQ/C_AND/C_OR) */
     struct Seg *next;
 } Seg;
@@ -85,14 +98,29 @@ void seg_free(Seg *s);
 /* ------------------------------------------------------------------ expansion --- */
 typedef struct WishCtx {
     int last_status;      /* $?  */
-    char **args; int nargs; /* script/args: $0 .. $9, $* (args[0] is the script name) */
+    char **args; int nargs; /* script/args: $0 .. $N, $* (args[0] is the script name) */
     unsigned long pid;    /* $$  */
+    unsigned long last_bg;/* $!  */
 } WishCtx;
 extern WishCtx g_ctx;
 
 /* Expands one word into argv entries. v1 never splits on IFS: the result is exactly one
  * string (the caller passes it through globbing unless the word was quoted). */
 char *expand_word(const Word *w);
+
+/* bash field algorithm: one word becomes zero or more fields. Literal and quoted parts glue
+ * to the current field; unquoted expansions are split on space/tab/newline; "$@" yields one
+ * field per argument. Caller frees the strings in *fields. */
+void expand_word_fields(const Word *w, Vec *fields);
+
+/* positional-parameter storage owned by the shell (set --, shift, function calls, scripts) */
+void ctx_set_args(char *const *args, int n);
+void ctx_shift(int n);
+
+/* variable reads that honour `local` frames before the process environment */
+const char *shell_getenv(const char *name);
+/* writes a variable (exports it — wish keeps one flat exported variable space) */
+void shell_setenv(const char *name, const char *value);
 
 /* ---------------------------------------------------------------------- glob --- */
 /* Pure pattern matcher: * ? [abc] [!abc] [a-z]. No ** , no brace expansion. */
@@ -111,6 +139,64 @@ int run_builtin_argv(char **argv);
 extern int g_quit;         /* set by the exit builtin */
 extern int g_interactive;  /* prompt and Ctrl+C behaviour */
 extern int g_busy;         /* a child is running (defined in wish_exec.c, used by main) */
+extern int g_errexit;      /* set -e : a failing command unwinds the script */
+extern int g_fatal;        /* set by errexit: every run_text loop unwinds immediately */
+extern int g_cond_depth;   /* >0 while running an if/while/until head: no errexit there */
+extern int g_break_depth, g_continue_depth;   /* break / continue N: loop unwinds */
+extern int g_return_flag, g_return_status;   /* return N: function / source unwinds */
+
+/* runs one command text through the compound layer (scripts, wishrc, source, function
+ * bodies, eval, command substitution); returns the status of its last command */
+int run_text(const char *text);
+
+/* runs the value of a command substitution ( $(cmd) / `cmd` ): its stdout, trailing
+ * newlines stripped, as a malloc'd string; runs as a subshell (no env leaks out) */
+char *wish_capture(const char *cmd);
+
+/* runs a ( ... ) grouping as a subshell: fresh variables, same stdio; returns the status */
+int run_isolated(const char *cmd);
+
+/* raw (no field splitting) expansion of one text: used for case words and ${} operator words */
+char *expand_raw_value(const char *s);
+
+/* the new builtins that live in wish_ctrl.c */
+int bi_shift(char **argv);
+int bi_eval(char **argv);
+int bi_source(char **argv);
+int bi_local(char **argv);
+int bi_break(char **argv, int is_continue);
+int bi_return(char **argv);
+
+/* shell functions */
+void func_add(const char *name, char *body); /* takes ownership of body */
+const char *func_body(const char *name);     /* NULL when the name is not a function */
+int run_function(const char *name, char *const *callargs);
+
+/* local-variable frames (pushed per function call / source) */
+void frame_push(void);
+void frame_pop(void);
+int frame_local(const char *assignment); /* 0 ok, 1 outside a function */
+int frame_unset(const char *name);       /* 1 when a frame held the name */
+
+/* the compound-command scanner: how many bytes of s form the next complete command.
+ * Returns 0 with *end set (execute s[0..*end)), 1 when more input is needed, -1 on an
+ * error (message already printed). Collected heredoc bodies land in *heredocs. */
+int scan_next_command(const char *s, size_t *end, Vec *heredocs);
+
+/* arithmetic: evaluates an expression into a malloc'd decimal string; NULL on error;
+ * the long-long form reports errors by status (1) and is what the (( )) command uses */
+char *wish_arith(const char *expr);
+int wish_arith_ll(const char *expr, long long *out);
+
+/* [[ ]] evaluator over raw words (the first word is "[["); returns the status */
+int dbl_bracket_eval(const Word *words);
+
+/* the test/[ builtin over an expanded argv */
+int wish_test_argv(char **argv);
+
+/* printf-style helpers shared with the builtins */
+int wish_printf_argv(char **argv);
+int wish_read_argv(char **argv);
 
 /* search PATH (plus the Windows program extensions) for name; malloc'd full path or NULL */
 char *which_search(const char *name);
@@ -126,5 +212,7 @@ int wish_strcasecmp(const char *a, const char *b);
 char *wish_strdup(const char *s);
 /* strips terminal cursor-key escape sequences (ESC [ A and friends) from a cooked line */
 void wish_strip_escapes(char *line);
+/* a valid shell variable name (for assignment detection) */
+int wish_is_name(const char *s);
 
 #endif /* WISH_H */

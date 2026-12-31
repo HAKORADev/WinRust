@@ -1,7 +1,9 @@
 /* wish_parse.c — the parser: a token chain becomes segments of pipelines of commands.
  *   line    := segment (( && | || | ; | & ) segment)*
- *   segment := command ( | command )*
+ *   segment := [!] command ( | command )*
  *   command := (word | redirect)*     (an all-redirect command is legal: `> f` alone)
+ * A leading ! negates the pipeline status; a leading [[ marks the command for the [[ evaluator
+ * (its words stay unexpanded); << / <<- introduce heredocs (the bodies arrive separately).
  * Pure C, no platform code. */
 #include "wish.h"
 
@@ -27,7 +29,7 @@ static Cmd *cmd_free_one(Cmd *c) {
     if (!c) return NULL;
     word_free(c->argv);
     Redirect *r = c->redirs;
-    while (r) { Redirect *n = r->next; free(r->file); free(r); r = n; }
+    while (r) { Redirect *n = r->next; free(r->file); free(r->hd_body); free(r); r = n; }
     Cmd *n = c->pipe_next;
     free(c);
     return n;
@@ -42,18 +44,58 @@ void seg_free(Seg *s) {
     }
 }
 
-/* Parses one command: words and redirections until a control token. Returns 0 on success. */
+/* Parses one command: words and redirections until a control token. Returns 0 on success.
+ * A [[ command keeps going across && and || (they become literal words for the evaluator)
+ * until the closing ]] — after it the normal connector rules apply again. */
 static int parse_command(Tok **tp, Cmd *c) {
     Tok *t = *tp;
+    int dbl_open = 0;
+    if (t->kind == TK_WORD && t->word && t->word->head && !strcmp(t->word->head->text, "[[")) dbl_open = 1;
     while (t->kind != TK_EOF) {
         if (t->kind == TK_WORD) {
-            if (!c->argv) { c->argv = t->word; }
+            int closes_dbl = 0;
+            if (c->dbl && dbl_open && t->word && t->word->head && !strcmp(t->word->head->text, "]]")) closes_dbl = 1;
+            if (!c->argv) {
+                if (t->word && t->word->head && !strcmp(t->word->head->text, "[[")) { c->dbl = 1; dbl_open = 1; }
+                c->argv = t->word;
+            }
             else {
                 Word *w = c->argv;
                 while (w->next) w = w->next;
                 w->next = t->word;
             }
             t->word = NULL;
+            t = t->next;
+            if (closes_dbl) dbl_open = 0;
+            continue;
+        }
+        if (c->dbl && dbl_open && (t->kind == TK_AND || t->kind == TK_OR)) {
+            /* && / || inside [[ ]] are the evaluator's operators, not connectors */
+            Word *w = word_new();
+            word_add(w, t->kind == TK_AND ? "&&" : "||", P_LITERAL);
+            if (!c->argv) { c->argv = w; }
+            else {
+                Word *q = c->argv;
+                while (q->next) q = q->next;
+                q->next = w;
+            }
+            t = t->next;
+            continue;
+        }
+        if (t->kind == TK_HEREDOC || t->kind == TK_HEREDOC_DASH) {
+            int hd_dash = (t->kind == TK_HEREDOC_DASH); /* read before t advances */
+            t = t->next;
+            if (t->kind != TK_WORD) { parse_fail("a heredoc needs a delimiter"); return 1; }
+            Redirect *r = (Redirect *)calloc(1, sizeof(Redirect));
+            if (!r) { fputs("wish: out of memory\n", stderr); exit(2); }
+            r->kind = R_HEREDOC;
+            r->hd_dash = hd_dash;
+            r->hd_expand = !t->word->quoted;
+            r->file = expand_word(t->word);
+            word_free(t->word); /* the delimiter word itself is consumed */
+            t->word = NULL;
+            if (!c->redirs) { c->redirs = r; }
+            else { Redirect *q = c->redirs; while (q->next) q = q->next; q->next = r; }
             t = t->next;
             continue;
         }
@@ -65,6 +107,7 @@ static int parse_command(Tok **tp, Cmd *c) {
             if (!r) { fputs("wish: out of memory\n", stderr); exit(2); }
             r->kind = k;
             r->file = expand_word(t->word); /* redirection targets expand now; globs use the first match */
+            word_free(t->word); /* the target word itself is consumed */
             t->word = NULL;
             if (!c->redirs) { c->redirs = r; }
             else { Redirect *q = c->redirs; while (q->next) q = q->next; q->next = r; }
@@ -93,6 +136,14 @@ static Seg *parse_segment(Tok **tp) {
     if (t->kind == TK_EOF) return NULL;
     Seg *s = (Seg *)calloc(1, sizeof(Seg));
     if (!s) { fputs("wish: out of memory\n", stderr); exit(2); }
+
+    /* a leading ! negates the whole pipeline */
+    if (t->kind == TK_WORD && t->word && t->word->head && !strcmp(t->word->head->text, "!")) {
+        s->negate = 1;
+        word_free(t->word);
+        t->word = NULL;
+        t = t->next;
+    }
 
     Cmd **tail = &s->cmds;
     for (;;) {

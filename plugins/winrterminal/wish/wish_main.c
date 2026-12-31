@@ -1,10 +1,13 @@
 /* wish_main.c — the entry point. Modes:
  *   wish                        interactive REPL (a tty) or a stdin filter (a pipe)
- *   wish -c "line"              run one line (may hold ; && || | segments)
- *   wish script.wsh args...     run a script file
+ *   wish -c "line" [name args]  run one line (may hold ; && || | segments and compounds);
+ *                               the optional name and args become $0..$N, like bash
+ *   wish script.sh args...      run a script file ($0..$N from the arguments)
  *   wish --cwd <dir> ...        start in the folder (winrterminal/explorer pass this)
+ *   wish --version | --help     the version line / the usage text
  *   wish --exec <builtin> args  hidden: runs a builtin as a pipeline child (Windows has no
  *                               fork, so a piped builtin re-enters this exe)
+ * An interactive shell sources ~/.wishrc before the first prompt, like bash's ~/.bashrc.
  * Everything the user sees is UTF-8. */
 #include "wish.h"
 
@@ -21,6 +24,8 @@
 #else
 #include <unistd.h>
 #endif
+
+#define WISH_VERSION "wish 2.0 (WinRust patch-2) — a bash-flavoured POSIX-style shell for Windows; not GNU bash"
 
 extern int run_builtin_argv(char **argv);
 
@@ -69,18 +74,38 @@ static void print_prompt(void) {
     buf_free(&b);
 }
 
-/* ------------------------------------------------------------------- runner --- */
-
-static int run_one_line(const char *line) {
-    Tok *t = lex_line(line);
-    if (!t) return 1;
-    Seg *segs = parse_line(t);
-    if (!segs) { lex_free(t); return 0; }
-    int st = exec_line(segs, g_interactive);
-    seg_free(segs);
-    lex_free(t);
-    return st;
+static void print_ps2(void) {
+    const char *ps2 = getenv("PS2");
+    fputs((ps2 && *ps2) ? ps2 : "> ", stderr);
+    fflush(stderr);
 }
+
+/* ------------------------------------------------------------------- rc file --- */
+
+/* sources ~/.wishrc (USERPROFILE on Windows) for an interactive shell; a missing file is
+ * silent, a broken one reports but cannot stop the shell */
+static void run_wishrc(void) {
+    const char *home = env_first("USERPROFILE", "HOME");
+    if (!home || !*home) return;
+    Buf path; buf_init(&path);
+    buf_puts(&path, home);
+    if (home[strlen(home) - 1] != '/' && home[strlen(home) - 1] != '\\') buf_putc(&path, '/');
+    buf_puts(&path, ".wishrc");
+    FILE *f = fopen(path.s, "rb");
+    buf_free(&path);
+    if (!f) return;
+    Buf text; buf_init(&text);
+    char chunk[8192];
+    size_t r;
+    while ((r = fread(chunk, 1, sizeof chunk, f)) > 0) buf_putn(&text, chunk, r);
+    fclose(f);
+    char *body = buf_take(&text);
+    run_text(body);
+    free(body);
+    g_fatal = 0; /* an rc problem never poisons the session */
+}
+
+/* --------------------------------------------------------------------- main --- */
 
 static void on_sigint(int sig) {
     (void)sig;
@@ -89,7 +114,13 @@ static void on_sigint(int sig) {
 
 static void install_sigint(void) { signal(SIGINT, on_sigint); }
 
-/* --------------------------------------------------------------------- main --- */
+static int wish_isatty_stdin(void) {
+#ifdef _WIN32
+    return _isatty(_fileno(stdin));
+#else
+    return isatty(0);
+#endif
+}
 
 int main(int argc, char **argv) {
 #ifdef _WIN32
@@ -148,59 +179,91 @@ int main(int argc, char **argv) {
         return st;
     }
 
-    /* -c: one line */
-    if (i < WISH_ARGC && !strcmp(argv[i], "-c") && i + 1 < WISH_ARGC) {
-        static char *args0[2] = { (char *)"wish", NULL };
-        g_ctx.args = args0;
-        g_ctx.nargs = 1;
-        int st = run_one_line(argv[i + 1]);
+    /* --version and --help */
+    if (i < WISH_ARGC && !strcmp(argv[i], "--version")) {
+        puts(WISH_VERSION);
+        return 0;
+    }
+    if (i < WISH_ARGC && !strcmp(argv[i], "--help")) {
+        char *help_argv[2];
+        help_argv[0] = (char *)"help";
+        help_argv[1] = NULL;
+        int st = run_builtin_argv(help_argv);
+        fflush(stdout);
         return st;
     }
 
-    /* script file */
+    /* -c: one line; the optional name and args that follow become $0..$N (bash's rule) */
+    if (i < WISH_ARGC && !strcmp(argv[i], "-c")) {
+        if (i + 1 >= WISH_ARGC) {
+            fputs("wish: -c: option requires an argument\n", stderr);
+            return 2;
+        }
+        char **cargs = (i + 2 <= WISH_ARGC) ? &argv[i + 2] : NULL;
+        int nc = 0;
+        while (cargs && cargs[nc]) nc++;
+        if (nc > 0) {
+            ctx_set_args(cargs, nc); /* $0 = the name, $1.. = the rest */
+        } else {
+            static char *args0[2] = { (char *)"wish", NULL };
+            g_ctx.args = args0;
+            g_ctx.nargs = 1;
+        }
+        int st = run_text(argv[i + 1]);
+        return st;
+    }
+
+    /* an unknown option: bash prints usage and exits 2 */
+    if (i < WISH_ARGC && argv[i][0] == '-' && argv[i][1] && strcmp(argv[i], "--")) {
+        fprintf(stderr, "wish: %s: unknown option\n", argv[i]);
+        fputs("usage: wish [-c line] [script.sh args...] [--cwd DIR]\n", stderr);
+        return 2;
+    }
+
+    /* script file: the whole file goes through the compound layer, so multi-line
+     * if/for/while/case/functions and heredocs work exactly as they do on the prompt */
     if (i < WISH_ARGC && strcmp(argv[i], "--")) {
         FILE *f = fopen(argv[i], "rb");
         if (!f) {
             fprintf(stderr, "wish: %s: cannot open the file\n", argv[i]);
             return 127;
         }
-        static char *sargs[64];
-        int na = 0;
-        for (int k = i; k < WISH_ARGC && na < 63; k++) sargs[na++] = argv[k];
-        sargs[na] = NULL;
-        g_ctx.args = sargs;
-        g_ctx.nargs = na;
-        char line[16384];
-        while (fgets(line, sizeof line, f)) {
-            wish_strip_escapes(line);
-            size_t n = strlen(line);
-            while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
-            g_busy = 1;
-            run_one_line(line);
-            g_busy = 0;
-            if (g_quit) break;
-        }
+        Buf text; buf_init(&text);
+        char chunk[16384];
+        size_t r;
+        while ((r = fread(chunk, 1, sizeof chunk, f)) > 0) buf_putn(&text, chunk, r);
         fclose(f);
-        return g_ctx.last_status;
+        char **sargs = &argv[i];
+        int na = 0;
+        while (sargs[na]) na++;
+        ctx_set_args(sargs, na); /* $0 = the script, $1.. = the arguments */
+        char *body = buf_take(&text);
+        g_busy = 1;
+        int st = run_text(body);
+        g_busy = 0;
+        free(body);
+        return st;
     }
 
     /* interactive REPL or stdin filter */
-    g_interactive =
-#ifdef _WIN32
-        _isatty(_fileno(stdin));
-#else
-        isatty(0);
-#endif
+    g_interactive = wish_isatty_stdin();
     static char *args0[2] = { (char *)"wish", NULL };
     g_ctx.args = args0;
     g_ctx.nargs = 1;
+    if (g_interactive) run_wishrc();
 
+    Buf pending; buf_init(&pending);
     char line[16384];
     for (;;) {
-        if (g_interactive) print_prompt();
+        if (g_interactive) {
+            if (pending.len) print_ps2();
+            else print_prompt();
+        }
         if (!fgets(line, sizeof line, stdin)) {
             if (g_interactive) {
                 clearerr(stdin); /* Ctrl+C aborted the read: offer a fresh prompt */
+                buf_free(&pending);
+                buf_init(&pending);
                 continue;
             }
             break;
@@ -208,10 +271,25 @@ int main(int argc, char **argv) {
         wish_strip_escapes(line);
         size_t n = strlen(line);
         while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
-        if (!n) continue;
+        if (pending.len) buf_putc(&pending, '\n');
+        buf_puts(&pending, line);
+        /* keep reading while the command is still open (if/for/heredoc/quotes/continuation) */
+        size_t end = 0;
+        Vec dummy; vec_init(&dummy);
+        int r = scan_next_command(pending.s, &end, &dummy);
+        vec_free(&dummy);
+        if (r == 1) continue; /* more input needed: PS2 follows */
+        if (r < 0) {
+            buf_free(&pending);
+            buf_init(&pending);
+            continue;
+        }
+        char *cmdtext = buf_take(&pending);
+        buf_init(&pending);
         g_busy = 1;
-        run_one_line(line);
+        run_text(cmdtext);
         g_busy = 0;
+        free(cmdtext);
         if (g_quit) break;
     }
     if (g_interactive) fputs("exit\n", stderr);

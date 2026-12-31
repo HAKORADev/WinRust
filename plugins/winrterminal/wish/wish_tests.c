@@ -244,6 +244,255 @@ static void run_shell(const char *line, char *out, size_t outn, int *status) {
     *status = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
+/* ------------------------------------------------- round 29 pure parts --- */
+
+/* expands the ARGUMENT words (everything after the command name) into fields */
+static int fields_of(const char *text, Vec *out) {
+    Tok *t = lex_line(text);
+    if (!t) return -1;
+    int n = 0;
+    int first = 1;
+    for (Tok *tk = t; tk && tk->kind != TK_EOF; tk = tk->next) {
+        if (tk->kind != TK_WORD || !tk->word) continue;
+        if (first) { first = 0; continue; } /* the command name is not a field */
+        expand_word_fields(tk->word, out);
+        n++;
+    }
+    lex_free(t);
+    return n;
+}
+
+static void test_round29_expand(void) {
+    unsetenv("R29V");
+
+    /* field splitting of unquoted expansions */
+    shell_setenv("R29V", "a b  c");
+    Vec f; vec_init(&f);
+    CHECK(fields_of("echo $R29V", &f) == 1);
+    CHECK(f.n == 3);
+    if (f.n == 3) { CHECK_STR(f.v[0], "a"); CHECK_STR(f.v[1], "b"); CHECK_STR(f.v[2], "c"); }
+    vec_free(&f);
+
+    /* quoted expansions never split */
+    vec_init(&f);
+    fields_of("echo \"$R29V\"", &f);
+    CHECK(f.n == 1);
+    if (f.n == 1) CHECK_STR(f.v[0], "a b  c");
+    vec_free(&f);
+
+    /* a word glued around an expansion splits at the expansion (bash: three fields);
+     * note $R29Vy would read the (unset) variable R29Vy, so the brace form isolates it */
+    vec_init(&f);
+    fields_of("echo x${R29V}y", &f);
+    CHECK(f.n == 3);
+    if (f.n == 3) { CHECK_STR(f.v[0], "xa"); CHECK_STR(f.v[1], "b"); CHECK_STR(f.v[2], "cy"); }
+    vec_free(&f);
+
+    /* an empty unquoted expansion vanishes; a quoted one stays one empty argument */
+    shell_setenv("R29V", "");
+    vec_init(&f);
+    fields_of("echo $R29V", &f);
+    CHECK(f.n == 0);
+    vec_free(&f);
+    vec_init(&f);
+    fields_of("echo \"$R29V\"", &f);
+    CHECK(f.n == 1);
+    if (f.n == 1) CHECK_STR(f.v[0], "");
+    vec_free(&f);
+
+    /* "$@" makes one field per argument */
+    char *argv29[4];
+    argv29[0] = (char *)"wish";
+    argv29[1] = (char *)"x y";
+    argv29[2] = (char *)"z";
+    argv29[3] = NULL;
+    ctx_set_args(argv29, 3);
+    vec_init(&f);
+    fields_of("echo \"$@\"", &f);
+    CHECK(f.n == 2);
+    if (f.n == 2) { CHECK_STR(f.v[0], "x y"); CHECK_STR(f.v[1], "z"); }
+    vec_free(&f);
+    /* $# and ${#VAR} */
+    vec_init(&f);
+    fields_of("echo $#", &f);
+    CHECK(f.n == 1);
+    if (f.n == 1) CHECK_STR(f.v[0], "2");
+    vec_free(&f);
+    shell_setenv("R29V", "abcd");
+    vec_init(&f);
+    fields_of("echo ${#R29V}", &f);
+    CHECK(f.n == 1);
+    if (f.n == 1) CHECK_STR(f.v[0], "4");
+    vec_free(&f);
+
+    /* the ${} operator forms */
+    shell_setenv("R29V", "a-b-c");
+    vec_init(&f);
+    fields_of("echo ${R29V#*-}", &f);
+    CHECK(f.n == 1);
+    if (f.n == 1) CHECK_STR(f.v[0], "b-c");
+    vec_free(&f);
+    vec_init(&f);
+    fields_of("echo ${R29V##*-}", &f);
+    CHECK(f.n == 1);
+    if (f.n == 1) CHECK_STR(f.v[0], "c");
+    vec_free(&f);
+    vec_init(&f);
+    fields_of("echo ${R29V%%-*}", &f);
+    CHECK(f.n == 1);
+    if (f.n == 1) CHECK_STR(f.v[0], "a"); /* %% removes the longest suffix */
+    vec_free(&f);
+    vec_init(&f);
+    fields_of("echo ${R29V:-def}", &f);
+    CHECK(f.n == 1);
+    if (f.n == 1) CHECK_STR(f.v[0], "a-b-c");
+    vec_free(&f);
+    unsetenv("R29V");
+    vec_init(&f);
+    fields_of("echo ${R29V:-def}", &f);
+    CHECK(f.n == 1);
+    if (f.n == 1) CHECK_STR(f.v[0], "def");
+    vec_free(&f);
+    vec_init(&f);
+    fields_of("echo ${R29V:=assigned}", &f);
+    CHECK(f.n == 1);
+    if (f.n == 1) CHECK_STR(f.v[0], "assigned");
+    vec_free(&f);
+    CHECK_STR(shell_getenv("R29V"), "assigned"); /* := writes it */
+    vec_init(&f);
+    fields_of("echo ${R29V:+alt}", &f);
+    CHECK(f.n == 1);
+    if (f.n == 1) CHECK_STR(f.v[0], "alt");
+    vec_free(&f);
+
+    ctx_set_args(argv29, 1); /* back to no arguments */
+    unsetenv("R29V");
+}
+
+static void test_round29_arith(void) {
+    long long v = 0;
+    CHECK(wish_arith_ll("2+3*4", &v) == 0 && v == 14);
+    CHECK(wish_arith_ll("(2+3)*4", &v) == 0 && v == 20);
+    CHECK(wish_arith_ll("2**10", &v) == 0 && v == 1024);
+    CHECK(wish_arith_ll("-7/2", &v) == 0 && v == -3);
+    CHECK(wish_arith_ll("7%3", &v) == 0 && v == 1);
+    CHECK(wish_arith_ll("1 < 2", &v) == 0 && v == 1);
+    CHECK(wish_arith_ll("2 == 2 && 3 > 1", &v) == 0 && v == 1);
+    CHECK(wish_arith_ll("0 || 5", &v) == 0 && v == 1);
+    CHECK(wish_arith_ll("0x10", &v) == 0 && v == 16);
+    CHECK(wish_arith_ll("!0", &v) == 0 && v == 1);
+    CHECK(wish_arith_ll("1 << 4", &v) == 0 && v == 16);
+    CHECK(wish_arith_ll("1/0", &v) != 0); /* division by zero fails */
+    shell_setenv("R29N", "5");
+    CHECK(wish_arith_ll("R29N*2", &v) == 0 && v == 10);
+    CHECK(wish_arith_ll("R29N+=3", &v) == 0 && v == 8);
+    CHECK_STR(shell_getenv("R29N"), "8");
+    CHECK(wish_arith_ll("R29N=2", &v) == 0 && v == 2);
+    CHECK_STR(shell_getenv("R29N"), "2");
+    unsetenv("R29N");
+}
+
+static void test_round29_scanner(void) {
+    size_t end = 0;
+    Vec h; vec_init(&h);
+    /* a compound spans lines until the closer */
+    CHECK(scan_next_command("if true; then\n echo hi\nfi\n", &end, &h) == 0);
+    CHECK(end == strlen("if true; then\n echo hi\nfi\n"));
+    vec_free(&h);
+    /* an open compound asks for more */
+    vec_init(&h);
+    CHECK(scan_next_command("for i in 1 2; do\n", &end, &h) == 1);
+    vec_free(&h);
+    /* && crosses the newline */
+    vec_init(&h);
+    CHECK(scan_next_command("echo a &&\n echo b\n", &end, &h) == 0);
+    CHECK(end == strlen("echo a &&\n echo b\n"));
+    vec_free(&h);
+    /* a heredoc collects its body */
+    vec_init(&h);
+    int r = scan_next_command("cat <<E\nline1\nline2\nE\n", &end, &h);
+    CHECK(r == 0);
+    CHECK(h.n == 1);
+    if (h.n == 1) CHECK_STR(h.v[0], "line1\nline2\n");
+    vec_free(&h);
+    /* an unterminated quote asks for more (no error) */
+    vec_init(&h);
+    CHECK(scan_next_command("echo 'open\n", &end, &h) == 1);
+    vec_free(&h);
+    /* comments and quoting do not confuse the keyword count */
+    vec_init(&h);
+    CHECK(scan_next_command("echo if # not a keyword\n", &end, &h) == 0);
+    vec_free(&h);
+    vec_init(&h);
+    CHECK(scan_next_command("echo \"done in quotes\"\n", &end, &h) == 0);
+    vec_free(&h);
+}
+
+/* runs [[ text ]] through the parser (the evaluator wants the whole word chain) */
+static int eval_dbl(const char *text) {
+    Tok *t = lex_line(text);
+    if (!t) return -1;
+    Seg *segs = parse_line(t);
+    if (!segs || !segs->cmds) { lex_free(t); return -1; }
+    int rc = dbl_bracket_eval(segs->cmds->argv);
+    seg_free(segs);
+    lex_free(t);
+    return rc;
+}
+
+static void test_round29_dblbracket(void) {
+    FILE *tf = fopen("t_r29_dbl.txt", "w");
+    CHECK(tf != NULL);
+    if (tf) fputs("x\n", tf);
+    if (tf) fclose(tf);
+    CHECK(eval_dbl("[[ -f t_r29_dbl.txt && -d . ]]") == 0);
+    CHECK(eval_dbl("[[ -f no_such_file_r29 ]]") == 1);
+    CHECK(eval_dbl("[[ \"abc\" == a* ]]") == 0);  /* == globs when the right side is unquoted */
+    CHECK(eval_dbl("[[ \"abc\" == \"a*\" ]]") == 1); /* quoted: literal compare */
+    CHECK(eval_dbl("[[ 5 -lt 10 ]]") == 0);
+    CHECK(eval_dbl("[[ ! -f t_r29_dbl.txt ]]") == 1);
+    CHECK(eval_dbl("[[ ( -f t_r29_dbl.txt || -f nope ) && -f t_r29_dbl.txt ]]") == 0);
+    CHECK(eval_dbl("[[ -z \"\" ]]") == 0);
+    CHECK(eval_dbl("[[ -f t_r29_dbl.txt ]] && -f") == 0); /* the ]] closes the expression */
+    unlink("t_r29_dbl.txt");
+}
+
+static void test_round29_test(void) {
+    {
+        char *argv[] = { (char *)"test", (char *)"1", (char *)"-eq", (char *)"1", NULL };
+        CHECK(wish_test_argv(argv) == 0);
+    }
+    {
+        char *argv[] = { (char *)"test", (char *)"1", (char *)"-ne", (char *)"1", NULL };
+        CHECK(wish_test_argv(argv) == 1);
+    }
+    {
+        char *argv[] = { (char *)"[", (char *)"-n", (char *)"x", (char *)"]", NULL };
+        CHECK(wish_test_argv(argv) == 0);
+    }
+    {
+        char *argv[] = { (char *)"[", (char *)"-z", (char *)"x", (char *)"]", NULL };
+        CHECK(wish_test_argv(argv) == 1);
+    }
+    {
+        char *argv[] = { (char *)"[", (char *)"a", (char *)"=", (char *)"a", (char *)"]", NULL };
+        CHECK(wish_test_argv(argv) == 0);
+    }
+    {
+        char *argv[] = { (char *)"test", (char *)"-d", (char *)".", NULL };
+        CHECK(wish_test_argv(argv) == 0);
+    }
+    {
+        char *argv[] = { (char *)"[", (char *)"-f", (char *)"no_such_r29", (char *)"]", NULL };
+        CHECK(wish_test_argv(argv) == 1);
+    }
+    {
+        char *argv[] = { (char *)"test", (char *)"a", (char *)"-a", (char *)"", NULL };
+        CHECK(wish_test_argv(argv) == 1); /* the empty second word is false */
+    }
+}
+
+
 static void test_end_to_end(void) {
     char out[4096];
     int st;
@@ -377,6 +626,11 @@ int main(void) {
     test_glob_match();
     test_utils();
     test_utf();
+    test_round29_expand();
+    test_round29_arith();
+    test_round29_scanner();
+    test_round29_dblbracket();
+    test_round29_test();
     test_end_to_end();
     printf("wish tests: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

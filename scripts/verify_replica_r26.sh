@@ -21,7 +21,7 @@ $CC $CFLAGS -o "$WORK/wutils" \
     "$WISH/wish_util.c" "$WISH/wish_utf.c" "$WU/wu_main.c" "$WU/wu_text.c" "$WU/wu_fs.c" "$WU/wu_wave2.c" "$WU/wu_wave3.c" || exit 1
 $CC $CFLAGS -o "$WORK/wish" \
     "$WISH/wish_util.c" "$WISH/wish_utf.c" "$WISH/wish_lex.c" "$WISH/wish_parse.c" \
-    "$WISH/wish_expand.c" "$WISH/wish_glob.c" "$WISH/wish_exec.c" "$WISH/wish_main.c" || exit 1
+    "$WISH/wish_expand.c" "$WISH/wish_glob.c" "$WISH/wish_ctrl.c" "$WISH/wish_exec.c" "$WISH/wish_main.c" || exit 1
 
 cd "$WORK"
 ./wu_tests || exit 1
