@@ -308,8 +308,11 @@ the verbatim intent from the user's messages; nothing below is invented.
   subset (no `( )` regex groups, no `ls` owners, no `touch -t`) rather than pretending.
   **Wave 2 shipped (`6fd448f`, run 52863599987)**: `sort uniq sed find ln rmdir dirname
   basename tee sleep true false yes date df du` in the same multi-call exe (29 applets), plus
-  the wave-1 gap-fills (`ls -R`, `head/tail -c`, `grep -w`, `mkdir -v`). Later coreutils waves
-  by use, next one queued as round 28.
+  the wave-1 gap-fills (`ls -R`, `head/tail -c`, `grep -w`, `mkdir -v`). **Wave 3 shipped
+  (`12f0841`, run 52885873481)**: `seq cut tr env which stat nl` in the same exe (36
+  applets), plus the wave-2 gap-fills (`uniq -f/-s/-w`, `sort -h`, sed's `!` negation,
+  `find -newer`). The three planned waves are done; anything more coreutils-shaped (xargs,
+  realpath, wc -m) queues only if the user asks.
 - Every wave lands with the standing gates (clippy `-D warnings` on the Windows target, zh-TW zero
   errors, host replicas for the pure halves) and a CHANGELOG entry.
 
@@ -328,6 +331,55 @@ round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
 
+## Handoff notes for the next tick
+
+- Round 28 shipped and green on the first CI try (2026-12-31, this tick): **wutils wave 3, the
+  wave-3 coreutils subset**, landed as `12f0841`, green run **52885873481**; the release asset
+  rebuilds on the green tip. What landed:
+  1. `plugins/winrterminal/wutils/wu_wave3.c` — `seq cut tr env which stat nl` join the busybox
+     table (**36 applets now**), wish's fallback picks them up through the shared `wu_applets.h`
+     with no changes on its side. Honest scope printed in wutils' usage: seq -w -s (integers
+     exact in long long, else doubles via %.10g, no -f formats); cut's -b/-c byte-based (one
+     byte -d, -s suppresses only delimiter-less lines, `wu_ranges_parse` merges the list into
+     ascending spans the way GNU prints); tr's literals/ranges/escapes with -d -s -c (positional
+     map through first-occurrence order, short SET2 repeats its last char like GNU, and the
+     [:class:] / [c*n] bracket forms are **rejected** with an honest error, never mis-read);
+     env prints or runs a command with -i -u NAME=VALUE (pure `wu_env_apply` merge; Windows
+     `_wspawnvpe` with an explicit UTF-16 block, POSIX `execvpe` with an envp; 127 on
+     not-found); which walks PATH with -a (Windows adds the .exe/.com/.bat/.cmd candidates, an
+     empty POSIX PATH entry is the cwd); stat's compact default block plus -c %n %s %F %a %y
+     %Y (%a comes from the mode string's triads); nl -b a|t|n -w -s -v -i -n ln|rn|rz with
+     GNU's exact non-numbered shape (the whole prefix as width + separator-width spaces).
+  2. **Wave-2 gap-fills**: `uniq -f N -s N -w N` (GNU's skip rule — blanks after the skipped
+     fields stay, -s leaps after -f, -w compares only the first w chars), `sort -h` (human
+     sizes K..E at 1024, unparseable keys fall back to the last-resort string compare, -h and
+     -n refuse to combine), sed's `!` negation (the range state still advances, only the answer
+     flips), `find -newer FILE` (the reference mtime resolves once before the walk).
+  3. **New pure helpers exposed for the harness**: `wu_ranges_parse`, `wu_tr_build`,
+     `wu_uniq_skip`, `wu_parse_hnum` — 195 unit checks in `wu_tests.c`.
+  4. `scripts/verify_replica_r28.sh`: the 195-check unit harness plus an end-to-end battery
+     (every new applet and gap-fill against a real temp tree, then the fallback picking seq,
+     cut, tr, nl and stat up through an empty PATH). r25 (95 checks), r26 and r27 stay green on
+     the same sources; their build lines now carry wu_wave3.c.
+  5. Bugs the batteries caught, worth remembering: the tr translate map ran with `nsrc` never
+     set on the non-complement path (identity map — worked only with -c, so the -c test alone
+     would never have caught it); cut's byte ranges printed one extra byte; stat's %a weighted
+     x as 4 (dirs printed 1110); nl's -s fell into the numeric parser; GNU's empty seq prints
+     nothing at all, not a bare newline. Harness lessons: bash does **not** treat words coming
+     from `"$@"` as assignment prefixes (a `checkrc 1 PATH=... cmd` line executes a file
+     literally named PATH=... and reports 127 — wrap with `env` instead), wish builtins always
+     win over the applets (`env`, `which` inside wish answer from wish itself; the applet route
+     is `wutils env ...`), and a wish pipeline continues over a trailing newline exactly like
+     sh, so the -c scripts in tests keep pipes mid-line.
+  The audit-per-_WIN32-include and clang-quiet lessons stand (wu_wave3.c carries no string-literal
+  compares, the Windows-only helpers live inside their branch, _GNU_SOURCE is guarded to the POSIX
+  half for execvpe).
+  NEXT (round 29): **coreutils wave 4, the by-use extras** — candidates `xargs realpath readlink
+  tac`, plus the gap-fills worth doing first if time is tight (`wc -m` through the shell's utf
+  codec, `head/tail -q/-v`). Same discipline: dual branch, clang-quiet C, replica script per tick,
+  additive-only changes to `wu_applets.h`, honest usage notes. If the user steers elsewhere, the
+  terminal track's three-wave plan is complete and anything more coreutils-shaped queues only on
+  request.
 - Round 27 shipped, green on the second CI try (2026-12-31, this tick): **wutils wave 2, the
   wave-2 coreutils subset**, landed as `3fdb119` + the CI-fix round **`6fd448f`**, green run
   **52863599987** on `6fd448f`; the release asset rebuilds on the green tip. What landed:
