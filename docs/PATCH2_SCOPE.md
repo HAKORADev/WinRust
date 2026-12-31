@@ -331,7 +331,61 @@ round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
 
-## Handoff notes for the next tick
+- Round 30 shipped, green on the second CI try (2026-12-31/2027-01-01, this tick): **wutils
+  round 30 — coreutils wave 4, the by-use extras**, landed as `56e7b92` + the CI-fix round
+  `7b1090b`, green run **53017422920** on `7b1090b`; the release asset rebuilds on the green
+  tip. What landed:
+  1. `plugins/winrterminal/wutils/wu_wave4.c` (new) — `xargs realpath readlink tac` join the
+     busybox table (**40 applets now**), wish's fallback picks them up through the shared
+     `wu_applets.h` (the wave-4 names are APPENDED so the established ids stay stable; the
+     wu_tests.c dispatch-count pin moved 36 -> 40). Every scope was verified byte-for-byte
+     against GNU coreutils 9.7 on the host by diffing the POSIX-branch build against the real
+     tools — the battery expectations ARE GNU's output.
+  2. Honest scopes: xargs (default whitespace split without quote processing, -0/-d C exact
+     items, -n N, -I STR per trimmed line, -r, -t; no command -> our echo applet, like GNU's
+     /bin/echo default; child 1-125 -> 123, a child's own 126/127 stops the run); realpath
+     (default = all but the last component must exist, -e all, -m none; POSIX follows
+     symlinks via realpath(3), Windows is lexical and rejects drive-relative "C:file");
+     readlink (POSIX readlink(2); Windows decodes the reparse point for symlinks AND
+     junctions, print name first with a "\\??\\" prefix stripped; -f canonicalizes,
+     -n only suppresses the newline for a single operand — GNU's rule; failures are SILENT
+     rc=1, exactly like GNU); tac (default newline-after, -s SEP fixed-string with newlines
+     as ordinary bytes, -b before; -r rejected; multi-file reverses each file separately,
+     GNU's behaviour).
+  3. Gap-fills: wc -m through a new UTF-8 step decoder — invalid or truncated sequences
+     count ZERO (probed against GNU 9.7: printf '\xff' | wc -m is 0); GNU's column order
+     (lines words chars bytes) and GNU's compute_number_width sizing (bare for no operands
+     or one file + one column; else digits of the summed regular-file sizes, floored at 7
+     for any non-regular operand — read straight from coreutils' wc.c after the probes).
+     head/tail gained -q/-v (also "==> standard input <==" with -v) and GNU option
+     PERMUTATION via a rewritten count_opt (flags honoured anywhere, an operand index list,
+     "--" ends the flags); wc permutes too.
+  4. The wave-4 latent fix: env's Windows spawn passed GetEnvironmentStringsW's sequential
+     block where _wspawnvpe wants an ARRAY OF POINTERS (CreateProcess's format, not the
+     CRT's — the child would have read pointer garbage; CI never runs the exe so the r28
+     batteries could not catch it). xargs' spawn builds the proper array; env now does too.
+  5. CI lessons (round 30): the first try caught w4_canon_posix calling realpath(3) outside
+     a guard — mingw has no realpath declaration, so clang-on-Windows rejected the implicit
+     call (`7b1090b`). Same class as r29's windows.h: the host replica never compiles the
+     Windows halves, CI is their compile check — grep every new POSIX call for a guard
+     BEFORE pushing. Also: dash's printf does not speak \x escapes, so the battery's byte
+     tests use bash -c.
+  6. Gates: the unit harness grew to 227 checks (the path normalizer in both flavours
+     including UNC shares and the drive-relative rejection, xargs' splitter, the UTF-8
+     counter); verify_replica_r30.sh adds 84 end-to-end checks (GNU-diffed expectations, a
+     byte-exact multi-file head/tail probe found GNU prints NO blank line between file
+     headers — ours matched). r25 (95), r26/r27/r28 (195 each, applet-count pin 36 -> 40,
+     wc output pins moved to the GNU-accurate shape), r29 (177+76) all green; ASan+LSan
+     clean over the wave-4 flows; zh-TW 0 errors; clippy -D warnings green on
+     plugin-launcher and winrterminal.
+  NEXT (round 31): the wave-4 extras are done, so the track is back to by-use additions —
+  candidates from the older queue: a `printf`-style `date -d` nicety is out of scope, but
+  `ln -s` through junctions on stock Windows, `grep -o`, `sed -i` (in-place via a temp file
+  + rename), or `sort -t` field splitting are real candidates; or steer into more wish
+  surface (arrays are the biggest missing bash chunk). Same discipline: dual branch,
+  clang-quiet C with every POSIX call guarded for the Windows half, replica script per
+  tick, additive-only wu_applets.h, honest usage notes. If the user steers elsewhere,
+  anything else queues on request.
 
 - Round 29 shipped, green on the second CI try (2026-12-31, this tick): **wish round 29 — bash
   syntax, .sh execution, wishrc, PATH, icon**, landed as `76290ff` + the CI-fix round `bd3b6a6`,
