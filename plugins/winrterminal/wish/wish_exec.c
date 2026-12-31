@@ -20,6 +20,7 @@
 #include <direct.h>
 #include <process.h>
 #include <io.h>      /* _dup/_dup2/_open_osfhandle: the in-process capture redirects fd 1 */
+#include <fcntl.h>   /* _O_WRONLY for _open_osfhandle */
 #include <stdint.h>  /* intptr_t for _open_osfhandle */
 #else
 #include <unistd.h>

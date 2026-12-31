@@ -15,7 +15,10 @@
 #include <errno.h>
 #include <sys/stat.h>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h> /* GetFileAttributesW: the test -f/-d/-e/-s/-w checks */
+#else
 #include <unistd.h> /* access(), for the test -r/-w/-x checks */
 #endif
 
