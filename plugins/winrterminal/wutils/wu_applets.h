@@ -8,9 +8,10 @@
 #include <ctype.h>
 
 static const char *const WU_APPLETS[] = {
-    "basename", "cat", "cp", "date", "df", "dirname", "du", "echo", "false",
-    "find", "grep", "head", "ln", "ls", "mkdir", "mv", "pwd", "rm", "rmdir",
-    "sed", "sleep", "sort", "tail", "tee", "touch", "true", "uniq", "wc", "yes",
+    "basename", "cat", "cp", "cut", "date", "df", "dirname", "du", "echo", "env",
+    "false", "find", "grep", "head", "ln", "ls", "mkdir", "mv", "nl", "pwd",
+    "rm", "rmdir", "sed", "seq", "sleep", "sort", "stat", "tail", "tee", "touch",
+    "tr", "true", "uniq", "wc", "which", "yes",
 };
 #define WU_APPLET_N ((int)(sizeof WU_APPLETS / sizeof WU_APPLETS[0]))
 

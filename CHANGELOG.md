@@ -10,6 +10,47 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### wutils wave 3 (round 28 of the terminal track)
+
+- **wutils wave 3, seven more applets in the same multi-call exe** (patch 2, R — round 28):
+  `wu_wave3.c` adds `seq cut tr env which stat nl` to the busybox table (36 applets total),
+  and wish's fallback picks them up automatically through the shared `wu_applets.h`. The
+  honest scope is printed in wutils' usage and pinned by tests: `seq` speaks -w (zero-pad to
+  the widest value) and -s SEP — plain integers stay exact in long long arithmetic, anything
+  else goes through doubles printed like GNU's plain shape, no -f printf formats; `cut`
+  speaks -b/-c LIST (byte-based both — a -c is not character-wise through UTF-8), -d DELIM
+  (one byte), -f LIST and -s, with GNU's list grammar (N, N-, -M, N-M), ranges normalized
+  into ascending merged spans (`wu_ranges_parse`) and the whole line printed when a field
+  line carries no delimiter; `tr` speaks literals, a-z ranges (raw endpoints), \n \t \r \a
+  \b \f \v \\ and \NNN octal escapes with -d -s -c, translates positionally through the
+  first-occurrence order (`wu_tr_build`, short SET2 repeats its last char like GNU, -c
+  complements in ascending byte order) and **rejects** [:class:] and [c*n] with an honest
+  error instead of mis-reading them; `env` prints the environment or runs a command after
+  -i / -u NAME / NAME=VALUE tweaks (the merge is the pure `wu_env_apply`; the Windows spawn
+  hands `_wspawnvpe` an explicit UTF-16 block, the POSIX side `execvpe`s with an envp —
+  127 on not-found like GNU); `which` walks PATH (-a lists every match, a slash-holding
+  name is tested as-is, Windows adds the .exe/.com/.bat/.cmd candidates, an empty POSIX
+  PATH entry is the current directory); `stat` gives a compact default block and a small
+  -c subset (%n %s %F %a %y %Y) with %a derived from the mode string's triads; `nl` speaks
+  -b a|t|n -w -s -v -i -n ln|rn|rz and keeps GNU's shape for non-numbered lines (the whole
+  prefix padded with width + separator-width spaces, the separator itself replaced).
+- **The wave-2 gap-fills** (patch 2): `uniq -f N -s N -w N` (GNU's skip rule — the blanks
+  after the skipped fields stay, -s leaps after -f, -w compares only the first w chars);
+  `sort -h` (human sizes K through E, 1024-based, unparseable keys fall back to GNU's
+  last-resort string compare, -h and -n refuse to combine); `sed` addresses may carry `!`
+  (the range state still advances, only the answer flips); `find -newer FILE` (the
+  reference mtime is resolved once before the walk, missing reference is rc 1).
+- **The wish fallback story stays honest** (patch 2): wish's own builtins still win, so
+  `env` and `which` inside wish answer from wish itself (print-only env, PATH-only which)
+  while `wutils env ...` and `wutils which ...` reach the applets directly; the usage notes
+  say so.
+- `scripts/verify_replica_r28.sh`: 195 unit checks (the wave-3 pure helpers — cut's LIST
+  grammar, tr's set grammar incl. the bracket-form rejections, uniq's -f/-s skip and
+  sort -h's human numbers — plus the r26/r27 suites) and an end-to-end battery of every
+  new applet and gap-fill against a real temp tree, then the fallback picking seq, cut,
+  tr, nl and stat up through wish with an empty PATH. r25 (95 checks), r26 and r27 stay
+  green on the same sources; their build lines now carry wu_wave3.c.
+
 ### wutils wave 2 (round 27 of the terminal track)
 
 - **wutils wave 2, sixteen more applets in the same multi-call exe** (patch 2, R — round 27):

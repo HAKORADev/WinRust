@@ -1,8 +1,9 @@
-/* wu_tests.c — the host unit harness for wutils' pure halves (rounds 26-27). The end-to-end
+/* wu_tests.c — the host unit harness for wutils' pure halves (rounds 26-28). The end-to-end
  * battery (the applets against a real temp tree, plus wish's fallback through a real pipe)
- * lives in scripts/verify_replica_r26.sh (wave 1) and verify_replica_r27.sh (wave 2); this
- * file pins the logic those scripts cannot reach: the regex subset, the -name glob, the
- * applet dispatch, the mode strings and path joins. */
+ * lives in scripts/verify_replica_r26.sh (wave 1), verify_replica_r27.sh (wave 2) and
+ * verify_replica_r28.sh (wave 3); this file pins the logic those scripts cannot reach: the
+ * regex subset, the -name glob, the applet dispatch, the mode strings, path joins, cut's
+ * LIST grammar, tr's set grammar, uniq's -f/-s skip and sort -h's human numbers. */
 #include "wu.h"
 #include "wu_applets.h"
 
@@ -17,11 +18,18 @@ static int total = 0, fails = 0;
 static void test_applets(void) {
     CHECK(wu_applet_id("basename") == 0);
     CHECK(wu_applet_id("cat") == 1);
-    CHECK(wu_applet_id("wc") == 27);
-    CHECK(wu_applet_id("yes") == 28);
-    CHECK(wu_applet_id("LS") == 13);      /* names match case-insensitively */
-    CHECK(wu_applet_id("Tail") == 22);
-    CHECK(wu_applet_id("SED") == 19);
+    CHECK(wu_applet_id("cut") == 3);
+    CHECK(wu_applet_id("env") == 9);
+    CHECK(wu_applet_id("nl") == 18);
+    CHECK(wu_applet_id("seq") == 23);
+    CHECK(wu_applet_id("stat") == 26);
+    CHECK(wu_applet_id("tr") == 30);
+    CHECK(wu_applet_id("wc") == 33);
+    CHECK(wu_applet_id("which") == 34);
+    CHECK(wu_applet_id("yes") == 35);
+    CHECK(wu_applet_id("LS") == 15);      /* names match case-insensitively */
+    CHECK(wu_applet_id("Tail") == 27);
+    CHECK(wu_applet_id("SED") == 22);
     CHECK(wu_applet_id("nope") == -1);
     CHECK(wu_applet_id("") == -1);
     CHECK(wu_applet_id(NULL) == -1);
@@ -34,10 +42,10 @@ static void test_applets(void) {
     CHECK(strcmp(base, "grep") == 0);
     wu_applet_base("wutils.exe", base, sizeof base);
     CHECK(strcmp(base, "wutils") == 0);
-    CHECK(wu_applet_id_of_arg0("D:\\bin\\TAIL.exe") == 22);
-    CHECK(wu_applet_id_of_arg0("D:\\bin\\UNIQ.exe") == 26);
+    CHECK(wu_applet_id_of_arg0("D:\\bin\\TAIL.exe") == 27);
+    CHECK(wu_applet_id_of_arg0("D:\\bin\\UNIQ.exe") == 32);
     CHECK(wu_applet_id_of_arg0("some-random-tool") == -1);
-    CHECK(WU_APPLET_N == 29);
+    CHECK(WU_APPLET_N == 36);
 }
 
 /* ------------------------------------------------------- the regex subset --- */
@@ -215,7 +223,110 @@ static void test_mode_and_join(void) {
     j = wu_path_join("a/", "b");
     CHECK(strcmp(j, "a/b") == 0);
     free(j);
+    j = wu_path_join("", "b"); /* an empty PATH entry is the current directory */
+    CHECK(strcmp(j, "b") == 0);
+    free(j);
 #endif
+}
+
+/* -------------------------------------------- the wave-3 pure helpers --- */
+
+static void test_ranges(void) { /* cut's LIST grammar */
+    WuRange *r = NULL;
+    int n = wu_ranges_parse("3", &r);
+    CHECK(n == 1 && r[0].lo == 3 && r[0].hi == 3);
+    free(r);
+    n = wu_ranges_parse("2-4,6", &r);
+    CHECK(n == 2 && r[0].lo == 2 && r[0].hi == 4 && r[1].lo == 6 && r[1].hi == 6);
+    free(r);
+    n = wu_ranges_parse("5-,1", &r); /* GNU sorts: output order is ascending, not list order */
+    CHECK(n == 2 && r[0].lo == 1 && r[0].hi == 1 && r[1].lo == 5 && r[1].hi > 1000000);
+    free(r);
+    n = wu_ranges_parse("-2", &r);
+    CHECK(n == 1 && r[0].lo == 1 && r[0].hi == 2);
+    free(r);
+    n = wu_ranges_parse("1,1,1", &r); /* duplicates collapse into one range */
+    CHECK(n == 1 && r[0].lo == 1 && r[0].hi == 1);
+    free(r);
+    n = wu_ranges_parse("1-3,2-5", &r); /* overlapping ranges merge */
+    CHECK(n == 1 && r[0].lo == 1 && r[0].hi == 5);
+    free(r);
+    n = wu_ranges_parse("1-2,4", &r); /* adjacent ranges merge too (1-2 and 4 leave 3 open) */
+    CHECK(n == 2);
+    free(r);
+    CHECK(wu_ranges_parse("0", &r) == -1);           /* fields are 1-based */
+    CHECK(wu_ranges_parse("3-1", &r) == -1);         /* descending */
+    CHECK(wu_ranges_parse("1,x", &r) == -1);         /* junk */
+    CHECK(wu_ranges_parse("-x", &r) == -1);          /* open start needs a number */
+    CHECK(wu_ranges_parse("", &r) == -1);            /* empty */
+    CHECK(wu_ranges_parse("1,,2", &r) == -1);        /* an empty item */
+}
+
+static void test_tr_build(void) {
+    unsigned char present[256], ordered[256];
+    int n = 0;
+    CHECK(wu_tr_build("abc", present, ordered, &n) == 0);
+    CHECK(n == 3 && ordered[0] == 'a' && ordered[1] == 'b' && ordered[2] == 'c');
+    CHECK(present['a'] && present['b'] && present['c'] && !present['d']);
+    CHECK(wu_tr_build("a-cx", present, ordered, &n) == 0);
+    CHECK(n == 4 && ordered[0] == 'a' && ordered[1] == 'b' && ordered[2] == 'c' && ordered[3] == 'x');
+    CHECK(wu_tr_build("ba", present, ordered, &n) == 0);
+    CHECK(n == 2 && ordered[0] == 'b' && ordered[1] == 'a'); /* order is first-occurrence */
+    CHECK(wu_tr_build("a-a", present, ordered, &n) == 0);
+    CHECK(n == 1 && ordered[0] == 'a');
+    CHECK(wu_tr_build("-a", present, ordered, &n) == 0); /* a leading dash is a literal */
+    CHECK(n == 2 && ordered[0] == '-' && ordered[1] == 'a');
+    CHECK(wu_tr_build("a-", present, ordered, &n) == 0); /* so is a trailing one */
+    CHECK(n == 2 && ordered[1] == '-');
+    CHECK(wu_tr_build("\\n\\t", present, ordered, &n) == 0);
+    CHECK(n == 2 && ordered[0] == '\n' && ordered[1] == '\t');
+    CHECK(wu_tr_build("\\101\\102", present, ordered, &n) == 0); /* octal: A, B */
+    CHECK(n == 2 && ordered[0] == 'A' && ordered[1] == 'B');
+    CHECK(wu_tr_build("abc", present, ordered, &n) == 0);
+    CHECK(n == 3); /* repeats do not grow the ordered set */
+    CHECK(wu_tr_build("b-a", present, ordered, &n) == -1);   /* reversed range */
+    CHECK(wu_tr_build("a\\q", present, ordered, &n) == -1);  /* unknown escape */
+    CHECK(wu_tr_build("[:upper:]", present, ordered, &n) == -2); /* class form: rejected */
+    CHECK(wu_tr_build("[x*3]", present, ordered, &n) == -2);     /* repeat form: rejected */
+    CHECK(wu_tr_build("a[b", present, ordered, &n) == 0); /* an unclosed [ stays literal */
+    CHECK(n == 3 && ordered[1] == '[' && ordered[2] == 'b');
+}
+
+static void test_uniq_skip(void) {
+    /* GNU's rule: after skipping N fields the blanks that follow them stay — they belong
+     * to the gap, not to the next field */
+    const char *p = wu_uniq_skip("  hello world  x", 2, 0);
+    CHECK(strcmp(p, "  x") == 0);
+    p = wu_uniq_skip("abc def", 1, 1); /* -s chars skip after the field skip */
+    CHECK(strcmp(p, "def") == 0);
+    p = wu_uniq_skip("abc def", 1, 2);
+    CHECK(strcmp(p, "ef") == 0);
+    p = wu_uniq_skip("abc", 0, 0);
+    CHECK(strcmp(p, "abc") == 0);
+    p = wu_uniq_skip("abc", 0, 2);
+    CHECK(strcmp(p, "c") == 0);
+    p = wu_uniq_skip("   ", 1, 0); /* blanks only: nothing left after the field skip */
+    CHECK(*p == 0);
+    p = wu_uniq_skip("a b", 5, 0); /* more fields than exist: consumed to the end */
+    CHECK(*p == 0);
+    p = wu_uniq_skip("abc", 0, 99); /* more chars than exist */
+    CHECK(*p == 0);
+}
+
+static void test_hnum(void) {
+    double v = 0;
+    CHECK(wu_parse_hnum("1024", &v) == 1 && v == 1024.0);
+    CHECK(wu_parse_hnum("1K", &v) == 1 && v == 1024.0);
+    CHECK(wu_parse_hnum("1k", &v) == 1 && v == 1024.0);
+    CHECK(wu_parse_hnum("2M", &v) == 1 && v == 2097152.0);
+    CHECK(wu_parse_hnum("1.5G", &v) == 1 && v == 1610612736.0);
+    CHECK(wu_parse_hnum("-1K", &v) == 1 && v == -1024.0);
+    CHECK(wu_parse_hnum("1T", &v) == 1 && v == 1099511627776.0);
+    CHECK(wu_parse_hnum("", &v) == 0);
+    CHECK(wu_parse_hnum("abc", &v) == 0);
+    CHECK(wu_parse_hnum("1K2", &v) == 0);  /* trailing junk after the suffix */
+    CHECK(wu_parse_hnum("1KB", &v) == 0);  /* two-letter suffixes are not in the subset */
+    CHECK(wu_parse_hnum("K", &v) == 0);    /* a number is required */
 }
 
 int main(void) {
@@ -224,6 +335,10 @@ int main(void) {
     test_rx_search();
     test_fnmatch();
     test_mode_and_join();
+    test_ranges();
+    test_tr_build();
+    test_uniq_skip();
+    test_hnum();
     printf("wutils tests: %d checks, %d failures\n", total, fails);
     return fails ? 1 : 0;
 }

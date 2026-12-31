@@ -64,6 +64,15 @@ int wu_true(int argc, char **argv);
 int wu_uniq(int argc, char **argv);
 int wu_yes(int argc, char **argv);
 
+/* ------------------------------------------------ wave-3 applets (round 28) --- */
+int wu_cut(int argc, char **argv);
+int wu_env(int argc, char **argv);
+int wu_nl(int argc, char **argv);
+int wu_seq(int argc, char **argv);
+int wu_stat(int argc, char **argv);
+int wu_tr(int argc, char **argv);
+int wu_which(int argc, char **argv);
+
 /* ------------------------------------------------------- shared fs primitives --- */
 /* All return 0 on success, -1 on failure; the callers print. Paths are UTF-8 everywhere:
  * the Windows side converts with wish_utf16/wish_utf8, the POSIX side passes them through. */
@@ -123,6 +132,30 @@ int wu_fnmatch(const char *pat, const char *s);
 
 /* "drwxr-xr-x"-style string from the flags wu_list_dir reports; out needs 11 bytes */
 void wu_mode_str(int isdir, int readonly, char out[11]);
+
+/* -------------------------------------------------- wave-3 pure helpers --- */
+/* cut's LIST grammar: comma-separated N, N-, -M, N-M, 1-based. Returns the merged,
+ * ascending, non-overlapping ranges in *out (malloc'd, the caller frees) and their count,
+ * or -1 on malformed input (bad syntax, a 0 field, a descending range). */
+typedef struct WuRange { long lo, hi; } WuRange;
+int wu_ranges_parse(const char *spec, WuRange **out);
+
+/* tr's set grammar (the honest subset): literals, a-z ranges with raw endpoints, \n \t \r
+ * \a \b \f \v \\ and \NNN octal escapes. present[] marks the bytes, ordered[] keeps the
+ * first-occurrence order (what positional translation maps through). Returns 0 ok,
+ * -1 malformed (unknown escape, reversed range), -2 for the unsupported [:class:] and
+ * [c*n] bracket forms — tr rejects those instead of mis-reading them. */
+int wu_tr_build(const char *s, unsigned char present[256], unsigned char ordered[256],
+                int *nordered);
+
+/* uniq's -f/-s skip: leap over `fields` blank-separated fields (leading blanks first),
+ * then `chars` more characters. Returns a pointer into s. */
+const char *wu_uniq_skip(const char *s, long fields, long chars);
+
+/* sort -h's human numbers: an optional sign, a decimal number, then one optional size
+ * letter K M G T P E (any case, 1024-based like GNU). 1 ok with the value in *out,
+ * 0 unparseable (sort falls back to its string compare for those pairs). */
+int wu_parse_hnum(const char *s, double *out);
 
 /* --------------------------------------------------------------- misc helpers --- */
 

@@ -623,9 +623,41 @@ int wu_rmdir(int argc, char **argv) {
     return rc;
 }
 
+/* --------------------------------------------------------- wave-3 helpers --- */
+
+/* sort -h's human numbers: optional sign, decimal number, one size letter K M G T P E
+ * (any case, 1024-based like GNU); trailing garbage is unparseable */
+int wu_parse_hnum(const char *s, double *out) {
+    char *end = NULL;
+    double v = strtod(s, &end);
+    if (end == s) return 0;
+    int mult = 0;
+    if (*end) {
+        static const char su[] = "KMGTPE";
+        const char *q = strchr(su, toupper((unsigned char)*end));
+        if (!q || end[1]) return 0;
+        mult = (int)(q - su) + 1;
+        end++;
+    }
+    if (*end) return 0;
+    for (; mult > 0; mult--) v *= 1024.0;
+    *out = v;
+    return 1;
+}
+
+/* uniq's -f/-s skip: N blank-separated fields (leading blanks first), then N more chars */
+const char *wu_uniq_skip(const char *s, long fields, long chars) {
+    while (fields-- > 0) {
+        while (*s == ' ' || *s == '\t') s++;
+        while (*s && *s != ' ' && *s != '\t') s++;
+    }
+    while (chars-- > 0 && *s) s++;
+    return s;
+}
+
 /* ------------------------------------------------------------------- sort --- */
 
-static int g_sort_r, g_sort_n, g_sort_f, g_sort_k;
+static int g_sort_r, g_sort_n, g_sort_f, g_sort_h, g_sort_k;
 
 /* -k N sorts from field N (1-based, blank-separated) to the end of the line */
 static const char *sort_key(const char *s) {
@@ -648,6 +680,11 @@ static int sort_cmp(const void *pa, const void *pb) {
     if (g_sort_n) {
         double na = strtod(ka, NULL), nb = strtod(kb, NULL);
         c = na < nb ? -1 : na > nb ? 1 : 0;
+    } else if (g_sort_h) {
+        double ha, hb;
+        int oka = wu_parse_hnum(ka, &ha), okb = wu_parse_hnum(kb, &hb);
+        if (oka && okb) c = ha < hb ? -1 : ha > hb ? 1 : 0;
+        else c = strcmp(a, b); /* GNU's last-resort compare for unparseable keys */
     } else {
         c = g_sort_f ? w2_foldcmp(ka, kb) : strcmp(ka, kb);
     }
@@ -658,11 +695,16 @@ static int sort_cmp(const void *pa, const void *pb) {
 static int sort_key_equal(const char *a, const char *b) { /* for -u, never reversed */
     const char *ka = sort_key(a), *kb = sort_key(b);
     if (g_sort_n) return strtod(ka, NULL) == strtod(kb, NULL);
+    if (g_sort_h) {
+        double ha, hb;
+        if (wu_parse_hnum(ka, &ha) && wu_parse_hnum(kb, &hb)) return ha == hb;
+        return strcmp(a, b) == 0;
+    }
     return (g_sort_f ? w2_foldcmp(ka, kb) : strcmp(ka, kb)) == 0;
 }
 
 int wu_sort(int argc, char **argv) {
-    g_sort_r = g_sort_n = g_sort_f = 0;
+    g_sort_r = g_sort_n = g_sort_f = g_sort_h = 0;
     g_sort_k = 1;
     int uniq = 0, i = 1;
     for (; i < argc; i++) {
@@ -682,6 +724,7 @@ int wu_sort(int argc, char **argv) {
             else if (*p == 'n') g_sort_n = 1;
             else if (*p == 'u') uniq = 1; /* the dedup happens after the sort */
             else if (*p == 'f') g_sort_f = 1;
+            else if (*p == 'h') g_sort_h = 1;
             else if (*p == 'k') { /* the -kN inline form rides the same flag loop */
                 g_sort_k = atoi(p + 1);
                 if (g_sort_k < 1) { fputs("sort: -k needs a field number of 1 or more\n", stderr); return 2; }
@@ -689,6 +732,10 @@ int wu_sort(int argc, char **argv) {
             }
             else { fprintf(stderr, "sort: unknown flag -%c\n", *p); return 2; }
         }
+    }
+    if (g_sort_n && g_sort_h) {
+        fputs("sort: -h and -n cannot be combined\n", stderr);
+        return 2;
     }
     LineBuf b;
     lb_init(&b);
@@ -704,8 +751,27 @@ int wu_sort(int argc, char **argv) {
 
 /* ------------------------------------------------------------------- uniq --- */
 
+/* the uniq key comparison with -f/-s/-w applied: skip fields and chars first, then compare
+ * at most w characters (w == 0 means the whole rest). GNU's -w window: "ab" and "abc" with
+ * -w2 are equal, because only the first two characters are compared. */
+static int uniq_equal(const char *a, const char *b, long sf, long sc, long w, int icase) {
+    a = wu_uniq_skip(a, sf, sc);
+    b = wu_uniq_skip(b, sf, sc);
+    if (w > 0) {
+        for (long k = 0; k < w; k++) {
+            unsigned char ca = (unsigned char)a[k], cb = (unsigned char)b[k];
+            if (!ca && !cb) return 1;
+            if (icase ? tolower(ca) != tolower(cb) : ca != cb) return 0;
+            if (!ca) return 1; /* both ended inside the window */
+        }
+        return 1;
+    }
+    return icase ? w2_foldcmp(a, b) == 0 : strcmp(a, b) == 0;
+}
+
 int wu_uniq(int argc, char **argv) {
     int count = 0, duponly = 0, uniqonly = 0, icase = 0, i = 1;
+    long skipf = 0, skipc = 0, cmpw = 0;
     for (; i < argc; i++) {
         const char *a = argv[i];
         if (a[0] != '-' || !a[1]) break;
@@ -714,6 +780,21 @@ int wu_uniq(int argc, char **argv) {
             else if (*p == 'd') duponly = 1;
             else if (*p == 'u') uniqonly = 1;
             else if (*p == 'i') icase = 1;
+            else if (*p == 'f' || *p == 's' || *p == 'w') { /* the value rides inline or next */
+                char k = *p;
+                const char *v = p + 1;
+                if (!*v) {
+                    if (i + 1 >= argc) { fprintf(stderr, "uniq: -%c needs a number\n", k); return 2; }
+                    v = argv[++i];
+                }
+                char *end = NULL;
+                long n = strtol(v, &end, 10);
+                if (end == v || *end || n < 0) { fprintf(stderr, "uniq: -%c needs a number\n", k); return 2; }
+                if (k == 'f') skipf = n;
+                else if (k == 's') skipc = n;
+                else cmpw = n;
+                break; /* the rest of this argument was the value */
+            }
             else { fprintf(stderr, "uniq: unknown flag -%c\n", *p); return 2; }
         }
     }
@@ -723,7 +804,7 @@ int wu_uniq(int argc, char **argv) {
     int k = 0;
     while (k < b.n) {
         int j = k + 1;
-        while (j < b.n && (icase ? w2_foldcmp(b.v[k], b.v[j]) == 0 : strcmp(b.v[k], b.v[j]) == 0)) j++;
+        while (j < b.n && uniq_equal(b.v[k], b.v[j], skipf, skipc, cmpw, icase)) j++;
         long run = j - k;
         if ((duponly && run < 2) || (uniqonly && run > 1)) { k = j; continue; }
         if (count) printf("%7ld %s\n", run, b.v[k]);
@@ -738,8 +819,9 @@ int wu_uniq(int argc, char **argv) {
 /* Commands: s/RE/repl/[g][i] (any delimiter; & is the whole match; \n \t \\ \& escapes),
  * d (delete), p (print), q (quit). Addresses: none, N, $, /RE/, and ranges N,M, /re/,N,
  * /re/,$ and /re/,/re2/ — one address per command plus one optional second endpoint,
- * ANDed in script order like GNU's simple cases. The pattern subset is grep's BRE half:
- * no ( ) groups and no backreferences, printed in wutils' usage. */
+ * ANDed in script order like GNU's simple cases; a trailing ! negates the address (the
+ * range still tracks open/close, only the answer flips). The pattern subset is grep's BRE
+ * half: no ( ) groups and no backreferences, printed in wutils' usage. */
 
 enum { SA_NONE, SA_LINE, SA_LAST, SA_RE };
 typedef struct SedAddr {
@@ -761,6 +843,7 @@ typedef struct SedCmd {
     int sglobal; /* SC_S: g */
     int sicase;  /* SC_S: i */
     int active;  /* range state while running */
+    int negate;  /* the address carries ! — the predicate result flips, the range still tracks */
 } SedCmd;
 
 /* reads one address (and optionally a second after a comma) before a command */
@@ -832,6 +915,7 @@ static int sed_parse_script(const char *script, SedCmd **out, int *ncmds) {
         SedCmd *c = &cmds[n];
         memset(c, 0, sizeof *c);
         if (sed_parse_addr(&p, &c->addr)) { fputs("sed: bad address\n", stderr); return -1; }
+        if (*p == '!') { c->negate = 1; p++; }
         char op = *p++;
         if (op == 's') {
             if (!*p) { fputs("sed: s needs a delimiter\n", stderr); return -1; }
@@ -1005,7 +1089,9 @@ int wu_sed(int argc, char **argv) {
         int deleted = 0, quit = 0;
         for (int k = 0; k < ncmds && !deleted; k++) {
             SedCmd *c = &cmds[k];
-            if (!sed_addr_on(c, idx, b.n, line)) continue;
+            int hit = sed_addr_on(c, idx, b.n, line);
+            if (c->negate) hit = !hit; /* the range state advanced inside; only the answer flips */
+            if (!hit) continue;
             switch (c->op) {
                 case SC_S:
                     if (sed_subst(c->re, c->repl, &line, c->sicase, c->sglobal) < 0) {
@@ -1030,8 +1116,8 @@ int wu_sed(int argc, char **argv) {
 
 /* ------------------------------------------------------------------- find --- */
 /* Predicates are ANDed (no -o, no parentheses): -name GLOB -iname GLOB -type f|d
- * -maxdepth N -mtime [-+]N -print -delete. Without an action, -print is implied;
- * -delete walks depth-first (children before their directory), like GNU's -depth. */
+ * -maxdepth N -mtime [-+]N -newer FILE -print -delete. Without an action, -print is
+ * implied; -delete walks depth-first (children before their directory), like GNU's -depth. */
 
 typedef struct FindPred {
     char *name;
@@ -1041,6 +1127,9 @@ typedef struct FindPred {
     int mtime_set;
     long mtime_days;
     int mtime_sign;  /* -1: fewer, 0: exactly, 1: more */
+    char *newer;     /* -newer FILE: the borrowed reference path */
+    int newer_set;
+    long long newer_mtime;
     int print;
     int del;
     int any_action;
@@ -1050,6 +1139,7 @@ typedef struct FindWalk {
     const FindPred *p;
     int rc;
     long long now;
+    long long newer_mtime;
 } FindWalk;
 
 static char *fold_dup(const char *s) {
@@ -1076,6 +1166,7 @@ static void find_act(FindWalk *w, const char *path, const WuEnt *e) {
         if (p->mtime_sign > 0 && !(age > p->mtime_days)) return;
         if (p->mtime_sign == 0 && age != p->mtime_days) return;
     }
+    if (p->newer_set && e->mtime <= w->newer_mtime) return;
     if (p->print) puts(path);
     if (p->del) {
         if (wu_final_dot(path) || wu_root_like(path)) {
@@ -1171,6 +1262,10 @@ int wu_find(int argc, char **argv) {
             if (end == v || *end) { fputs("find: -mtime needs a number of days\n", stderr); free(paths); return 2; }
             p.mtime_days = d;
             p.mtime_set = 1;
+        } else if (strcmp(a, "-newer") == 0) {
+            if (i + 1 >= argc) { fputs("find: -newer needs a file\n", stderr); free(paths); return 2; }
+            p.newer = argv[++i];
+            p.newer_set = 1;
         } else if (strcmp(a, "-print") == 0) {
             p.print = 1;
             p.any_action = 1;
@@ -1184,7 +1279,17 @@ int wu_find(int argc, char **argv) {
         }
     }
     if (!p.any_action) p.print = 1;
-    FindWalk w = { &p, 0, (long long)time(NULL) };
+    long long newer_mtime = 0;
+    if (p.newer_set) {
+        WuEnt ref;
+        if (wu_stat_ent(p.newer, p.newer, &ref)) {
+            fprintf(stderr, "find: %s: no such file\n", p.newer);
+            free(paths);
+            return 1;
+        }
+        newer_mtime = ref.mtime;
+    }
+    FindWalk w = { &p, 0, (long long)time(NULL), newer_mtime };
     int rc = 0;
     for (int k = 0; k < npaths; k++) {
         const char *base = paths[k]; /* -name tests the basename, even for the start point */

@@ -9,32 +9,39 @@ static int run_applet(int id, int argc, char **argv) {
         case 0: return wu_basename(argc, argv);
         case 1: return wu_cat(argc, argv);
         case 2: return wu_cp(argc, argv);
-        case 3: return wu_date(argc, argv);
-        case 4: return wu_df(argc, argv);
-        case 5: return wu_dirname(argc, argv);
-        case 6: return wu_du(argc, argv);
-        case 7: return wu_echo(argc, argv);
-        case 8: return wu_false(argc, argv);
-        case 9: return wu_find(argc, argv);
-        case 10: return wu_grep(argc, argv);
-        case 11: return wu_head(argc, argv);
-        case 12: return wu_ln(argc, argv);
-        case 13: return wu_ls(argc, argv);
-        case 14: return wu_mkdir(argc, argv);
-        case 15: return wu_mv(argc, argv);
-        case 16: return wu_pwd(argc, argv);
-        case 17: return wu_rm(argc, argv);
-        case 18: return wu_rmdir(argc, argv);
-        case 19: return wu_sed(argc, argv);
-        case 20: return wu_sleep(argc, argv);
-        case 21: return wu_sort(argc, argv);
-        case 22: return wu_tail(argc, argv);
-        case 23: return wu_tee(argc, argv);
-        case 24: return wu_touch(argc, argv);
-        case 25: return wu_true(argc, argv);
-        case 26: return wu_uniq(argc, argv);
-        case 27: return wu_wc(argc, argv);
-        case 28: return wu_yes(argc, argv);
+        case 3: return wu_cut(argc, argv);
+        case 4: return wu_date(argc, argv);
+        case 5: return wu_df(argc, argv);
+        case 6: return wu_dirname(argc, argv);
+        case 7: return wu_du(argc, argv);
+        case 8: return wu_echo(argc, argv);
+        case 9: return wu_env(argc, argv);
+        case 10: return wu_false(argc, argv);
+        case 11: return wu_find(argc, argv);
+        case 12: return wu_grep(argc, argv);
+        case 13: return wu_head(argc, argv);
+        case 14: return wu_ln(argc, argv);
+        case 15: return wu_ls(argc, argv);
+        case 16: return wu_mkdir(argc, argv);
+        case 17: return wu_mv(argc, argv);
+        case 18: return wu_nl(argc, argv);
+        case 19: return wu_pwd(argc, argv);
+        case 20: return wu_rm(argc, argv);
+        case 21: return wu_rmdir(argc, argv);
+        case 22: return wu_sed(argc, argv);
+        case 23: return wu_seq(argc, argv);
+        case 24: return wu_sleep(argc, argv);
+        case 25: return wu_sort(argc, argv);
+        case 26: return wu_stat(argc, argv);
+        case 27: return wu_tail(argc, argv);
+        case 28: return wu_tee(argc, argv);
+        case 29: return wu_touch(argc, argv);
+        case 30: return wu_tr(argc, argv);
+        case 31: return wu_true(argc, argv);
+        case 32: return wu_uniq(argc, argv);
+        case 33: return wu_wc(argc, argv);
+        case 34: return wu_which(argc, argv);
+        case 35: return wu_yes(argc, argv);
     }
     return 2;
 }
@@ -42,21 +49,29 @@ static int run_applet(int id, int argc, char **argv) {
 static int usage(void) {
     fputs(
         "wutils - the file and text tools for the WinRust terminal (POSIX-flavoured, not GNU;\n"
-        "one multi-call exe, busybox-style; wave 2)\n"
+        "one multi-call exe, busybox-style; wave 3)\n"
         "\n"
         "usage:  wutils <applet> [args...]   run an applet\n"
         "        <applet-name>.exe [args...]  a copy under an applet name dispatches itself\n"
         "\n"
-        "applets: basename cat cp date df dirname du echo false find grep head ln ls mkdir\n"
-        "         mv pwd rm rmdir sed sleep sort tail tee touch true uniq wc yes\n"
+        "applets: basename cat cp cut date df dirname du echo env false find grep head ln\n"
+        "         ls mkdir mv nl pwd rm rmdir sed seq sleep sort stat tail tee touch tr\n"
+        "         true uniq wc which yes\n"
         "\n"
         "notes:  grep speaks a regex subset (literal . * ^ $ [class] \\esc, -E adds | + ?\n"
         "        {m,n} but no ( ) grouping; -F is plain text; -w matches whole words).\n"
-        "        sed speaks s/d/p/q with line, $, /re/ and N,M addresses — no ( ) groups,\n"
-        "        no backreferences, no in-place -i. find ANDs -name -iname -type -maxdepth\n"
-        "        -mtime with -print/-delete; no -o, no ( ). df/du report byte sizes, not\n"
-        "        blocks. date's +FORMAT knows %Y %m %d %H %M %S %T %F %%. ln -s needs the\n"
-        "        symlink privilege on stock Windows; hard links are the default.\n"
+        "        sed speaks s/d/p/q with line, $, /re/ and N,M addresses, ! negates an\n"
+        "        address — no ( ) groups, no backreferences, no in-place -i. find ANDs\n"
+        "        -name -iname -type -maxdepth -mtime -newer with -print/-delete; no -o,\n"
+        "        no ( ). df/du report byte sizes, not blocks. date's +FORMAT knows %Y %m\n"
+        "        %d %H %M %S %T %F %%. sort speaks -r -n -u -f -h -k N; uniq -c -d -u -i\n"
+        "        -f N -s N -w N. seq speaks -w and -s (no -f formats). cut's -b/-c are\n"
+        "        byte-based; -d C -f LIST -s. tr speaks literals, a-z ranges and \\escapes\n"
+        "        with -d -s -c; no [:class:], no [c*n]. stat's -c knows %n %s %F %a %y %Y\n"
+        "        (%a approximates from the readonly flag). nl speaks -b a|t|n -w -s -v -i\n"
+        "        -n ln|rn|rz. env prints or runs a command with -i -u NAME NAME=VALUE.\n"
+        "        which searches PATH, -a lists every match. ln -s needs the symlink\n"
+        "        privilege on stock Windows; hard links are the default.\n"
         "        wish prefers a real tool on PATH, so Windows' own find.exe/sort.exe may\n"
         "        answer instead — `wutils find ...` reaches these applets directly.\n",
         stderr);
