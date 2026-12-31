@@ -73,6 +73,12 @@ int wu_stat(int argc, char **argv);
 int wu_tr(int argc, char **argv);
 int wu_which(int argc, char **argv);
 
+/* ------------------------------------------------ wave-4 applets (round 30) --- */
+int wu_readlink(int argc, char **argv);
+int wu_realpath(int argc, char **argv);
+int wu_tac(int argc, char **argv);
+int wu_xargs(int argc, char **argv);
+
 /* ------------------------------------------------------- shared fs primitives --- */
 /* All return 0 on success, -1 on failure; the callers print. Paths are UTF-8 everywhere:
  * the Windows side converts with wish_utf16/wish_utf8, the POSIX side passes them through. */
@@ -156,6 +162,21 @@ const char *wu_uniq_skip(const char *s, long fields, long chars);
  * letter K M G T P E (any case, 1024-based like GNU). 1 ok with the value in *out,
  * 0 unparseable (sort falls back to its string compare for those pairs). */
 int wu_parse_hnum(const char *s, double *out);
+
+/* -------------------------------------------------- wave-4 pure helpers --- */
+/* the lexical path canonicalizer behind realpath and readlink -f: makes path absolute
+ * against cwd, drops "." and empties, resolves ".." (popping at the root only for absolute
+ * paths), collapses separators and trailing slashes. win selects "\" + a "C:" drive prefix
+ * versus "/". 0 ok, -1 overflow or an unusable input, -2 for a drive-relative operand. */
+int wu_path_normalize(const char *path, const char *cwd, int win, char *out, size_t outn);
+
+/* xargs' default whitespace splitter (pure): NUL-terminates each item in place, fills
+ * items[0..cap-1], returns the item count */
+int wu_xargs_split(char *buf, char **items, int cap);
+
+/* wc -m's UTF-8 code-point count over a buffer: a complete sequence counts one, an invalid
+ * or truncated sequence counts zero (GNU's behaviour in a UTF-8 locale, probed on 9.7) */
+long long wu_utf8_count_chars(const char *p, size_t n);
 
 /* --------------------------------------------------------------- misc helpers --- */
 

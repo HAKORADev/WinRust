@@ -10,6 +10,58 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### wutils round 30 — coreutils wave 4, the by-use extras
+
+- **wutils grows from 36 to 40 applets** (patch 2, round 30): `xargs realpath readlink tac`
+  join the busybox table, and wish's exec fallback picks them up through the shared applet
+  table with no changes on its side. Honest scope printed in wutils' usage, verified
+  byte-for-byte against GNU coreutils 9.7 on the host (the expectations in the new
+  `verify_replica_r30.sh` are GNU's own output).
+- **xargs**: builds command lines from stdin items — the default splits on whitespace runs
+  without quote processing, `-0`/`-d C` take exact items, `-n N` caps items per invocation,
+  `-I STR` substitutes per trimmed line, `-r` skips an empty run, `-t` traces to stderr, and
+  with no command the items are echoed (GNU defaults to /bin/echo). Child exits 1-125 map to
+  123; a child's own 126/127 stops the run and is returned. The spawned child's argv[0] is
+  the command itself (execvp convention — the first draft shifted every argument by one and
+  the GNU diff caught it).
+- **realpath**: canonicalizes paths — default requires every component but the last to exist
+  (GNU's readlink -f rule), `-e` requires all, `-m` checks nothing. POSIX follows symlinks
+  through realpath(3); Windows makes the path absolute and resolves . and .. but does not
+  follow symlinks (rare and privileged on stock Windows — use readlink for a link's target)
+  and rejects drive-relative operands like `C:file` instead of guessing that drive's own
+  current directory.
+- **readlink**: prints a symlink's or junction's target — POSIX uses readlink(2); Windows
+  opens the reparse point and decodes it (IO_REPARSE_TAG_SYMLINK / MOUNT_POINT, print name
+  first, a `\??\` substitute-name device prefix stripped). `-f` canonicalizes like realpath's
+  default, `-n` omits the trailing newline but only for a single operand (GNU's rule).
+  Failures are silent with rc=1, exactly like GNU readlink.
+- **tac**: reverses records — the default separator is a newline placed after each record,
+  `-s SEP` names a fixed-string separator (newlines stay ordinary bytes), `-b` attaches the
+  separator before the record so unterminated text reverses cleanly, and `-r` (regex
+  separators) is rejected rather than mis-read. GNU reverses each file's records separately
+  in multi-file runs, and so does ours.
+- **wc -m**: counts UTF-8 code points through a new step decoder (complete sequences count
+  one; invalid or truncated sequences count ZERO — probed against GNU 9.7, whose
+  `printf '\xff' | wc -m` is 0). The column order is GNU's (lines words chars bytes), and the
+  column WIDTH now follows GNU's compute_number_width: bare numbers when there are no file
+  operands or exactly one file with exactly one column, otherwise the digits of the summed
+  regular-file sizes, floored at 7 when any successfully statted operand is not a regular
+  file — so `wc f` pads like GNU and `wc - f` pads to 7 while a lone stdin column stays bare.
+- **head/tail -q/-v**: `-q` suppresses the `==> file <==` headers, `-v` forces them (also for
+  stdin as `==> standard input <==`), the last of -q/-v wins, and both tools now permute
+  options like GNU (`head f1 -n2` works) instead of stopping at the first operand. wc
+  permutes too.
+- **Wave-4 latent fix**: env's Windows spawn passed GetEnvironmentStringsW's sequential block
+  where `_wspawnvpe` wants an array of pointers to environment strings (CreateProcess's
+  format, not the CRT's — the child would have read pointer garbage). xargs' Windows spawn
+  builds the proper array; env now does too.
+- **Gates**: the new unit harness pins the path normalizer (POSIX and Windows flavours,
+  including UNC shares and the drive-relative rejection), xargs' whitespace splitter and the
+  UTF-8 counter (227 checks); `verify_replica_r30.sh` adds 84 end-to-end checks whose
+  expectations were diffed against GNU on the host. All prior batteries stay green (r25 95,
+  r26/r27/r28 195 each, r29 177+76) after their build lines gained `wu_wave4.c` and their
+  pins moved to the GNU-accurate wc output shape.
+
 ### wish round 29 — bash syntax, .sh files, wishrc, PATH, icon
 
 - **wish moves to bash syntax** (patch 2, R — round 29): the shell gained the compound-command

@@ -22,7 +22,7 @@ $CC -O1 -Wall -Wextra -o "$WORK/wish" \
     "$SRC/wish_glob.c" "$SRC/wish_ctrl.c" "$SRC/wish_exec.c" "$SRC/wish_main.c" || exit 1
 $CC -O2 -Wall -o "$WORK/wutils" \
     "$SRC/wish_util.c" "$SRC/wish_utf.c" \
-    "$WU/wu_main.c" "$WU/wu_fs.c" "$WU/wu_text.c" "$WU/wu_wave2.c" "$WU/wu_wave3.c" || exit 1
+    "$WU/wu_main.c" "$WU/wu_fs.c" "$WU/wu_text.c" "$WU/wu_wave2.c" "$WU/wu_wave3.c" "$WU/wu_wave4.c" || exit 1
 
 cd "$WORK"
 ./wish_tests || exit 1

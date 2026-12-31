@@ -1,9 +1,11 @@
-/* wu_tests.c — the host unit harness for wutils' pure halves (rounds 26-28). The end-to-end
+/* wu_tests.c — the host unit harness for wutils' pure halves (rounds 26-30). The end-to-end
  * battery (the applets against a real temp tree, plus wish's fallback through a real pipe)
- * lives in scripts/verify_replica_r26.sh (wave 1), verify_replica_r27.sh (wave 2) and
- * verify_replica_r28.sh (wave 3); this file pins the logic those scripts cannot reach: the
- * regex subset, the -name glob, the applet dispatch, the mode strings, path joins, cut's
- * LIST grammar, tr's set grammar, uniq's -f/-s skip and sort -h's human numbers. */
+ * lives in scripts/verify_replica_r26.sh (wave 1), verify_replica_r27.sh (wave 2),
+ * verify_replica_r28.sh (wave 3) and verify_replica_r30.sh (wave 4); this file pins the
+ * logic those scripts cannot reach: the regex subset, the -name glob, the applet dispatch,
+ * the mode strings, path joins, cut's LIST grammar, tr's set grammar, uniq's -f/-s skip,
+ * sort -h's human numbers, the wave-4 path normalizer, xargs' splitter and wc -m's UTF-8
+ * counter. */
 #include "wu.h"
 #include "wu_applets.h"
 
@@ -45,7 +47,7 @@ static void test_applets(void) {
     CHECK(wu_applet_id_of_arg0("D:\\bin\\TAIL.exe") == 27);
     CHECK(wu_applet_id_of_arg0("D:\\bin\\UNIQ.exe") == 32);
     CHECK(wu_applet_id_of_arg0("some-random-tool") == -1);
-    CHECK(WU_APPLET_N == 36);
+    CHECK(WU_APPLET_N == 40); /* wave 4: readlink realpath tac xargs */
 }
 
 /* ------------------------------------------------------- the regex subset --- */
@@ -329,6 +331,57 @@ static void test_hnum(void) {
     CHECK(wu_parse_hnum("K", &v) == 0);    /* a number is required */
 }
 
+/* ------------------------------------------------- wave-4 pure helpers --- */
+
+static void test_path_normalize(void) {
+    char out[4096];
+    /* the POSIX flavour */
+    CHECK(wu_path_normalize("a/b", "/home/x", 0, out, sizeof out) == 0 && !strcmp(out, "/home/x/a/b"));
+    CHECK(wu_path_normalize("/a//b/./c", "/", 0, out, sizeof out) == 0 && !strcmp(out, "/a/b/c"));
+    CHECK(wu_path_normalize("a/../b", "/home/x", 0, out, sizeof out) == 0 && !strcmp(out, "/home/x/b"));
+    CHECK(wu_path_normalize("..", "/home/x", 0, out, sizeof out) == 0 && !strcmp(out, "/home"));
+    CHECK(wu_path_normalize("../..", "/home/x", 0, out, sizeof out) == 0 && !strcmp(out, "/"));
+    CHECK(wu_path_normalize("/a/../../b", "/", 0, out, sizeof out) == 0 && !strcmp(out, "/b"));
+    CHECK(wu_path_normalize("a/../../..", "/home/x", 0, out, sizeof out) == 0 && !strcmp(out, "/")); /* clamped at the absolute root */
+    CHECK(wu_path_normalize(".", "/home/x", 0, out, sizeof out) == 0 && !strcmp(out, "/home/x"));
+    CHECK(wu_path_normalize("", "/home/x", 0, out, sizeof out) == 0 && !strcmp(out, "/home/x"));
+    /* the Windows flavour: both separators fold to \, the drive is kept */
+    CHECK(wu_path_normalize("C:\\a\\..\\b", "", 1, out, sizeof out) == 0 && !strcmp(out, "C:\\b"));
+    CHECK(wu_path_normalize("a/b", "C:\\work", 1, out, sizeof out) == 0 && !strcmp(out, "C:\\work\\a\\b"));
+    CHECK(wu_path_normalize("C:/x/y", "", 1, out, sizeof out) == 0 && !strcmp(out, "C:\\x\\y"));
+    CHECK(wu_path_normalize("x", "C:\\", 1, out, sizeof out) == 0 && !strcmp(out, "C:\\x"));
+    CHECK(wu_path_normalize("..", "C:\\work", 1, out, sizeof out) == 0 && !strcmp(out, "C:\\"));
+    CHECK(wu_path_normalize("C:file", "", 1, out, sizeof out) == -2); /* drive-relative: rejected */
+    CHECK(wu_path_normalize("\\\\srv\\share\\a", "", 1, out, sizeof out) == 0 && !strcmp(out, "\\\\srv\\share\\a"));
+    CHECK(wu_path_normalize("sub", "\\\\srv\\share", 1, out, sizeof out) == 0 && !strcmp(out, "\\\\srv\\share\\sub"));
+}
+
+static void test_xargs_split(void) {
+    char buf[] = "  a b\t\nc\r d ";
+    char *items[8];
+    int n = wu_xargs_split(buf, items, 8);
+    CHECK(n == 4);
+    CHECK(!strcmp(items[0], "a") && !strcmp(items[1], "b"));
+    CHECK(!strcmp(items[2], "c") && !strcmp(items[3], "d"));
+    char empty[] = "   \n\t ";
+    CHECK(wu_xargs_split(empty, items, 8) == 0);
+    char one[] = "solo";
+    CHECK(wu_xargs_split(one, items, 8) == 1 && !strcmp(items[0], "solo"));
+}
+
+static void test_utf8_chars(void) {
+    CHECK(wu_utf8_count_chars("hello", 5) == 5);
+    CHECK(wu_utf8_count_chars("h\xc3\xa9llo", 6) == 5);        /* é is one char */
+    CHECK(wu_utf8_count_chars("\xe4\xb8\xad", 3) == 1);          /* 中 */
+    CHECK(wu_utf8_count_chars("\xf0\x9f\x98\x80", 4) == 1);      /* a 4-byte emoji */
+    CHECK(wu_utf8_count_chars("a\xff" "b", 3) == 2);            /* GNU: the invalid byte counts zero */
+    CHECK(wu_utf8_count_chars("\xff", 1) == 0);
+    CHECK(wu_utf8_count_chars("a\xe4\xb8", 3) == 1);             /* a truncated sequence counts zero */
+    CHECK(wu_utf8_count_chars("\x80\x80", 2) == 0);              /* stray continuations count zero */
+    CHECK(wu_utf8_count_chars("\xc0\x80", 2) == 0);              /* a non-shortest lead is invalid */
+    CHECK(wu_utf8_count_chars("ab\xe4\xb8\xad" "\xff" "cd", 8) == 5); /* a,b,中,c,d; the invalid byte counts zero */
+}
+
 int main(void) {
     test_applets();
     test_regex();
@@ -339,6 +392,9 @@ int main(void) {
     test_tr_build();
     test_uniq_skip();
     test_hnum();
+    test_path_normalize();
+    test_xargs_split();
+    test_utf8_chars();
     printf("wutils tests: %d checks, %d failures\n", total, fails);
     return fails ? 1 : 0;
 }

@@ -42,6 +42,10 @@ static int run_applet(int id, int argc, char **argv) {
         case 33: return wu_wc(argc, argv);
         case 34: return wu_which(argc, argv);
         case 35: return wu_yes(argc, argv);
+        case 36: return wu_readlink(argc, argv);
+        case 37: return wu_realpath(argc, argv);
+        case 38: return wu_tac(argc, argv);
+        case 39: return wu_xargs(argc, argv);
     }
     return 2;
 }
@@ -49,14 +53,14 @@ static int run_applet(int id, int argc, char **argv) {
 static int usage(void) {
     fputs(
         "wutils - the file and text tools for the WinRust terminal (POSIX-flavoured, not GNU;\n"
-        "one multi-call exe, busybox-style; wave 3)\n"
+        "one multi-call exe, busybox-style; wave 4)\n"
         "\n"
         "usage:  wutils <applet> [args...]   run an applet\n"
         "        <applet-name>.exe [args...]  a copy under an applet name dispatches itself\n"
         "\n"
         "applets: basename cat cp cut date df dirname du echo env false find grep head ln\n"
-        "         ls mkdir mv nl pwd rm rmdir sed seq sleep sort stat tail tee touch tr\n"
-        "         true uniq wc which yes\n"
+        "         ls mkdir mv nl pwd readlink realpath rm rmdir sed seq sleep sort stat\n"
+        "         tac tail tee touch tr true uniq wc which xargs yes\n"
         "\n"
         "notes:  grep speaks a regex subset (literal . * ^ $ [class] \\esc, -E adds | + ?\n"
         "        {m,n} but no ( ) grouping; -F is plain text; -w matches whole words).\n"
@@ -71,7 +75,15 @@ static int usage(void) {
         "        (%a approximates from the readonly flag). nl speaks -b a|t|n -w -s -v -i\n"
         "        -n ln|rn|rz. env prints or runs a command with -i -u NAME NAME=VALUE.\n"
         "        which searches PATH, -a lists every match. ln -s needs the symlink\n"
-        "        privilege on stock Windows; hard links are the default.\n"
+        "        privilege on stock Windows; hard links are the default. wc -m counts\n"
+        "        UTF-8 code points (invalid or truncated sequences count zero, as GNU\n"
+        "        does in a UTF-8 locale); head/tail speak -q/-v and permute like GNU.\n"
+        "        xargs builds command lines from stdin items (-0 -d C -n N -I STR -r -t;\n"
+        "        the default splits on whitespace, no quotes; child exits 1-125 -> 123).\n"
+        "        realpath canonicalizes (-e all components exist, -m none; POSIX follows\n"
+        "        symlinks, Windows does not). readlink prints a link's target (Windows\n"
+        "        decodes symlinks and junctions; -f canonicalizes, -n no newline).\n"
+        "        tac reverses records (-s SEP fixed-string, -b, -r rejected).\n"
         "        wish prefers a real tool on PATH, so Windows' own find.exe/sort.exe may\n"
         "        answer instead — `wutils find ...` reaches these applets directly.\n",
         stderr);

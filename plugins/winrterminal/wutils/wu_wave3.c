@@ -709,26 +709,21 @@ int wu_env(int argc, char **argv) {
         if (!av) wu_die();
         for (int k = 0; k < na - 1; k++) av[k] = wish_utf16(argv[cmd_at + k]);
         av[na - 1] = NULL;
-        int eb = 0;
-        for (int k = 0; k < neff; k++) eb += (int)strlen(eff[k]) + 1;
-        wchar_t *blk = (wchar_t *)calloc((size_t)(eb + 2), sizeof(wchar_t));
-        if (!blk) wu_die();
-        wchar_t *q = blk;
-        for (int k = 0; k < neff; k++) {
-            wchar_t *w = wish_utf16(eff[k]);
-            size_t n = wcslen(w);
-            memcpy(q, w, (n + 1) * sizeof(wchar_t));
-            free(w);
-            q += n + 1;
-        }
-        *q = 0;
-        intptr_t r = _wspawnvpe(_P_WAIT, cmdw, av, blk);
+        /* the CRT's _wspawnvpe wants an array of pointers to environment strings (its own
+         * format), not the CreateProcess-style sequential block — wave 3 passed the raw
+         * block, which the child would have read as pointer garbage; wave 4 fixed it */
+        wchar_t **envp = (wchar_t **)calloc((size_t)(neff + 1), sizeof(wchar_t *));
+        if (!envp) wu_die();
+        for (int k = 0; k < neff; k++) envp[k] = wish_utf16(eff[k]);
+        envp[neff] = NULL;
+        intptr_t r = _wspawnvpe(_P_WAIT, cmdw, av, envp);
         if (r < 0) fprintf(stderr, "env: %s: command not found\n", cmd);
         rc = r < 0 ? 127 : (int)r;
         free(cmdw);
         for (int k = 0; k < na; k++) free(av[k]);
         free(av);
-        free(blk);
+        for (int k = 0; k < neff; k++) free(envp[k]);
+        free(envp);
     }
 #else
     char **envp = (char **)calloc((size_t)(neff + 1), sizeof(char *));
