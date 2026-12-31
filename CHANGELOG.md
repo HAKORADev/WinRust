@@ -10,6 +10,46 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### wutils round 31 — grep -o, sed -i, sort -t, and the ln junction fallback
+
+- **grep -o** (patch 2, round 31): prints each match on its own line with the usual
+  prefix/`-n` decoration. Probed against GNU on the host: `-c` still counts LINES with `-o`
+  (not matches); a line whose only matches are empty still counts as matched (`-o 'a*'` on
+  "bbb" is rc 0 and `-c` gives 1) but prints nothing; `-w` counts only word-bounded matches;
+  `-v` selects lines first and then `-o` prints matches within them (normally none); `-c`,
+  `-q` and `-l` suppress the match printing as usual.
+- **the alternation engine now speaks GNU's leftmost-longest**: with `-E`, the earliest
+  start wins and the longest branch match at that start wins — so `-o 'a|ab'` on "ab"
+  prints "ab" where the old branch-ordered engine printed "a". grep and sed share the same
+  engine, so every regex call benefits. The engine also stopped reading one byte past a
+  string when a search started at an offset beyond it (a latent bug since the search API
+  landed; the new unit pin `"b"` from=5 on "abcb" caught it under ASan).
+- **sed -i[SUFFIX]**: rewrites each operand in place through a temp file in the same
+  directory plus a rename; `-i.bak` keeps a backup of the original bytes. GNU probed and
+  matched: line numbers restart per file, the last `-i` wins, a missing trailing newline
+  survives (on stdout too — `p` always ends its own copy in `\n`, only the cycle-end print
+  honours the missing newline), permissions are kept (POSIX mode bits), `-` is not stdin
+  under `-i`, an unreadable operand is exit 2 (the remaining operands still run, on the
+  stdout path too), and no operands at all is exit 4 with "no input files".
+- **sort -t C**: fields split on single occurrences of one separator — keys still run to
+  the end of the line (`-k2` on "a:b:c" is "b:c", confirmed with GNU `sort --debug`), `-k1`
+  sorts as the whole line (GNU's whole-line key optimisation), fewer fields sort with an
+  empty key, and a multi-character or empty `-t` argument is rejected (GNU's "multi-
+  character tab" / "empty tab", exit 2). sort also gained GNU's flag/operand permutation
+  (`sort f1 -k2` works) and now aborts on the first unreadable input with no output and
+  exit 2, like GNU. The key extraction lives in the pure `wu_sort_key_ex`, pinned by the
+  unit harness.
+- **ln -s falls back to a directory junction on stock Windows**: when CreateSymbolicLinkW
+  fails (no symlink privilege) and the target is an existing directory, `ln -s` builds a
+  junction with FSCTL_SET_REPARSE_POINT (the mount-point buffer written byte for byte with
+  the SubstituteName NUL-included length rule) — no privilege needed, and readlink decodes
+  it like wave 4 already does. The POSIX symlink branch is host-tested; the junction path
+  is compile-checked on CI.
+- **Gates**: the unit harness grew to 252 checks (leftmost-longest alternation, sort key
+  starts), `verify_replica_r31.sh` runs 77 end-to-end checks whose expectations are computed
+  live from the host's real GNU grep/sed/sort, and r25-r30 all stay green. ASan/LSan clean
+  over the success and error flows.
+
 ### wutils round 30 — coreutils wave 4, the by-use extras
 
 - **wutils grows from 36 to 40 applets** (patch 2, round 30): `xargs realpath readlink tac`

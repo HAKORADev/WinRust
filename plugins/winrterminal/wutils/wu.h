@@ -178,6 +178,13 @@ int wu_xargs_split(char *buf, char **items, int cap);
  * or truncated sequence counts zero (GNU's behaviour in a UTF-8 locale, probed on 9.7) */
 long long wu_utf8_count_chars(const char *p, size_t n);
 
+/* -------------------------------------------------- wave-5 pure helpers --- */
+/* sort's key start for -k N (1-based): the key runs from field N to the end of the line.
+ * has_sep selects GNU sort -t C's single-separator split over the blank-run default;
+ * k < 2 returns the whole line (GNU's whole-line key optimisation for -k1), a line with
+ * fewer fields yields an empty key at its end. */
+const char *wu_sort_key_ex(const char *s, long k, int has_sep, char sep);
+
 /* --------------------------------------------------------------- misc helpers --- */
 
 void wu_die(void); /* out of memory: one line and exit(2), same convention as wish */

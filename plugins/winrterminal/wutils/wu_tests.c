@@ -382,6 +382,50 @@ static void test_utf8_chars(void) {
     CHECK(wu_utf8_count_chars("ab\xe4\xb8\xad" "\xff" "cd", 8) == 5); /* a,b,中,c,d; the invalid byte counts zero */
 }
 
+/* wave 5 (round 31): GNU's leftmost-longest alternation and sort -t's key starts */
+static void test_rx_longest(void) {
+    long ms, me;
+    /* the earliest start wins and, at that start, the LONGEST branch: GNU -Eo 'a|ab' on
+     * "ab" prints "ab" (probed); the old branch-ordered engine gave "a" */
+    CHECK(wu_rx_search_ex("a|ab", "ab", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 2);
+    CHECK(wu_rx_search_ex("ab|abc", "abc", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 3);
+    CHECK(wu_rx_search_ex("a|ab", "zabc", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 1 && me == 3); /* leftmost: z is skipped, then the longest branch wins */
+    /* a greedy single branch still gives its own longest */
+    CHECK(wu_rx_search_ex("a*", "aaa b", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 3);
+    /* alternation inside a class never splits */
+    CHECK(wu_rx_search_ex("[a|b]+x", "a|bx", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 4);
+    /* BRE (no -E) never splits on | */
+    CHECK(wu_rx_match("a|b", "a|b") == 1);
+    CHECK(wu_rx_match("a|b", "a") == 0);
+    /* the result feeds sed and grep equally (same engine) */
+    CHECK(wu_rx_match_ex("cat|cats", "cats", 0, 1) == 1);
+}
+
+static void test_sort_keys(void) {
+    /* default (no -t): blank-separated fields, key runs to the end */
+    CHECK(!strcmp(wu_sort_key_ex("a b c", 2, 0, 0), "b c"));
+    CHECK(!strcmp(wu_sort_key_ex("  lead x", 2, 0, 0), "x"));
+    CHECK(!strcmp(wu_sort_key_ex("one", 3, 0, 0), ""));     /* fewer fields: empty key */
+    /* -k1 is the whole line either way (GNU's whole-line key optimisation, probed) */
+    CHECK(!strcmp(wu_sort_key_ex(":za", 1, 1, ':'), ":za"));
+    CHECK(!strcmp(wu_sort_key_ex("a b", 1, 0, 0), "a b"));
+    /* -t C: single-separator split; the key starts after the FIRST separator of field 2 */
+    CHECK(!strcmp(wu_sort_key_ex("a:b:c", 2, 1, ':'), "b:c"));
+    CHECK(!strcmp(wu_sort_key_ex(":a:b", 2, 1, ':'), "a:b"));  /* a leading sep starts field 2 */
+    CHECK(!strcmp(wu_sort_key_ex("a:b:c:d", 3, 1, ':'), "c:d"));
+    CHECK(!strcmp(wu_sort_key_ex("no-sep", 2, 1, ':'), ""));  /* fewer fields: empty key */
+    CHECK(!strcmp(wu_sort_key_ex("a:", 2, 1, ':'), ""));      /* a trailing sep is an empty field */
+    /* adjacent seps: field 2 starts at the second colon and still runs to the end
+     * (GNU sort --debug underlines ":z" for -k2 on "a::z" — probed) */
+    CHECK(!strcmp(wu_sort_key_ex("a::z", 2, 1, ':'), ":z"));
+    CHECK(!strcmp(wu_sort_key_ex("a::z", 3, 1, ':'), "z"));
+}
+
 int main(void) {
     test_applets();
     test_regex();
@@ -395,6 +439,8 @@ int main(void) {
     test_path_normalize();
     test_xargs_split();
     test_utf8_chars();
+    test_rx_longest();
+    test_sort_keys();
     printf("wutils tests: %d checks, %d failures\n", total, fails);
     return fails ? 1 : 0;
 }

@@ -4,9 +4,12 @@
  * Same story as waves past: the Windows side does its path work through wide APIs with UTF-8
  * in and out via the shell's codec (wu.h includes windows.h inside its branch — the r25
  * lesson), the POSIX branch mirrors everything so the host replica builds and tests the same
- * logic. Honest scope everywhere: sed speaks s/d/p/q (no groups, no backrefs, no -i),
- * find ANDs its predicates (no -o, no parentheses), df/du report byte sizes, date's +FORMAT
- * knows a small specifier set, ln -s needs the symlink privilege on stock Windows. */
+ * logic. Honest scope everywhere: sed speaks s/d/p/q (no groups, no backrefs) with -i
+ * (in-place through a same-directory temp file + rename, -i.suffix keeps a backup; GNU's
+ * exit codes: no input files 4, an unreadable operand 2), find ANDs its predicates (no -o,
+ * no parentheses), df/du report byte sizes, date's +FORMAT knows a small specifier set,
+ * ln -s falls back to a directory junction on stock Windows when the symlink privilege is
+ * missing (the target must be an existing directory then). */
 #include "wu.h"
 #include <ctype.h>
 #include <errno.h>
@@ -14,8 +17,11 @@
 
 #ifdef _WIN32
 #include <io.h>
+#include <process.h> /* _getpid for the sed -i temp names */
+#include <winioctl.h> /* FSCTL_SET_REPARSE_POINT for the ln -s junction fallback */
 #else
 #include <unistd.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #endif
 
@@ -169,15 +175,19 @@ static void lb_free(LineBuf *b) {
 }
 
 /* reads every stream (argv[1..] are the files, argv[0] the applet name) into lines without
- * their '\n'; no operands means stdin, like GNU */
-static int read_streams(int argc, char **argv, const char *prog, LineBuf *b) {
+ * their '\n'; no operands means stdin, like GNU. final_nl (may be NULL) reports whether the
+ * last line read ended with a newline — sed needs it to keep a missing trailing newline
+ * through -i and through its stdout, like GNU. */
+static int read_streams(int argc, char **argv, const char *prog, LineBuf *b, int *final_nl) {
     int rc = 0;
+    if (final_nl) *final_nl = 1;
     if (argc < 2) {
         char *raw = NULL;
         size_t cap = 0;
         while (wu_read_line(stdin, &raw, &cap)) {
             size_t n = strlen(raw);
             if (n && raw[n - 1] == '\n') raw[n - 1] = 0;
+            else if (final_nl) *final_nl = 0;
             lb_push(b, raw);
             raw = NULL;
             cap = 0;
@@ -193,6 +203,7 @@ static int read_streams(int argc, char **argv, const char *prog, LineBuf *b) {
         while (wu_read_line(f, &raw, &cap)) {
             size_t n = strlen(raw);
             if (n && raw[n - 1] == '\n') raw[n - 1] = 0;
+            else if (final_nl) *final_nl = 0;
             lb_push(b, raw);
             raw = NULL;
             cap = 0;
@@ -530,6 +541,69 @@ int wu_du(int argc, char **argv) {
 
 /* --------------------------------------------------------------------- ln --- */
 
+#ifdef _WIN32
+/* ln -s' fallback for stock Windows: a real symlink needs a privilege there, a directory
+ * junction needs none, and readlink (wave 4) decodes both — so when CreateSymbolicLinkW
+ * fails and the target is an existing directory, ln -s makes a junction instead. The
+ * buffer follows the documented REPARSE_DATA_BUFFER mount-point layout byte for byte
+ * ( SubstituteName = "\\??\\" + absolute target, its length INCLUDES the terminating
+ * NUL; PrintName = the bare target, same NUL rule ), written as raw bytes like wave 4's
+ * decoder so the struct packing cannot bite. Returns 1 when the junction exists. */
+static int w2_junction_fallback(const char *target, const char *linkname) {
+    if (!wu_is_dir(target)) return 0;
+    if (wu_mkdir_one(linkname)) return 0;
+    wchar_t wcwd[1024];
+    DWORD ncwd = GetCurrentDirectoryW(1024, wcwd);
+    char *cwd8 = ncwd && ncwd < 1024 ? wish_utf8(wcwd) : NULL;
+    char abs[2048];
+    wchar_t *wabs = NULL, *wlink = NULL;
+    unsigned char *buf = NULL;
+    HANDLE h = INVALID_HANDLE_VALUE;
+    int ok = 0;
+    if (cwd8 && wu_path_normalize(target, cwd8, 1, abs, sizeof abs) == 0) wabs = wish_utf16(abs);
+    if (wabs) wlink = wish_utf16(linkname);
+    if (wlink) {
+        h = CreateFileW(wlink, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            /* SubstituteName: "\\??\" + target + NUL; PrintName: target + NUL. The length
+             * fields count BYTES including the NULs — the mount-point quirk that mklink
+             * and every junction reader rely on. */
+            size_t wl = wcslen(wabs);
+            unsigned subst_b = (unsigned)((wl + 4 + 1) * 2); /* \??\ + target + NUL */
+            unsigned print_b = (unsigned)((wl + 1) * 2);
+            buf = (unsigned char *)calloc(1, 16 * 1024);
+            if (buf) {
+                ULONG tag = IO_REPARSE_TAG_MOUNT_POINT;
+                USHORT datalen = (USHORT)(8 + subst_b + print_b); /* 4 USHORT fields + strings */
+                USHORT off = 0;
+                memcpy(buf, &tag, 4);
+                memcpy(buf + 4, &datalen, 2);            /* ReparseDataLength */
+                /* Reserved (buf+6) stays zero */
+                memcpy(buf + 8, &off, 2);                /* SubstituteNameOffset = 0 */
+                memcpy(buf + 10, &subst_b, 2);           /* SubstituteNameLength */
+                memcpy(buf + 12, &subst_b, 2);           /* PrintNameOffset follows it */
+                memcpy(buf + 14, &print_b, 2);           /* PrintNameLength */
+                WCHAR sub[2200];
+                _snwprintf(sub, 2200, L"\\??\\%ls", wabs);
+                memcpy(buf + 16, sub, subst_b);
+                memcpy(buf + 16 + subst_b, wabs, print_b); /* print name is the bare target + NUL */
+                DWORD got = 0;
+                ok = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, buf, 8 + datalen,
+                                     NULL, 0, &got, NULL) != 0;
+            }
+            CloseHandle(h);
+        }
+    }
+    free(cwd8);
+    free(wabs);
+    free(wlink);
+    free(buf);
+    if (!ok) wu_rmdir_one(linkname); /* drop the empty dir so the caller reports honestly */
+    return ok ? 1 : 0;
+}
+#endif
+
 int wu_ln(int argc, char **argv) {
     int sym = 0, force = 0, i = 1;
     for (; i < argc; i++) {
@@ -561,8 +635,11 @@ int wu_ln(int argc, char **argv) {
     if (!wt || !wl) { free(wt); free(wl); free(linkname); return 1; }
     if (sym) {
         /* CreateSymbolicLinkW(link, target, flags): the unprivileged-create flag only
-         * exists on newer Windows, so try it and retry without */
+         * exists on newer Windows, so try it and retry without; when both fail and the
+         * target is a directory, a junction stands in for the symlink (stock Windows
+         * needs no privilege for one) */
         ok = CreateSymbolicLinkW(wl, wt, 0x2) != 0 || CreateSymbolicLinkW(wl, wt, 0) != 0;
+        if (!ok) ok = w2_junction_fallback(target, linkname);
     } else {
         ok = CreateHardLinkW(wl, wt, NULL) != 0;
     }
@@ -573,7 +650,7 @@ int wu_ln(int argc, char **argv) {
 #endif
     if (!ok) {
         fprintf(stderr, "ln: %s: cannot create the link%s\n", linkname,
-                sym ? " (symlinks may need privileges on Windows)" : "");
+                sym ? " (symlinks need privileges on Windows; a junction works only for directories)" : "");
         free(linkname);
         return 1;
     }
@@ -657,20 +734,38 @@ const char *wu_uniq_skip(const char *s, long fields, long chars) {
 
 /* ------------------------------------------------------------------- sort --- */
 
-static int g_sort_r, g_sort_n, g_sort_f, g_sort_h, g_sort_k;
+static int g_sort_r, g_sort_n, g_sort_f, g_sort_h, g_sort_k, g_sort_t;
+static char g_sort_tc; /* the -t separator when g_sort_t */
 
-/* -k N sorts from field N (1-based, blank-separated) to the end of the line */
-static const char *sort_key(const char *s) {
-    if (g_sort_k < 2) return s;
+/* -k N sorts from field N (1-based) to the end of the line. With -t C the fields split on
+ * single occurrences of C (probed on GNU 9.7: -k2 starts after the FIRST separator and
+ * runs to the end of the line — "a:b:c" -k2 is "b:c"; a leading separator starts field 2
+ * but leaves -k1 sorting as the whole line, GNU's whole-line key optimisation; a line with
+ * fewer fields sorts with an empty key). Without -t fields are blank-separated like GNU's
+ * default. Exported pure for the unit harness; sort_key feeds it the parsed globals. */
+const char *wu_sort_key_ex(const char *s, long k, int has_sep, char sep) {
+    if (k < 2) return s;
     const char *p = s;
+    if (has_sep) {
+        int field = 1;
+        while (field < k && *p) {
+            if (*p == sep) field++;
+            p++;
+        }
+        return p;
+    }
     int field = 1;
     while (*p == ' ' || *p == '\t') p++;
-    while (field < g_sort_k && *p) {
+    while (field < k && *p) {
         while (*p && *p != ' ' && *p != '\t') p++;
         while (*p == ' ' || *p == '\t') p++;
         field++;
     }
     return p;
+}
+
+static const char *sort_key(const char *s) {
+    return wu_sort_key_ex(s, g_sort_k, g_sort_t, g_sort_tc);
 }
 
 static int sort_cmp(const void *pa, const void *pb) {
@@ -704,19 +799,24 @@ static int sort_key_equal(const char *a, const char *b) { /* for -u, never rever
 }
 
 int wu_sort(int argc, char **argv) {
-    g_sort_r = g_sort_n = g_sort_f = g_sort_h = 0;
+    g_sort_r = g_sort_n = g_sort_f = g_sort_h = g_sort_t = 0;
     g_sort_k = 1;
-    int uniq = 0, i = 1;
+    int uniq = 0;
+    int *ops = (int *)malloc((size_t)(argc > 1 ? argc : 2) * sizeof(int));
+    if (!ops) wu_die();
+    int nops = 0, i = 1;
     for (; i < argc; i++) {
         const char *a = argv[i];
-        if (a[0] != '-' || !a[1]) break;
+        if (strcmp(a, "--") == 0) { i++; break; } /* GNU: everything after is an operand */
+        if (a[0] != '-' || !a[1]) { ops[nops++] = i; continue; }
         if (strcmp(a, "-k") == 0) {
             if (i + 1 >= argc || !argv[i + 1][0] || argv[i + 1][0] == '-') {
                 fputs("sort: -k needs a field number\n", stderr);
+                free(ops);
                 return 2;
             }
             g_sort_k = atoi(argv[++i]);
-            if (g_sort_k < 1) { fputs("sort: -k needs a field number of 1 or more\n", stderr); return 2; }
+            if (g_sort_k < 1) { fputs("sort: -k needs a field number of 1 or more\n", stderr); free(ops); return 2; }
             continue;
         }
         for (const char *p = a + 1; *p; p++) {
@@ -727,19 +827,43 @@ int wu_sort(int argc, char **argv) {
             else if (*p == 'h') g_sort_h = 1;
             else if (*p == 'k') { /* the -kN inline form rides the same flag loop */
                 g_sort_k = atoi(p + 1);
-                if (g_sort_k < 1) { fputs("sort: -k needs a field number of 1 or more\n", stderr); return 2; }
+                if (g_sort_k < 1) { fputs("sort: -k needs a field number of 1 or more\n", stderr); free(ops); return 2; }
                 break; /* the rest of this argument is the field number */
             }
-            else { fprintf(stderr, "sort: unknown flag -%c\n", *p); return 2; }
+            else if (*p == 't') { /* -t C: the rest of this argument is the separator, or the next one */
+                const char *v = p + 1;
+                if (!*v) {
+                    if (i + 1 >= argc) { fputs("sort: empty tab\n", stderr); free(ops); return 2; }
+                    v = argv[++i];
+                }
+                if (!*v) { fputs("sort: empty tab\n", stderr); free(ops); return 2; }
+                if (v[1]) { fprintf(stderr, "sort: multi-character tab '%s'\n", v); free(ops); return 2; }
+                g_sort_t = 1;
+                g_sort_tc = v[0];
+                break;
+            }
+            else { fprintf(stderr, "sort: unknown flag -%c\n", *p); free(ops); return 2; }
         }
     }
+    for (; i < argc; i++) ops[nops++] = i; /* after "--": everything is an operand */
     if (g_sort_n && g_sort_h) {
         fputs("sort: -h and -n cannot be combined\n", stderr);
+        free(ops);
         return 2;
     }
     LineBuf b;
     lb_init(&b);
-    int rc = read_streams(argc - i + 1, argv + i - 1, "sort", &b);
+    char **fargv = (char **)malloc((size_t)(nops + 1) * sizeof(char *));
+    if (!fargv) wu_die();
+    fargv[0] = (char *)"sort";
+    for (int j = 0; j < nops; j++) fargv[j + 1] = argv[ops[j]];
+    free(ops);
+    int rc = read_streams(nops + 1, fargv, "sort", &b, NULL);
+    free(fargv);
+    if (rc) { /* GNU sort aborts on the first unreadable input: no output, exit 2 */
+        lb_free(&b);
+        return 2;
+    }
     if (b.n > 1) qsort(b.v, (size_t)b.n, sizeof(char *), sort_cmp);
     for (int k = 0; k < b.n; k++) {
         if (uniq && k > 0 && sort_key_equal(b.v[k - 1], b.v[k])) continue;
@@ -800,7 +924,7 @@ int wu_uniq(int argc, char **argv) {
     }
     LineBuf b;
     lb_init(&b);
-    int rc = read_streams(argc - i + 1, argv + i - 1, "uniq", &b);
+    int rc = read_streams(argc - i + 1, argv + i - 1, "uniq", &b, NULL);
     int k = 0;
     while (k < b.n) {
         int j = k + 1;
@@ -821,7 +945,12 @@ int wu_uniq(int argc, char **argv) {
  * /re/,$ and /re/,/re2/ — one address per command plus one optional second endpoint,
  * ANDed in script order like GNU's simple cases; a trailing ! negates the address (the
  * range still tracks open/close, only the answer flips). The pattern subset is grep's BRE
- * half: no ( ) groups and no backreferences, printed in wutils' usage. */
+ * half: no ( ) groups and no backreferences, printed in wutils' usage.
+ * -i[SUFFIX] rewrites each operand in place through a temp file in the same directory and
+ * a rename (probed on GNU sed: line numbers restart per file, the last -i wins, a missing
+ * operand is exit 2, no operands at all is exit 4 with "no input files", "-" is not stdin
+ * under -i, a missing trailing newline survives, permissions are kept). -c is not GNU's:
+ * wutils never had one, so none is invented. */
 
 enum { SA_NONE, SA_LINE, SA_LAST, SA_RE };
 typedef struct SedAddr {
@@ -1050,14 +1179,169 @@ static long sed_subst(const char *re, const char *repl, char **line, int icase, 
     return count;
 }
 
+/* runs the parsed script over one LineBuf, writing the result to out; shared by the stdout
+ * path and -i's temp files. final_nl==0 means the source's last line had no trailing
+ * newline, so the cycle-end print of that line must not add one (GNU probed: sed 'p' on a
+ * newline-less "aa" gives "aa\naa" — p's own copy always ends in \n, only the final print
+ * honours the missing newline). */
+static void sed_process(LineBuf *b, SedCmd *cmds, int ncmds, FILE *out, int quiet,
+                        int final_nl, int *rc) {
+    for (long idx = 0; idx < b->n; idx++) {
+        char *line = b->v[idx]; /* owned here; subst may hand back a new one */
+        int deleted = 0, quit = 0;
+        for (int k = 0; k < ncmds && !deleted; k++) {
+            SedCmd *c = &cmds[k];
+            int hit = sed_addr_on(c, idx, b->n, line);
+            if (c->negate) hit = !hit; /* the range state advanced inside; only the answer flips */
+            if (!hit) continue;
+            switch (c->op) {
+                case SC_S:
+                    if (sed_subst(c->re, c->repl, &line, c->sicase, c->sglobal) < 0) {
+                        fputs("sed: bad pattern\n", stderr); /* validated upfront; a guard */
+                        *rc = 1;
+                        deleted = 1;
+                    }
+                    break;
+                case SC_D: deleted = 1; break;
+                case SC_P: fputs(line, out); fputc('\n', out); break; /* p always ends in \n */
+                case SC_Q: quit = 1; break;
+            }
+        }
+        if (!deleted && !quiet) { /* -n kills the cycle-end print; p already printed */
+            int last = idx == b->n - 1;
+            fputs(line, out);
+            if (!(last && !final_nl)) fputc('\n', out);
+        }
+        b->v[idx] = line;
+        if (quit) break;
+    }
+}
+
+/* builds a fresh temp path beside path (same directory so the rename stays atomic); the
+ * caller frees. NULL when every candidate name is taken. */
+static char *sed_temp_name(const char *path) {
+    size_t dl = 0;
+    for (const char *q = path; *q; q++)
+        if (w2_is_sep(*q)) dl = (size_t)(q - path) + 1;
+    size_t need = dl + 64;
+    char *name = (char *)malloc(need);
+    if (!name) wu_die();
+    for (int tryn = 0; tryn < 1000; tryn++) {
+        snprintf(name, need, "%.*s.sedtmp%d_%d", (int)dl, path,
+#ifdef _WIN32
+                 (int)_getpid(),
+#else
+                 (int)getpid(),
+#endif
+                 tryn);
+        if (wu_exists(name)) continue;
+        return name;
+    }
+    free(name);
+    return NULL;
+}
+
+/* the -i pass: rewrite each operand in place. GNU probed: line numbers restart per file,
+ * any unreadable operand is exit 2 (even when others succeed), "-" is not stdin under -i
+ * (GNU says can't read it), the backup keeps the ORIGINAL bytes, and the permissions of
+ * the original follow the rewrite (POSIX mode bits; Windows has none to carry here). */
+static int sed_inplace(const char *const *paths, int npaths, SedCmd *cmds, int ncmds,
+                       int quiet, const char *suffix) {
+    int rc = 0;
+    for (int p = 0; p < npaths; p++) {
+        const char *path = paths[p];
+        if (strcmp(path, "-") == 0) { /* GNU cannot read stdin in place */
+            fprintf(stderr, "sed: -: cannot open\n");
+            rc = 2;
+            continue;
+        }
+        FILE *f = wu_open_read(path);
+        if (!f) { wu_print_open_error("sed", path); rc = 2; continue; }
+        LineBuf b;
+        lb_init(&b);
+        int final_nl = 1;
+        char *raw = NULL;
+        size_t cap = 0;
+        while (wu_read_line(f, &raw, &cap)) {
+            size_t n = strlen(raw);
+            if (n && raw[n - 1] == '\n') raw[n - 1] = 0;
+            else final_nl = 0;
+            lb_push(&b, raw);
+            raw = NULL;
+            cap = 0;
+        }
+        free(raw);
+        wu_close_read(f);
+#ifndef _WIN32
+        struct stat st;
+        int have_mode = stat(path, &st) == 0; /* GNU keeps the original's permissions */
+#endif
+        char *tmp = sed_temp_name(path);
+        if (!tmp) { fprintf(stderr, "sed: %s: cannot create the temp file\n", path); rc = 2; lb_free(&b); continue; }
+        FILE *out = w2_open_write(tmp, 0);
+        if (!out) {
+            fprintf(stderr, "sed: %s: cannot write\n", tmp);
+            rc = 2;
+            wu_unlink_one(tmp);
+            free(tmp);
+            lb_free(&b);
+            continue;
+        }
+        int prc = 0;
+        sed_process(&b, cmds, ncmds, out, quiet, final_nl, &prc);
+        if (fclose(out) != 0) prc = 2;
+        if (prc) { /* a processing failure must not leave a half result */
+            wu_unlink_one(tmp);
+            free(tmp);
+            lb_free(&b);
+            if (prc > rc) rc = prc;
+            continue;
+        }
+        if (suffix[0]) { /* the backup keeps the ORIGINAL bytes */
+            size_t bl = strlen(path) + strlen(suffix) + 1;
+            char *bak = (char *)malloc(bl);
+            if (!bak) wu_die();
+            snprintf(bak, bl, "%s%s", path, suffix);
+            if (wu_copy_file(path, bak)) {
+                fprintf(stderr, "sed: %s: cannot create the backup\n", bak);
+                rc = 2;
+                free(bak);
+                wu_unlink_one(tmp);
+                free(tmp);
+                lb_free(&b);
+                continue;
+            }
+            free(bak);
+        }
+        if (wu_move_one(tmp, path)) {
+            fprintf(stderr, "sed: %s: cannot rename the temp file over it\n", path);
+            rc = 2;
+            wu_unlink_one(tmp);
+        }
+#ifndef _WIN32
+        else if (have_mode) chmod(path, st.st_mode & 07777);
+#endif
+        free(tmp);
+        lb_free(&b);
+    }
+    return rc;
+}
+
 int wu_sed(int argc, char **argv) {
-    int quiet = 0, i = 1;
+    int quiet = 0, inplace = 0, i = 1;
+    char *suffix = NULL; /* -i's attached suffix; NULL until the first -i, GNU's last wins */
     StrBuf script = {NULL, 0, 0};
     int have_script = 0;
     for (; i < argc; i++) {
         const char *a = argv[i];
         if (a[0] != '-' || !a[1]) break;
         if (strcmp(a, "-n") == 0) { quiet = 1; continue; }
+        if (a[1] == 'i') { /* -i or -i.suffix, attached only; a later -i replaces the suffix */
+            inplace = 1;
+            free(suffix);
+            suffix = w2_strdup(a + 2);
+            continue;
+        }
         if (strcmp(a, "-e") == 0) {
             if (i + 1 >= argc) { fputs("sed: -e needs a script\n", stderr); return 2; }
             i++;
@@ -1078,39 +1362,30 @@ int wu_sed(int argc, char **argv) {
     int ncmds = 0;
     if (sed_parse_script(script.s, &cmds, &ncmds)) {
         free(script.s);
+        free(suffix);
         return 2;
     }
     free(script.s);
-    LineBuf b;
-    lb_init(&b);
-    int rc = read_streams(argc - i + 1, argv + i - 1, "sed", &b);
-    for (long idx = 0; idx < b.n; idx++) {
-        char *line = b.v[idx]; /* owned here; subst may hand back a new one */
-        int deleted = 0, quit = 0;
-        for (int k = 0; k < ncmds && !deleted; k++) {
-            SedCmd *c = &cmds[k];
-            int hit = sed_addr_on(c, idx, b.n, line);
-            if (c->negate) hit = !hit; /* the range state advanced inside; only the answer flips */
-            if (!hit) continue;
-            switch (c->op) {
-                case SC_S:
-                    if (sed_subst(c->re, c->repl, &line, c->sicase, c->sglobal) < 0) {
-                        fputs("sed: bad pattern\n", stderr); /* validated upfront; a guard */
-                        rc = 1;
-                        deleted = 1;
-                    }
-                    break;
-                case SC_D: deleted = 1; break;
-                case SC_P: puts(line); break; /* GNU's p prints the pattern space at once */
-                case SC_Q: quit = 1; break;
-            }
+    int rc;
+    if (inplace) {
+        if (i >= argc) { /* GNU: "sed: no input files", exit 4, only under -i */
+            fputs("sed: no input files\n", stderr);
+            sed_free_cmds(cmds, ncmds);
+            free(suffix);
+            return 4;
         }
-        if (!deleted && !quiet) puts(line); /* -n kills the cycle-end print; p already printed */
-        b.v[idx] = line;
-        if (quit) break;
+        rc = sed_inplace((const char *const *)argv + i, argc - i, cmds, ncmds, quiet, suffix);
+    } else {
+        LineBuf b;
+        lb_init(&b);
+        int fnl;
+        rc = read_streams(argc - i + 1, argv + i - 1, "sed", &b, &fnl);
+        if (rc) rc = 2; /* GNU: any unreadable operand is exit 2, the rest still runs */
+        sed_process(&b, cmds, ncmds, stdout, quiet, fnl, &rc);
+        lb_free(&b);
     }
-    lb_free(&b);
     sed_free_cmds(cmds, ncmds);
+    free(suffix);
     return rc;
 }
 

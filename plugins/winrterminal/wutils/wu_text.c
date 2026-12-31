@@ -629,43 +629,69 @@ static long rx_run(const RxNode *nodes, int hi, const char *s, long k, int icase
     return i;
 }
 
-/* the shared engine under wu_rx_match_ex / wu_rx_search_ex / the -w matcher: tries the top-
- * level | branches in order (| inside [...] never splits), then the whole pattern; at every
- * offset >= from it anchors one attempt and reports where it ended. Returns 1 with the match
- * offsets, 0 without, -1 on a malformed pattern. */
+/* the shared engine under wu_rx_match_ex / wu_rx_search_ex / the -w matcher: at every
+ * offset >= from it anchors one attempt and reports where it ended. Returns 1 with the
+ * match offsets, 0 without, -1 on a malformed pattern. With -E alternation the top-level
+ * | branches split (| inside [...] never splits) and GNU's leftmost-longest rule decides:
+ * the earliest start wins, and at that start the LONGEST branch match wins — so -o 'a|ab'
+ * on "ab" prints "ab", not "a" (probed against GNU grep 9.x on the host). */
 static int rx_engine(const char *pat, const char *s, long from, int icase, int ere,
                      long *mstart, long *mend) {
-    while (ere) { /* top-level alternation: try each | branch; | inside [...] never splits */
+    /* split the top-level alternation up front; 16 branches is the honest scope */
+    const char *br[16];
+    size_t brlen[16];
+    int nbr = 0;
+    if (ere) {
         const char *p = pat;
-        int inclass = 0, found = 0;
-        while (*p) {
+        int inclass = 0;
+        br[0] = p;
+        for (; *p; p++) {
             if (*p == '[') inclass = 1;
             else if (*p == ']') inclass = 0;
             else if (*p == '\\' && p[1]) p++;
-            else if (*p == '|' && !inclass) { found = 1; break; }
-            p++;
+            else if (*p == '|' && !inclass) {
+                if (nbr == 15) return -1;
+                brlen[nbr] = (size_t)(p - br[nbr]);
+                nbr++;
+                br[nbr] = p + 1;
+            }
         }
-        if (!found) break;
-        size_t n = (size_t)(p - pat);
-        if (n >= 512) return -1;
-        char branch[512];
-        memcpy(branch, pat, n); branch[n] = 0;
-        Rx r;
-        if (rx_compile_branch(&r, branch, ere) < 0) return -1;
-        for (long k = from; ; k++) {
-            long e = rx_run(r.n, r.len, s, k, icase, 0);
-            if (e >= 0) { if (mstart) *mstart = k; if (mend) *mend = e; return 1; }
-            if (!s[k]) break;
-        }
-        pat = p + 1; /* the rest becomes the next branch (and may split again) */
+        brlen[nbr] = strlen(br[nbr]);
+        nbr++;
+    } else {
+        br[0] = pat;
+        brlen[0] = strlen(pat);
+        nbr = 1;
     }
-    Rx r;
-    if (rx_compile_branch(&r, pat, ere) < 0) return -1;
+    Rx *rs = (Rx *)malloc((size_t)nbr * sizeof(Rx));
+    if (!rs) wu_die();
+    for (int i = 0; i < nbr; i++) {
+        if (brlen[i] >= 512) { free(rs); return -1; }
+        char branch[512];
+        memcpy(branch, br[i], brlen[i]);
+        branch[brlen[i]] = 0;
+        if (rx_compile_branch(&rs[i], branch, ere) < 0) { free(rs); return -1; }
+    }
+    size_t slen = strlen(s); /* offsets past the NUL must not be tried: ASan caught the
+                              * search API reading s[k] for k > strlen (the unit pin "b"
+                              * from=5 on "abcb"); k == strlen is the legal empty-match
+                              * position and stays */
     for (long k = from; ; k++) {
-        long e = rx_run(r.n, r.len, s, k, icase, 0);
-        if (e >= 0) { if (mstart) *mstart = k; if (mend) *mend = e; return 1; }
+        long best = -1;
+        if ((size_t)k > slen) break;
+        for (int i = 0; i < nbr; i++) {
+            long e = rx_run(rs[i].n, rs[i].len, s, k, icase, 0);
+            if (e >= 0 && e > best) best = e;
+        }
+        if (best >= 0) {
+            if (mstart) *mstart = k;
+            if (mend) *mend = best;
+            free(rs);
+            return 1;
+        }
         if (!s[k]) break;
     }
+    free(rs);
     return 0;
 }
 
@@ -707,6 +733,7 @@ int wu_rx_match(const char *pat, const char *s) { return wu_rx_match_ex(pat, s, 
 typedef struct GrepOpt {
     int icase, invert, lineno, count, quiet, lflag, ere, fixed;
     int word; /* -w: the match must start and end on word boundaries */
+    int only; /* -o: print each match on its own line, like GNU */
     int prefix; /* filename prefix, automatic with more than one file */
 } GrepOpt;
 
@@ -749,9 +776,49 @@ static int grep_stream(const char *path, FILE *f, const char *pat, const GrepOpt
         if (m != o->invert) {
             nhit++;
             if (!o->count && !o->quiet && !o->lflag) {
-                if (o->prefix) printf("%s:", path);
-                if (o->lineno) printf("%lld:", lineno);
-                puts(line);
+                if (o->only) {
+                    /* GNU -o, probed on the host: each non-empty match prints on its own
+                     * line with the usual prefix/-n decoration; empty matches print
+                     * nothing (the line above already counted — -o 'a*' on "bbb" is
+                     * rc 0 and -c gives 1 with no output); -w's selection already ran,
+                     * so only word-bounded matches land here */
+                    long from = 0;
+                    for (;;) {
+                        long ms = -1, me = -1;
+                        if (o->fixed) {
+                            const char *h = line + from;
+                            const char *at = o->icase ? strcasestr_fallback(h, pat) : strstr(h, pat);
+                            if (at) { ms = (long)(at - line); me = ms + (long)strlen(pat); }
+                            else break;
+                        } else {
+                            int r = wu_rx_search_ex(pat, line, from, o->icase, o->ere, &ms, &me);
+                            if (r <= 0) break;
+                        }
+                        if (o->word) {
+                            int bok = ms == 0 || !rx_word((unsigned char)line[ms - 1]);
+                            int aok = !rx_word((unsigned char)line[me]); /* line[me] is NUL at the end */
+                            if (!bok || !aok) {
+                                if (!line[ms]) break; /* nothing left on this line */
+                                from = ms + 1;
+                                continue;
+                            }
+                        }
+                        if (me == ms) { /* GNU skips empty matches in -o output */
+                            if (!line[ms]) break;
+                            from = ms + 1;
+                            continue;
+                        }
+                        if (o->prefix) printf("%s:", path);
+                        if (o->lineno) printf("%lld:", lineno);
+                        fwrite(line + ms, 1, (size_t)(me - ms), stdout);
+                        putchar('\n');
+                        from = me;
+                    }
+                } else {
+                    if (o->prefix) printf("%s:", path);
+                    if (o->lineno) printf("%lld:", lineno);
+                    puts(line);
+                }
             }
         }
     }
@@ -761,7 +828,7 @@ static int grep_stream(const char *path, FILE *f, const char *pat, const GrepOpt
 }
 
 int wu_grep(int argc, char **argv) {
-    GrepOpt o = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    GrepOpt o = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     int nopfx = 0;
     int i = 1;
     for (; i < argc; i++) {
@@ -776,6 +843,7 @@ int wu_grep(int argc, char **argv) {
                 case 'q': o.quiet = 1; break;
                 case 'l': o.lflag = 1; break;
                 case 'w': o.word = 1; break;
+                case 'o': o.only = 1; break;
                 case 'H': break; /* the filename prefix is already the default with files */
                 case 'h': nopfx = 1; break;
                 case 'E': o.ere = 1; break;
