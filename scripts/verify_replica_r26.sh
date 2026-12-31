@@ -16,9 +16,9 @@ CC="${CC:-cc}"
 echo "wutils replica: compiler = $CC"
 CFLAGS="-O1 -Wall -Wextra"
 $CC $CFLAGS -o "$WORK/wu_tests" \
-    "$WISH/wish_util.c" "$WISH/wish_utf.c" "$WU/wu_text.c" "$WU/wu_fs.c" "$WU/wu_wave2.c" "$WU/wu_wave3.c" "$WU/wu_wave4.c" "$WU/wu_tests.c" || exit 1
+    "$WISH/wish_util.c" "$WISH/wish_utf.c" "$WU/wu_text.c" "$WU/wu_fs.c" "$WU/wu_wave2.c" "$WU/wu_wave3.c" "$WU/wu_wave4.c" "$WU/wu_wave5.c" "$WU/wu_tests.c" || exit 1
 $CC $CFLAGS -o "$WORK/wutils" \
-    "$WISH/wish_util.c" "$WISH/wish_utf.c" "$WU/wu_main.c" "$WU/wu_text.c" "$WU/wu_fs.c" "$WU/wu_wave2.c" "$WU/wu_wave3.c" "$WU/wu_wave4.c" || exit 1
+    "$WISH/wish_util.c" "$WISH/wish_utf.c" "$WU/wu_main.c" "$WU/wu_text.c" "$WU/wu_fs.c" "$WU/wu_wave2.c" "$WU/wu_wave3.c" "$WU/wu_wave4.c" "$WU/wu_wave5.c" || exit 1
 $CC $CFLAGS -o "$WORK/wish" \
     "$WISH/wish_util.c" "$WISH/wish_utf.c" "$WISH/wish_lex.c" "$WISH/wish_parse.c" \
     "$WISH/wish_expand.c" "$WISH/wish_glob.c" "$WISH/wish_ctrl.c" "$WISH/wish_exec.c" "$WISH/wish_main.c" || exit 1
@@ -71,7 +71,9 @@ checkrc 1 ./wutils grep nomatch a/f1.txt
 checkrc 0 ./wutils grep -q alpha a/f1.txt
 check "alpha beta
 delta" ./wutils grep -E "^alpha|delta" a/f1.txt
-checkrc 2 ./wutils grep -E "(group)" a/f1.txt     # ( ) grouping is honestly not in wave 1
+checkrc 1 ./wutils grep -E "(group)" a/f1.txt     # r32: ( ) groups are real now; the file
+./wutils grep -E "(a|b)lpha" a/f1.txt > /dev/null # has no "group" line, so GNU gives 1;
+checkrc 0 ./wutils grep -E "(a|b)lpha" a/f1.txt   # a group with an alternation matches
 check "gamma line" ./wutils grep -F "amma" a/f1.txt
 checkrc 0 ./wutils grep -i GAMMA a/f1.txt
 check "no-newline!" sh -c './wutils echo -n no-newline!'

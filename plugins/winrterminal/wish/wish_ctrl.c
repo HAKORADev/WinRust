@@ -39,10 +39,188 @@ typedef struct FrameVar { char *name; char *value; struct FrameVar *next; } Fram
 typedef struct Frame { struct Frame *next; FrameVar *vars; } Frame;
 static Frame *g_frames = NULL;
 
+/* =========================================================== arrays === */
+/* Bash-flavoured arrays: a shell-side table, never in the child environment (bash keeps
+ * arrays out of env too). Dense storage with unset holes: a cleared element reads empty
+ * and is skipped by [@]/[*] and not counted by ${#arr[@]} (bash's sparse look without
+ * the arbitrary-index bookkeeping — an honest, documented subset). */
+
+typedef struct ArrayVar {
+    char *name;
+    Vec elems; /* char* slots, NULL = an unset hole */
+    struct ArrayVar *next;
+} ArrayVar;
+static ArrayVar *g_arrays = NULL;
+
+/* snapshotted tables for subshell isolation; nesting works because each snapshot takes
+ * the live list away and rollback puts it back */
+typedef struct ArraySnap { ArrayVar *list; struct ArraySnap *next; } ArraySnap;
+static ArraySnap *g_array_snaps = NULL;
+
+static void array_env_remove(const char *name) {
+    /* converting a scalar to an array (bash: only one of the two exists per name) */
+#ifdef _WIN32
+    SetEnvironmentVariableA(name, NULL);
+#else
+    unsetenv(name);
+#endif
+}
+
+static ArrayVar *array_find(const char *name) {
+    for (ArrayVar *a = g_arrays; a; a = a->next)
+        if (!strcmp(a->name, name)) return a;
+    return NULL;
+}
+
+static ArrayVar *array_get_or_create(const char *name) {
+    ArrayVar *a = array_find(name);
+    if (a) return a;
+    a = (ArrayVar *)calloc(1, sizeof(ArrayVar));
+    if (!a) { fputs("wish: out of memory\n", stderr); exit(2); }
+    a->name = wish_strdup(name);
+    vec_init(&a->elems);
+    a->next = g_arrays;
+    g_arrays = a;
+    array_env_remove(name); /* the scalar copy must not leak to children any more */
+    return a;
+}
+
+/* parses "base[N]" (digits only) from s; 0 ok with the base and index out, -1 when the
+ * form is not an array reference at all, -2 when it looks like one but is malformed */
+static int array_parse_ref(const char *s, char *base, size_t basen, long *idx) {
+    const char *lb = strchr(s, '[');
+    if (!lb) return -1;
+    size_t nl = (size_t)(lb - s);
+    if (nl == 0 || nl >= basen) return -2;
+    memcpy(base, s, nl); base[nl] = 0;
+    if (!wish_is_name(base)) return -2;
+    if (lb[1] == ']') return -2; /* empty subscript */
+    char *end = NULL;
+    long v = strtol(lb + 1, &end, 10);
+    if (!end || *end != ']' || end[1]) return -2;
+    if (v < 0) return -2; /* negative subscripts are not in the honest subset */
+    *idx = v;
+    return 0;
+}
+
+/* the read hook shell_getenv uses: a bare array name reads element 0, a NAME[N] form
+ * reads that element; NULL when the name is not an array reference that resolves */
+static const char *array_lookup(const char *name) {
+    char base[128];
+    long idx = 0;
+    int r = array_parse_ref(name, base, sizeof base, &idx);
+    if (r == 0) return wish_array_get_elem(base, idx);
+    if (r == -1) { /* plain name: element 0 of an array, if it is one */
+        ArrayVar *a = array_find(name);
+        if (!a) return NULL;
+        for (size_t i = 0; i < a->elems.n; i++)
+            if (a->elems.v[i]) return a->elems.v[i];
+        return NULL;
+    }
+    return NULL; /* malformed: not an array concern */
+}
+
+int wish_array_exists(const char *name) {
+    return array_find(name) != NULL;
+}
+
+int wish_array_count(const char *name) {
+    ArrayVar *a = array_find(name);
+    if (!a) return -1;
+    int n = 0;
+    for (size_t i = 0; i < a->elems.n; i++)
+        if (a->elems.v[i]) n++;
+    return n;
+}
+
+int wish_array_len(const char *name) {
+    ArrayVar *a = array_find(name);
+    if (!a) return -1;
+    return (int)a->elems.n;
+}
+
+void wish_array_replace(const char *name, char *const *elems, int n) {
+    ArrayVar *a = array_get_or_create(name);
+    vec_free(&a->elems); /* frees the old strings and the container */
+    vec_init(&a->elems);
+    for (int i = 0; i < n; i++)
+        vec_push(&a->elems, elems ? wish_strdup(elems[i]) : NULL);
+}
+
+void wish_array_append(const char *name, char *const *elems, int n) {
+    ArrayVar *a = array_get_or_create(name);
+    for (int i = 0; i < n; i++)
+        vec_push(&a->elems, elems ? wish_strdup(elems[i]) : NULL);
+}
+
+void wish_array_set_elem(const char *name, long idx, const char *value) {
+    if (idx < 0) return;
+    ArrayVar *a = array_get_or_create(name);
+    while ((long)a->elems.n <= idx) vec_push(&a->elems, NULL); /* unset holes */
+    free(a->elems.v[idx]);
+    a->elems.v[idx] = wish_strdup(value ? value : "");
+}
+
+const char *wish_array_get_elem(const char *name, long idx) {
+    if (idx < 0) return NULL;
+    ArrayVar *a = array_find(name);
+    if (!a || (size_t)idx >= a->elems.n) return NULL;
+    return a->elems.v[idx];
+}
+
+void wish_array_unset(const char *name) {
+    for (ArrayVar **pv = &g_arrays; *pv; pv = &(*pv)->next) {
+        if (!strcmp((*pv)->name, name)) {
+            ArrayVar *a = *pv;
+            *pv = a->next;
+            vec_free(&a->elems); /* frees the element strings and the container */
+            free(a->name);
+            free(a);
+            return;
+        }
+    }
+}
+
+void wish_array_clear_elem(const char *name, long idx) {
+    if (idx < 0) return;
+    ArrayVar *a = array_find(name);
+    if (!a || (size_t)idx >= a->elems.n) return;
+    free(a->elems.v[idx]);
+    a->elems.v[idx] = NULL;
+}
+
+void wish_array_snapshot(void) {
+    ArraySnap *s = (ArraySnap *)calloc(1, sizeof(ArraySnap));
+    if (!s) { fputs("wish: out of memory\n", stderr); exit(2); }
+    s->list = g_arrays;
+    s->next = g_array_snaps;
+    g_array_snaps = s;
+    g_arrays = NULL; /* the subshell starts from a fresh table */
+}
+
+void wish_array_rollback(void) {
+    ArraySnap *s = g_array_snaps;
+    if (!s) return;
+    g_array_snaps = s->next;
+    while (g_arrays) { /* free everything the subshell built */
+        ArrayVar *a = g_arrays;
+        g_arrays = a->next;
+        vec_free(&a->elems);
+        free(a->name);
+        free(a);
+    }
+    g_arrays = s->list;
+    free(s);
+}
+
 const char *shell_getenv(const char *name) {
     for (Frame *fr = g_frames; fr; fr = fr->next)
         for (FrameVar *v = fr->vars; v; v = v->next)
             if (!strcmp(v->name, name)) return v->value;
+    /* arrays shadow the environment: a bare array name reads its element 0 (bash's
+     * ${arr} == ${arr[0]}), a NAME[N] form reads that element */
+    const char *av = array_lookup(name);
+    if (av) return av;
     return getenv(name);
 }
 
@@ -864,6 +1042,9 @@ static const char *find_compound_start(const char *s) {
             if (cmdpos && nd == 0) {
                 for (int i = 0; kws[i]; i++)
                     if (wl == strlen(kws[i]) && !strncmp(w, kws[i], wl)) return w;
+                /* a name() { function definition is a compound opener too, so one after
+                 * other commands on the line still defines (bash's rule) */
+                if (looks_like_function_def(w)) return w;
             }
             cmdpos = 0;
             continue;
@@ -974,7 +1155,9 @@ static int exec_chunk(const char *cmd, Vec *pre) {
         int rc = wish_arith_ll(expr, &val);
         free(expr);
         if (rc) return 1;
-        return val != 0 ? 0 : 1;
+        /* q lands on the first ) of the closing pair; the tail starts past BOTH, and the
+         * rest of the line still runs (bash's rule) */
+        return run_tail(q + 2, val != 0 ? 0 : 1);
     } else if (p[0] == '(') {
         const char *q = find_group_end(p, '(', ')');
         if (!q) { fputs("wish: ( without )\n", stderr); return 2; }
@@ -1071,6 +1254,7 @@ static int ap_err;
 static void ap_skip(void) { while (*ap == ' ' || *ap == '\t' || *ap == '\n') ap++; }
 
 static long long ap_primary(void);
+static long long ap_bin(int level);
 
 /* reads a bare variable name or $name; positional parameters ($1..) count too */
 static long long ap_variable(void) {
@@ -1083,6 +1267,18 @@ static long long ap_variable(void) {
     if (alldigit) {
         long idx = strtol(n, NULL, 10);
         if (g_ctx.args && idx >= 0 && idx < (long)g_ctx.nargs && g_ctx.args[idx]) v = strtoll(g_ctx.args[idx], NULL, 0);
+    } else if (*ap == '[') {
+        /* arr[N] inside arithmetic: the subscript is arithmetic itself (bash's rule) */
+        ap++; /* past [ */
+        long long idx = ap_bin(0);
+        if (!ap_err && *ap == ']') {
+            ap++;
+            const char *e = wish_array_get_elem(n, idx);
+            if (e && *e) v = strtoll(e, NULL, 0);
+        } else if (!ap_err) {
+            fputs("wish: ] missing in array subscript\n", stderr);
+            ap_err = 1;
+        }
     } else {
         const char *val = shell_getenv(n);
         if (val && *val) v = strtoll(val, NULL, 0); /* 0 base: 0x hex and 0 octal like bash */
@@ -1232,6 +1428,33 @@ int wish_arith_ll(const char *expr, long long *out) {
     if (isalpha((unsigned char)*q) || *q == '_') {
         while (isalnum((unsigned char)*q) || *q == '_') q++;
         const char *name_end = q; /* the name ends before any blanks */
+        /* an array element target: NAME[SUB] rides the same assignment forms; the
+         * subscript (itself arithmetic) stays in the ref string for shell_setenv */
+        char ref[192];
+        int has_ref = 0;
+        if (*q == '[') {
+            const char *lb = q;
+            int bd = 0;
+            const char *r = q;
+            for (; *r; r++) {
+                if (*r == '[') bd++;
+                else if (*r == ']') { bd--; if (!bd) break; }
+            }
+            if (*r == ']' && (size_t)(r + 1 - lb) < sizeof ref) {
+                const char *nstart = ap;
+                if (*nstart == '$') nstart++;
+                size_t nl2 = (size_t)(name_end - nstart);
+                size_t rl = (size_t)(r + 1 - lb);
+                if (nl2 + rl < sizeof ref) {
+                    memcpy(ref, nstart, nl2);
+                    memcpy(ref + nl2, lb, rl);
+                    ref[nl2 + rl] = 0;
+                    has_ref = 1;
+                    q = r + 1;
+                }
+            }
+        }
+        const char *target = has_ref ? ref : NULL; /* NULL: the plain name below */
         while (*q == ' ' || *q == '\t') q++; /* bash tolerates blanks around the operator */
         if (*q == '=' && q[1] != '=') {
             Buf name; buf_init(&name);
@@ -1245,7 +1468,8 @@ int wish_arith_ll(const char *expr, long long *out) {
             if (!ap_err && !*ap) {
                 char n[32];
                 snprintf(n, sizeof n, "%lld", v);
-                shell_setenv(nm, n);
+                if (target) shell_setenv(target, n);
+                else shell_setenv(nm, n);
                 free(nm);
                 *out = v;
                 return 0;
@@ -1267,7 +1491,7 @@ int wish_arith_ll(const char *expr, long long *out) {
             ap_skip();
             if (ap_err || *ap) { free(nm); if (!ap_err) fputs("wish: junk after arithmetic assignment\n", stderr); return 1; }
             long long old = 0;
-            const char *ov = shell_getenv(nm);
+            const char *ov = target ? shell_getenv(target) : shell_getenv(nm);
             if (ov && *ov) old = strtoll(ov, NULL, 0);
             long long v = 0;
             if (op == '+') v = old + rhs;
@@ -1276,7 +1500,8 @@ int wish_arith_ll(const char *expr, long long *out) {
             else if (op == '%') { if (!rhs) { fputs("wish: division by zero in arithmetic\n", stderr); free(nm); return 1; } v = old % rhs; }
             char n[32];
             snprintf(n, sizeof n, "%lld", v);
-            shell_setenv(nm, n);
+            if (target) shell_setenv(target, n);
+            else shell_setenv(nm, n);
             free(nm);
             *out = v;
             return 0;
@@ -1814,6 +2039,21 @@ int bi_local(char **argv) {
     }
     int bad = 0;
     for (int i = 1; argv[i]; i++) {
+        /* only plain NAME / NAME=value locals: an array compound form is not a local
+         * (bash would need declare -a; honest rejection keeps junk out of the frame) */
+        const char *eq = strchr(argv[i], '=');
+        size_t nl = eq ? (size_t)(eq - argv[i]) : strlen(argv[i]);
+        int ok = nl > 0 && nl < 128;
+        if (ok) {
+            char nm[128];
+            memcpy(nm, argv[i], nl); nm[nl] = 0;
+            ok = wish_is_name(nm);
+        }
+        if (!ok) {
+            fprintf(stderr, "wish: local: %s: not a valid variable name\n", argv[i]);
+            bad = 1;
+            continue;
+        }
         if (frame_local(argv[i])) bad = 1;
     }
     return bad ? 1 : 0;

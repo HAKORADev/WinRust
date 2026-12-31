@@ -14,6 +14,8 @@ static const char *const WU_APPLETS[] = {
     "tr", "true", "uniq", "wc", "which", "yes",
     /* wave 4 (round 30), appended so the established ids stay stable */
     "readlink", "realpath", "tac", "xargs",
+    /* wave 5 (round 32), appended so the established ids stay stable */
+    "printf",
 };
 #define WU_APPLET_N ((int)(sizeof WU_APPLETS / sizeof WU_APPLETS[0]))
 

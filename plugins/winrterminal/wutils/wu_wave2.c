@@ -971,6 +971,7 @@ typedef struct SedCmd {
     char *repl;  /* SC_S */
     int sglobal; /* SC_S: g */
     int sicase;  /* SC_S: i */
+    int ere;     /* the -E/-r flavor, invocation-wide (round 32: groups) */
     int active;  /* range state while running */
     int negate;  /* the address carries ! — the predicate result flips, the range still tracks */
 } SedCmd;
@@ -1027,7 +1028,7 @@ static int sed_parse_addr(const char **pp, SedAddr *addr) {
     return 0;
 }
 
-static int sed_parse_script(const char *script, SedCmd **out, int *ncmds) {
+static int sed_parse_script(const char *script, SedCmd **out, int *ncmds, int ere) {
     int cap = 16, n = 0;
     SedCmd *cmds = (SedCmd *)calloc((size_t)cap, sizeof(SedCmd));
     if (!cmds) wu_die();
@@ -1082,15 +1083,16 @@ static int sed_parse_script(const char *script, SedCmd **out, int *ncmds) {
     /* every regex is validated once, up front — never silently mis-matched */
     for (int k = 0; k < n; k++) {
         SedCmd *c = &cmds[k];
-        if (c->addr.kind == SA_RE && wu_rx_match_ex(c->addr.re, "", 0, 0) < 0) {
+        c->ere = ere;
+        if (c->addr.kind == SA_RE && wu_rx_match_ex(c->addr.re, "", 0, ere) < 0) {
             fputs("sed: bad pattern in address\n", stderr);
             return -1;
         }
-        if (c->addr.has2 && c->addr.kind2 == SA_RE && wu_rx_match_ex(c->addr.re2, "", 0, 0) < 0) {
+        if (c->addr.has2 && c->addr.kind2 == SA_RE && wu_rx_match_ex(c->addr.re2, "", 0, ere) < 0) {
             fputs("sed: bad pattern in address\n", stderr);
             return -1;
         }
-        if (c->op == SC_S && wu_rx_match_ex(c->re, "", c->sicase, 0) < 0) {
+        if (c->op == SC_S && wu_rx_match_ex(c->re, "", c->sicase, ere) < 0) {
             fputs("sed: bad pattern in s command\n", stderr);
             return -1;
         }
@@ -1117,20 +1119,20 @@ static int sed_addr_on(SedCmd *c, long idx, long total, const char *line) {
         switch (a->kind) {
             case SA_LINE: return idx + 1 == a->line;
             case SA_LAST: return idx + 1 == total;
-            default: return wu_rx_match_ex(a->re, line, 0, 0) == 1;
+            default: return wu_rx_match_ex(a->re, line, 0, c->ere) == 1;
         }
     }
     int start_hit;
     switch (a->kind) {
         case SA_LINE: start_hit = idx + 1 == a->line; break;
         case SA_LAST: start_hit = idx + 1 == total; break;
-        default: start_hit = wu_rx_match_ex(a->re, line, 0, 0) == 1; break;
+        default: start_hit = wu_rx_match_ex(a->re, line, 0, c->ere) == 1; break;
     }
     int end_hit;
     switch (a->kind2) {
         case SA_LINE: end_hit = idx + 1 == a->line2; break;
         case SA_LAST: end_hit = idx + 1 == total; break;
-        default: end_hit = wu_rx_match_ex(a->re2, line, 0, 0) == 1; break;
+        default: end_hit = wu_rx_match_ex(a->re2, line, 0, c->ere) == 1; break;
     }
     if (!c->active) {
         if (!start_hit) return 0;
@@ -1143,13 +1145,13 @@ static int sed_addr_on(SedCmd *c, long idx, long total, const char *line) {
 }
 
 /* one s command over the whole line; returns the substitution count or -1 */
-static long sed_subst(const char *re, const char *repl, char **line, int icase, int gflag) {
+static long sed_subst(const char *re, const char *repl, char **line, int icase, int gflag, int ere) {
     const char *s = *line;
     StrBuf b = {NULL, 0, 0};
     long from = 0, count = 0;
     for (;;) {
         long ms, me;
-        int r = wu_rx_search_ex(re, s, from, icase, 0, &ms, &me);
+        int r = wu_rx_search_ex(re, s, from, icase, ere, &ms, &me);
         if (r < 0) { free(b.s); return -1; }
         if (r == 0) break;
         sb_putn(&b, s + from, (size_t)(ms - from));
@@ -1196,7 +1198,7 @@ static void sed_process(LineBuf *b, SedCmd *cmds, int ncmds, FILE *out, int quie
             if (!hit) continue;
             switch (c->op) {
                 case SC_S:
-                    if (sed_subst(c->re, c->repl, &line, c->sicase, c->sglobal) < 0) {
+                    if (sed_subst(c->re, c->repl, &line, c->sicase, c->sglobal, c->ere) < 0) {
                         fputs("sed: bad pattern\n", stderr); /* validated upfront; a guard */
                         *rc = 1;
                         deleted = 1;
@@ -1246,7 +1248,7 @@ static char *sed_temp_name(const char *path) {
  * (GNU says can't read it), the backup keeps the ORIGINAL bytes, and the permissions of
  * the original follow the rewrite (POSIX mode bits; Windows has none to carry here). */
 static int sed_inplace(const char *const *paths, int npaths, SedCmd *cmds, int ncmds,
-                       int quiet, const char *suffix) {
+                       int quiet, const char *suffix) { /* the -E flavor rides in the cmds */
     int rc = 0;
     for (int p = 0; p < npaths; p++) {
         const char *path = paths[p];
@@ -1288,7 +1290,7 @@ static int sed_inplace(const char *const *paths, int npaths, SedCmd *cmds, int n
             continue;
         }
         int prc = 0;
-        sed_process(&b, cmds, ncmds, out, quiet, final_nl, &prc);
+        sed_process(&b, cmds, ncmds, out, quiet, final_nl, &prc);  /* ere rides in the cmds */
         if (fclose(out) != 0) prc = 2;
         if (prc) { /* a processing failure must not leave a half result */
             wu_unlink_one(tmp);
@@ -1328,7 +1330,7 @@ static int sed_inplace(const char *const *paths, int npaths, SedCmd *cmds, int n
 }
 
 int wu_sed(int argc, char **argv) {
-    int quiet = 0, inplace = 0, i = 1;
+    int quiet = 0, inplace = 0, ere = 0, i = 1;
     char *suffix = NULL; /* -i's attached suffix; NULL until the first -i, GNU's last wins */
     StrBuf script = {NULL, 0, 0};
     int have_script = 0;
@@ -1336,6 +1338,7 @@ int wu_sed(int argc, char **argv) {
         const char *a = argv[i];
         if (a[0] != '-' || !a[1]) break;
         if (strcmp(a, "-n") == 0) { quiet = 1; continue; }
+        if (strcmp(a, "-E") == 0 || strcmp(a, "-r") == 0) { ere = 1; continue; }
         if (a[1] == 'i') { /* -i or -i.suffix, attached only; a later -i replaces the suffix */
             inplace = 1;
             free(suffix);
@@ -1360,7 +1363,7 @@ int wu_sed(int argc, char **argv) {
     }
     SedCmd *cmds = NULL;
     int ncmds = 0;
-    if (sed_parse_script(script.s, &cmds, &ncmds)) {
+    if (sed_parse_script(script.s, &cmds, &ncmds, ere)) {
         free(script.s);
         free(suffix);
         return 2;

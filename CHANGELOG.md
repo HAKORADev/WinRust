@@ -10,6 +10,47 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### wutils round 32 — wish arrays, the printf applet, and ( ) groups in -E
+
+- **wish arrays** (patch 2, round 32): the biggest missing bash chunk is in. `arr=(a b c)`
+  creates/replaces (elements expand and field-split per word, quoted stay whole),
+  `arr+=(x y)` appends elements, `arr+=x` appends to element 0 (a scalar `x+=cd` appends
+  too, both bash rules), `arr[i]=v` sets one element, `arr=()` makes an empty one, `unset
+  arr` drops it and `unset arr[i]` clears one slot. Reads: `${arr[i]}`, `${arr[@]}`,
+  `${arr[*]}`, `${#arr[@]}`, `${#arr[i]}` and bare `$arr` (element 0). Subscripts are
+  arithmetic everywhere — `${arr[i+1]}`, `${arr[$i]}`, `(( arr[0] += 2 ))` and
+  `$(( arr[0] + arr[1] ))` all work. Storage is a shell-side table (never in the child
+  environment, like bash), dense with unset holes; subshells snapshot/rollback it, so
+  `(arr=(z))` and `$(arr=(z); ...)` cannot leak. The r32 battery diffs every expression
+  LIVE against real bash on the host.
+- **the printf applet** (wu_wave5.c, 41 applets now): the /usr/bin/printf shape — the
+  format repeats over the arguments, missing arguments are empty/0 (rc stays 0), escapes
+  `\n \t \0NNN \xHH` and `\c` stop, `%b` re-escapes its argument, `%q` shell-quotes
+  (GNU's bare/double/single algorithm), and the `%d %i %u %o %x %X %f %e %g %s %c`
+  conversions take the `- + 0 space #` flags, width, precision and `*`. A non-numeric
+  argument warns and yields 0 with exit 1; an invalid conversion warns and stops. Every
+  expectation in the battery is GNU's own output, computed live.
+- **( ) groups in the -E regex engine**: grep and sed (which also gained `-E`/`-r`) now
+  compile groups with nesting, `|` inside groups and `{m,n}` on a group. The matcher was
+  rewritten as a position-set fold (every node maps a set of reachable offsets; groups
+  recurse over their alternation branches), which keeps GNU's leftmost-longest exact and
+  makes `(a|ab)x` on "abx" print "abx". An unmatched `)` stays a literal (GNU's rule); an
+  unmatched `(` errors. BRE parens stay literals.
+- **two pre-existing shell gaps the new bash-live battery exposed, fixed**: `(( x += 2 ));
+  echo more` swallowed the rest of the line (the `((` executor returned without running
+  the tail), and `x=5; f(){ ...; }` failed because a function definition was only
+  recognised at the start of a chunk — `name() {` is now a compound opener anywhere a
+  command can start.
+- **two latent correctness bugs fixed along the way**: scan_group/scan_word_to_brace
+  dropped the closer when reconstructing a nested `$(...)`/`${...}` inside a command
+  substitution (so `echo "$(echo ${x})"` failed with "unexpected end of input" since the
+  r29 API landed), and `local name=value` rejected the value part as a bad name.
+- Gates: wutils unit harness 285 checks (a full group-pin block), the new
+  `verify_replica_r32.sh` with 106 checks (arrays vs live bash, groups vs live GNU
+  grep/sed, printf vs live /usr/bin/printf), r25-r31 all green (their build lines gained
+  wu_wave5.c), ASan/LSan clean over the success and error flows, zh-TW 0 errors, clippy
+  `-D warnings` green on plugin-launcher and winrterminal.
+
 ### wutils round 31 — grep -o, sed -i, sort -t, and the ln junction fallback
 
 - **grep -o** (patch 2, round 31): prints each match on its own line with the usual

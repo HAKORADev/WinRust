@@ -8,7 +8,9 @@
  * v2 scope: lex / parse / exec, pipes, redirections (incl. heredocs), environment variables,
  * globs, field splitting of unquoted expansions, compound commands (if/for/while/until/case,
  * functions, { }), command substitution $() and backticks, arithmetic $(( )) and (( )), [[ ]],
- * test/[ , the builtins listed in help. Deliberately not here: arrays, trap, getopts, aliases,
+ * test/[ , the builtins listed in help, and bash-flavoured arrays (round 32: arr=(a b c),
+ * arr[i]=v, arr+=(x y), ${arr[i]} ${arr[@]} ${#arr[@]}, unset arr — dense with unset holes;
+ * subscripts are plain numbers). Deliberately not here: trap, getopts, aliases,
  * job tables, ${var/pat/rep}, [[ =~ ]], process substitution, set -x/-u. */
 #ifndef WISH_H
 #define WISH_H
@@ -119,8 +121,27 @@ void ctx_shift(int n);
 
 /* variable reads that honour `local` frames before the process environment */
 const char *shell_getenv(const char *name);
-/* writes a variable (exports it — wish keeps one flat exported variable space) */
+/* writes a variable (exports it — wish keeps one flat exported variable space). An
+ * existing array name writes its element 0; a NAME[N] form writes that element. */
 void shell_setenv(const char *name, const char *value);
+
+/* --------------------------------------------------------------- arrays --- */
+/* Bash-flavoured arrays live in a shell-side table, never in the child environment
+ * (bash keeps them out of env too). Dense storage with unset holes: a cleared element
+ * reads as empty and is skipped by [@]/[*] and not counted by ${#arr[@]}. */
+int wish_array_exists(const char *name);
+int wish_array_count(const char *name);      /* set elements; -1 when not an array */
+int wish_array_len(const char *name);        /* slots including unset holes; -1 when not an array */
+void wish_array_replace(const char *name, char *const *elems, int n); /* copies; n==0 keeps an empty array */
+void wish_array_append(const char *name, char *const *elems, int n);
+void wish_array_set_elem(const char *name, long idx, const char *value); /* grows with unset holes */
+const char *wish_array_get_elem(const char *name, long idx); /* NULL when unset or out of range */
+void wish_array_unset(const char *name);
+void wish_array_clear_elem(const char *name, long idx);
+/* subshell isolation: snapshot() takes the current table out of the way, rollback()
+ * frees what the subshell built and puts the snapped table back. Nestable. */
+void wish_array_snapshot(void);
+void wish_array_rollback(void);
 
 /* ---------------------------------------------------------------------- glob --- */
 /* Pure pattern matcher: * ? [abc] [!abc] [a-z]. No ** , no brace expansion. */

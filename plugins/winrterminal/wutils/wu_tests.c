@@ -47,7 +47,7 @@ static void test_applets(void) {
     CHECK(wu_applet_id_of_arg0("D:\\bin\\TAIL.exe") == 27);
     CHECK(wu_applet_id_of_arg0("D:\\bin\\UNIQ.exe") == 32);
     CHECK(wu_applet_id_of_arg0("some-random-tool") == -1);
-    CHECK(WU_APPLET_N == 40); /* wave 4: readlink realpath tac xargs */
+    CHECK(WU_APPLET_N == 41); /* wave 4: readlink realpath tac xargs; wave 5: printf */
 }
 
 /* ------------------------------------------------------- the regex subset --- */
@@ -125,10 +125,10 @@ static void test_regex(void) {
     CHECK(wu_rx_match_ex("^cat|dog$", "catx", 0, 1) == 1); /* ^cat matches from the start */
     CHECK(wu_rx_match_ex("a[|]b", "a|b", 0, 1) == 1); /* | inside a class never splits */
 
-    /* grouping is not in the subset: ( and ) are honest bad patterns under -E,
-     * literal characters without it */
-    CHECK(wu_rx_match_ex("a(b)c", "a(b)c", 0, 0) == 1);
-    CHECK(wu_rx_match_ex("(a|b)+", "abab", 0, 1) == -1);
+    /* groups (round 32): ( ) build a sub-expression, postfix ops apply to it, and an
+     * unmatched ) stays a literal (GNU grep's rule) while ( is literal without -E */
+    CHECK(wu_rx_match_ex("a(b)c", "a(b)c", 0, 0) == 1); /* BRE: parens are literals */
+    CHECK(wu_rx_match_ex("(a|b)+", "abab", 0, 1) == 1); /* the r32 group engine */
     CHECK(wu_rx_match_ex("second|third", "xxsecondyy", 0, 1) == 1);
 
     /* + and ? are BRE literals without -E */
@@ -406,6 +406,55 @@ static void test_rx_longest(void) {
     CHECK(wu_rx_match_ex("cat|cats", "cats", 0, 1) == 1);
 }
 
+/* round 32: ( ) groups in the -E engine, pinned against GNU's own outputs */
+static void test_rx_groups(void) {
+    long ms, me;
+    /* the basics (GNU -Eo probes) */
+    CHECK(wu_rx_search_ex("(a|b)c", "zac", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 1 && me == 3);
+    CHECK(wu_rx_search_ex("(ab)+", "xabababy", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 1 && me == 7); /* three repetitions, the longest way */
+    CHECK(wu_rx_search_ex("(abc)*", "xxabcabcyy", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 0); /* leftmost: * matches empty at 0 */
+    CHECK(wu_rx_search_ex("(abc)+", "xxabcabcyy", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 2 && me == 8);
+    /* the group's own alternation takes the longest branch (GNU -Eo '(a|ab)x' on
+     * "abx" prints "abx") */
+    CHECK(wu_rx_search_ex("(a|ab)x", "abx", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 3);
+    /* nested groups */
+    CHECK(wu_rx_search_ex("((a)a)b", "zaab", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 1 && me == 4);
+    /* {m,n} applies to a group; the longest full repetition wins */
+    CHECK(wu_rx_search_ex("(ab){2,3}", "ababab", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 6);
+    CHECK(wu_rx_search_ex("(ab){2}", "ababab", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 4);
+    /* an empty group and an empty branch match empty (GNU allows both) */
+    CHECK(wu_rx_search_ex("()", "x", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 0);
+    CHECK(wu_rx_search_ex("(a|)", "a", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 1);
+    /* a ? group participates in leftmost-longest */
+    CHECK(wu_rx_search_ex("colou?r", "color", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 5);
+    CHECK(wu_rx_search_ex("(colou?)r", "colour", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 6);
+    /* the pipe inside ( is not a top-level split (GNU -Eo 'x(a|b)y' on "xay") */
+    CHECK(wu_rx_search_ex("x(a|b)y", "xay", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 0 && me == 3);
+    /* an unmatched ) is a literal (GNU's rule); an unmatched ( is an error */
+    CHECK(wu_rx_match_ex("a)", "a)", 0, 1) == 1);
+    CHECK(wu_rx_match_ex("a)", "aX", 0, 1) == 0);
+    CHECK(wu_rx_match_ex("(ab", "ab", 0, 1) == -1);
+    /* groups do not change BRE: ( stays a literal there */
+    CHECK(wu_rx_match("(a|b)c", "(a|b)c") == 1);
+    CHECK(wu_rx_match("(a|b)c", "ac") == 0);
+    /* sed's engine is the same one: a group in an s command */
+    CHECK(wu_rx_search_ex("(ab)+c", "zababc", 0, 0, 1, &ms, &me) == 1);
+    CHECK(ms == 1 && me == 6);
+}
+
 static void test_sort_keys(void) {
     /* default (no -t): blank-separated fields, key runs to the end */
     CHECK(!strcmp(wu_sort_key_ex("a b c", 2, 0, 0), "b c"));
@@ -440,6 +489,7 @@ int main(void) {
     test_xargs_split();
     test_utf8_chars();
     test_rx_longest();
+    test_rx_groups();
     test_sort_keys();
     printf("wutils tests: %d checks, %d failures\n", total, fails);
     return fails ? 1 : 0;

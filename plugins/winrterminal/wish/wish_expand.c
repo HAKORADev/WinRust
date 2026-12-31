@@ -44,6 +44,34 @@ static void env_slot_add(char *entry) {
 }
 
 void shell_setenv(const char *name, const char *value) {
+    /* array forms never touch the environment (bash keeps arrays out of env too):
+     * a NAME[N] reference writes that element (creating the array when needed), a bare
+     * name that already IS an array writes its element 0 */
+    if (strchr(name, '[')) {
+        /* NAME[N]=value: the subscript is arithmetic (digits, $i, i+1, a bare name —
+         * bash evaluates assignment subscripts too, an unset name counting 0) */
+        const char *lb = strchr(name, '[');
+        const char *rb = strchr(lb, ']');
+        size_t nl = (size_t)(lb - name);
+        char base[128];
+        if (rb && !rb[1] && nl > 0 && nl < sizeof base) {
+            memcpy(base, name, nl); base[nl] = 0;
+            size_t sl = (size_t)(rb - lb - 1);
+            if (wish_is_name(base) && sl > 0 && sl < 32) {
+                char sub[32];
+                memcpy(sub, lb + 1, sl); sub[sl] = 0;
+                long v = -1;
+                if (sub[0] >= '0' && sub[0] <= '9') v = strtol(sub, NULL, 10);
+                else {
+                    char *a = wish_arith(sub);
+                    if (a) { v = strtol(a, NULL, 10); free(a); }
+                }
+                if (v >= 0) wish_array_set_elem(base, v, value);
+            }
+        }
+        return;
+    }
+    if (wish_array_exists(name)) { wish_array_set_elem(name, 0, value); return; }
 #ifdef _WIN32
     _putenv_s(name, value);
 #else
@@ -106,21 +134,71 @@ static void fe_split(Fielder *f, const char *s) {
     }
 }
 
+/* each value becomes its own field, verbatim (the "$@" rule — used for "$@" and
+ * "${arr[@]}" alike). The last element stays in cur so trailing word text glues onto
+ * it — bash's "${a[@]} ${a[*]}" on one element is ONE field, not two. */
+static void fe_each(Fielder *f, char *const *vals, size_t n) {
+    f->saw_at = 1;
+    int started = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!vals[i]) continue;
+        if (started) {
+            vec_push(f->out, buf_take(&f->cur));
+            buf_init(&f->cur);
+        }
+        fe_append(f, vals[i]);
+        started = 1;
+    }
+}
+
 /* "$@": each argument becomes its own field, verbatim */
 static void fe_at(Fielder *f) {
-    f->saw_at = 1;
-    for (int i = 1; g_ctx.args && i < g_ctx.nargs; i++) {
-        fe_append(f, g_ctx.args[i]);
-        if (f->cur.len || f->open) vec_push(f->out, buf_take(&f->cur));
-        buf_init(&f->cur);
-        f->open = 0;
-    }
+    int n = g_ctx.args ? g_ctx.nargs - 1 : 0;
+    if (n < 0) n = 0;
+    fe_each(f, g_ctx.args ? g_ctx.args + 1 : NULL, (size_t)n);
 }
 
 /* end of word: a quoted-but-empty word stays one empty argument ("$@"-less) */
 static void fe_finish(Fielder *f, int quoted) {
     if (f->open && (f->cur.len || (quoted && !f->saw_at))) vec_push(f->out, buf_take(&f->cur));
     buf_free(&f->cur);
+}
+
+/* the walker's flush: pending run text lands in the fielder (splitting per quoting) */
+static void walk_flush(Fielder *f, Buf *run, int from_dquote) {
+    if (run->len) { if (from_dquote) fe_append(f, run->s); else fe_split(f, run->s); }
+    else if (from_dquote) f->open = 1; /* "$x" with x unset: one empty argument */
+    buf_free(run);
+    buf_init(run);
+}
+
+/* the set values of an array reference: the non-NULL elements (borrowed pointers, valid
+ * until the array changes), or the one scalar value when the name is not an array —
+ * bash reads a scalar through [@]/[*]/[N] as its single value */
+static int array_view(const char *name, char ***out) {
+    int len = wish_array_len(name);
+    if (len < 0) { /* not an array: the scalar value, if any */
+        const char *v = shell_getenv(name);
+        if (v && *v) {
+            char **v2 = (char **)malloc(sizeof(char *));
+            if (!v2) { fputs("wish: out of memory\n", stderr); exit(2); }
+            v2[0] = (char *)v;
+            *out = v2;
+            return 1;
+        }
+        *out = NULL;
+        return 0;
+    }
+    if (len == 0) { *out = NULL; return 0; }
+    char **v = (char **)malloc((size_t)len * sizeof(char *));
+    if (!v) { fputs("wish: out of memory\n", stderr); exit(2); }
+    int n = 0;
+    for (long i = 0; i < len; i++) {
+        const char *e = wish_array_get_elem(name, i);
+        if (e) v[n++] = (char *)e;
+    }
+    *out = v;
+    return n;
 }
 
 /* ------------------------------------------------------- group scanning --- */
@@ -154,6 +232,7 @@ static char *scan_group(const char **pp, char opener) {
             char *inner = scan_group(&p, opener2);
             if (!inner) { buf_free(&out); return NULL; }
             buf_puts(&out, inner);
+            buf_putc(&out, opener2 == '(' ? ')' : '}'); /* keep the group well-formed */
             free(inner);
             continue;
         }
@@ -200,6 +279,7 @@ static char *scan_word_to_brace(const char **pp) {
             char *inner = scan_group(&p, opener2);
             if (!inner) { buf_free(&out); return NULL; }
             buf_puts(&out, inner);
+            buf_putc(&out, opener2 == '(' ? ')' : '}'); /* keep the group well-formed */
             free(inner);
             continue;
         }
@@ -273,8 +353,39 @@ static char *special_value(const char *nm) {
     return buf_take(&b);
 }
 
-/* ${NAME...} — pp points AT '{'; the substitution lands in *out; pp lands past '}' */
-static void expand_brace(Buf *out, const char **pp) {
+/* reads an array subscript inside ${...}: pp points AT '['; the raw text to ']' is
+ * expanded (@ and * stay special, anything else goes through arithmetic like bash);
+ * NULL return means the scan failed. *pp lands past ']'. */
+static char *scan_subscript(const char **pp) {
+    const char *p = *pp + 1; /* past [ */
+    Buf raw; buf_init(&raw);
+    while (*p && *p != ']') {
+        if (*p == '\\' && p[1]) { buf_putc(&raw, *p); buf_putc(&raw, p[1]); p += 2; continue; }
+        if (*p == '$' && (p[1] == '(' || p[1] == '{')) {
+            /* nested expansions ride the usual group scanner; scan_group consumes
+             * through the closer, so the raw text keeps $ opener inner closer */
+            p++;
+            char opener2 = *p;
+            char *inner = scan_group(&p, opener2);
+            if (!inner) { buf_free(&raw); return NULL; }
+            buf_putc(&raw, '$');
+            buf_putc(&raw, opener2);
+            buf_puts(&raw, inner);
+            buf_putc(&raw, opener2 == '(' ? ')' : '}');
+            free(inner);
+            continue;
+        }
+        buf_putc(&raw, *p++);
+    }
+    if (*p != ']') { buf_free(&raw); return NULL; }
+    p++;
+    *pp = p;
+    return buf_take(&raw);
+}
+
+/* ${NAME...} — pp points AT '{'; the substitution lands in *out; pp lands past '}'.
+ * f/from_dquote let "${arr[@]}" emit one field per element (bash's "$@" rule). */
+static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote) {
     const char *p = *pp + 1; /* past { */
     if (*p == '#') { /* ${#NAME} — the length (also ${#@} / ${#*}) */
         p++;
@@ -282,7 +393,35 @@ static void expand_brace(Buf *out, const char **pp) {
         while (name_char(*p) || *p == '@' || *p == '*' || *p == '?' || *p == '!') buf_putc(&name, *p++);
         char *nm = buf_take(&name);
         int count = -1;
-        if (!strcmp(nm, "@") || !strcmp(nm, "*")) count = g_ctx.args ? g_ctx.nargs - 1 : 0;
+        if (*p == '[') { /* ${#arr[N]} or ${#arr[@]} */
+            char *sub = scan_subscript(&p);
+            if (!sub) { free(nm); fputs("wish: unterminated array subscript\n", stderr); while (*p && *p != '}') p++; if (*p) p++; *pp = p; return; }
+            if (!strcmp(sub, "@") || !strcmp(sub, "*")) {
+                count = wish_array_count(nm);
+                if (count < 0) { /* a scalar name reads as one element, bash's rule */
+                    const char *v = shell_getenv(nm);
+                    count = v ? 1 : 0;
+                }
+            } else { /* the subscript is arithmetic: digits, $i, i+1, a bare name — bash's rule */
+                long idx = -2;
+                const char *d = sub;
+                if (*d >= '0' && *d <= '9') {
+                    idx = strtol(d, NULL, 10);
+                } else if (*d) {
+                    char *a = wish_arith(sub);
+                    if (a) { idx = strtol(a, NULL, 10); free(a); }
+                } else idx = -2;
+                const char *e = idx >= 0 ? wish_array_get_elem(nm, idx) : NULL;
+                if (e) count = (int)strlen(e);
+                else {
+                    const char *v = shell_getenv(nm); /* a scalar answers at index 0 only */
+                    if (idx == 0 && !wish_array_exists(nm) && v) count = (int)strlen(v);
+                    else count = 0;
+                }
+            }
+            free(sub);
+        }
+        else if (!strcmp(nm, "@") || !strcmp(nm, "*")) count = g_ctx.args ? g_ctx.nargs - 1 : 0;
         else if (nm[0] >= '0' && nm[0] <= '9') {
             long idx = strtol(nm, NULL, 10);
             if (g_ctx.args && idx >= 0 && idx < (long)g_ctx.nargs && g_ctx.args[idx]) count = (int)strlen(g_ctx.args[idx]);
@@ -293,7 +432,7 @@ static void expand_brace(Buf *out, const char **pp) {
         free(nm);
         if (*p == '}') {
             char n[32];
-            snprintf(n, sizeof n, "%d", count);
+            snprintf(n, sizeof n, "%d", count < 0 ? 0 : count);
             buf_puts(out, n);
             *pp = p + 1;
             return;
@@ -311,6 +450,59 @@ static void expand_brace(Buf *out, const char **pp) {
         free(nm);
         buf_puts(out, "${");
         *pp = *pp + 1;
+        return;
+    }
+    if (*p == '[') { /* ${arr[...]} — an array reference */
+        char *sub = scan_subscript(&p);
+        if (!sub) { free(nm); fputs("wish: unterminated array subscript\n", stderr); while (*p && *p != '}') p++; if (*p) p++; *pp = p; return; }
+        if (*p == '}') {
+            if (!strcmp(sub, "@") || !strcmp(sub, "*")) {
+                char **vals = NULL;
+                int nvals = array_view(nm, &vals);
+                if (from_dquote && sub[0] == '@') {
+                    /* "${arr[@]}": one field per element, empty elements included */
+                    walk_flush(f, out, from_dquote);
+                    fe_each(f, vals, (size_t)nvals);
+                } else {
+                    for (int i = 0; i < nvals; i++) { /* joined with spaces, then split/glued per quoting */
+                        if (i) buf_putc(out, ' ');
+                        buf_puts(out, vals[i]);
+                    }
+                    f->saw_at = 1;
+                }
+                free(vals);
+            } else {
+                long idx = -2;
+                const char *d = sub;
+                if (*d >= '0' && *d <= '9') {
+                    idx = strtol(d, NULL, 10); /* the fast path */
+                } else if (*d) {
+                    /* the subscript is arithmetic: $i, i+1, a bare name — bash's rule */
+                    char *a = wish_arith(sub);
+                    if (a) { idx = strtol(a, NULL, 10); free(a); }
+                }
+                if (idx >= 0) {
+                    const char *e = wish_array_get_elem(nm, idx);
+                    if (e) buf_puts(out, e);
+                    else if (idx == 0 && !wish_array_exists(nm)) { /* a scalar answers at index 0 only */
+                        const char *v = shell_getenv(nm);
+                        if (v) buf_puts(out, v);
+                    }
+                } else if (*sub) {
+                    fprintf(stderr, "wish: %s[%s]: bad array subscript\n", nm, sub);
+                }
+            }
+            free(sub);
+            free(nm);
+            *pp = p + 1;
+            return;
+        }
+        free(sub);
+        free(nm);
+        fputs("wish: unsupported ${arr[...]} form\n", stderr);
+        while (*p && *p != '}') p++;
+        if (*p) p++;
+        *pp = p;
         return;
     }
     if (*p == '}') { /* plain ${NAME} — specials (? $ ! @ * digits) resolve in-process */
@@ -380,11 +572,7 @@ static void expand_brace(Buf *out, const char **pp) {
  * from_dquote: results glue (double quotes never split); bare results split on IFS. */
 static void expand_walk(Fielder *f, const char *s, int from_dquote) {
     Buf run; buf_init(&run);
-#define WALK_FLUSH() do { \
-        if (run.len) { if (from_dquote) fe_append(f, run.s); else fe_split(f, run.s); } \
-        else if (from_dquote) f->open = 1; /* "$x" with x unset: one empty argument */ \
-        buf_free(&run); buf_init(&run); \
-    } while (0)
+#define WALK_FLUSH() walk_flush(f, &run, from_dquote)
     for (const char *p = s; *p;) {
         if (*p != '$' && *p != '`') { buf_putc(&run, *p++); continue; }
         if (*p == '`') { /* backtick command substitution */
@@ -449,7 +637,7 @@ static void expand_walk(Fielder *f, const char *s, int from_dquote) {
             continue;
         }
         if (*p == '{') { /* ${...} */
-            expand_brace(&run, &p);
+            expand_brace(f, &run, &p, from_dquote);
             continue;
         }
         if (*p == '(') { /* $( command substitution ) or $(( arithmetic )) */

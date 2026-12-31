@@ -46,6 +46,7 @@ static int run_applet(int id, int argc, char **argv) {
         case 37: return wu_realpath(argc, argv);
         case 38: return wu_tac(argc, argv);
         case 39: return wu_xargs(argc, argv);
+        case 40: return wu_printf(argc, argv);
     }
     return 2;
 }
@@ -59,15 +60,18 @@ static int usage(void) {
         "        <applet-name>.exe [args...]  a copy under an applet name dispatches itself\n"
         "\n"
         "applets: basename cat cp cut date df dirname du echo env false find grep head ln\n"
-        "         ls mkdir mv nl pwd readlink realpath rm rmdir sed seq sleep sort stat\n"
-        "         tac tail tee touch tr true uniq wc which xargs yes\n"
+        "         ls mkdir mv nl printf pwd readlink realpath rm rmdir sed seq sleep sort\n"
+        "         stat tac tail tee touch tr true uniq wc which xargs yes\n"
         "\n"
-        "notes:  grep speaks a regex subset (literal . * ^ $ [class] \\esc, -E adds | + ?\n"
-        "        {m,n} but no ( ) grouping; -F is plain text; -w matches whole words; -o\n"
-        "        prints each match on its own line — with -E the alternation is\n"
-        "        leftmost-longest like GNU, so -o 'a|ab' on \"ab\" prints \"ab\").\n"
+        "notes:  grep speaks a regex subset (literal . * ^ $ [class] \\esc; -E adds |\n"
+        "        + ? {m,n} and ( ) groups with nesting and {m,n} on a group — no\n"
+        "        backreferences; an unmatched ) stays literal like GNU; -F is plain\n"
+        "        text; -w matches whole words; -o prints each match on its own line —\n"
+        "        with -E the matching is leftmost-longest like GNU, so -o 'a|ab' on\n"
+        "        \"ab\" prints \"ab\").\n"
         "        sed speaks s/d/p/q with line, $, /re/ and N,M addresses, ! negates an\n"
-        "        address — no ( ) groups, no backreferences. -i[SUFFIX] rewrites operands\n"
+        "        address; -E/-r switch the regexes to the same group engine — no\n"
+        "        backreferences. -i[SUFFIX] rewrites operands\n"
         "        in place (temp file + rename in the same directory; -i.bak keeps a\n"
         "        backup; line numbers restart per file; an unreadable operand is exit 2,\n"
         "        no operands at all is exit 4). find ANDs\n"
@@ -89,6 +93,10 @@ static int usage(void) {
         "        -q/-v and permute like GNU.\n"
         "        xargs builds command lines from stdin items (-0 -d C -n N -I STR -r -t;\n"
         "        the default splits on whitespace, no quotes; child exits 1-125 -> 123).\n"
+        "        printf is the /usr/bin/printf shape: the format repeats over the\n"
+        "        arguments, missing ones are empty/0, escapes speak \\n \\t \\0NNN \\xHH\n"
+        "        (and \\c stops), %b re-escapes its argument, %q shell-quotes, the\n"
+        "        numeric and %f/%e/%g conversions take flags/width/precision and *.\n"
         "        realpath canonicalizes (-e all components exist, -m none; POSIX follows\n"
         "        symlinks, Windows does not). readlink prints a link's target (Windows\n"
         "        decodes symlinks and junctions; -f canonicalizes, -n no newline).\n"

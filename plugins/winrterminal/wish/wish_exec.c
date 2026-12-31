@@ -221,7 +221,26 @@ static void print_env(void); /* forward: defined below */
 
 static int bi_unset(char **argv) {
     for (int i = 1; argv[i]; i++) {
+        /* array forms: NAME drops the whole array, NAME[N] clears one element */
+        const char *lb = strchr(argv[i], '[');
+        if (lb && lb != argv[i] && lb[strlen(lb) - 1] == ']' && lb[1]) {
+            char base[128];
+            size_t nl = (size_t)(lb - argv[i]);
+            if (nl < sizeof base) {
+                memcpy(base, argv[i], nl); base[nl] = 0;
+                char *end = NULL;
+                long idx = strtol(lb + 1, &end, 10);
+                if (wish_is_name(base) && end && *end == ']' && !end[1] && idx >= 0) {
+                    wish_array_clear_elem(base, idx);
+                    continue;
+                }
+            }
+        }
         frame_unset(argv[i]); /* a local of an enclosing function goes first */
+        if (wish_array_exists(argv[i])) {
+            wish_array_unset(argv[i]);
+            continue;
+        }
 #ifdef _WIN32
         _putenv_s(argv[i], "");
         SetEnvironmentVariableA(argv[i], NULL); /* really remove it */
@@ -318,6 +337,9 @@ static int bi_help(void) {
         "          $VAR ${VAR} $? $$ $! $# $0..$N   variables; ${VAR:-def} ${VAR:+alt}\n"
         "          ${VAR:=def} ${VAR:?msg} ${#VAR} ${VAR#pat} ${VAR##pat} ${VAR%pat} ${VAR%%pat}\n"
         "          $((expr))  ((expr))   arithmetic: + - * / % ** ( ) < <= > >= == != && || ! & | ^ << >>\n"
+        "          arr=(a b c)            create/replace an array; arr+=(x y) appends\n"
+        "          arr[0]=v               set one element (0-based; holes read empty)\n"
+        "          \"${arr[@]}\"           the elements, one argument each; ${#arr[@]} is the count\n"
         "          'lit'  \"exp $VAR\"      quotes; globs: * ? [abc] [!abc] [a-z]\n"
         "          ~ ~/path               the home folder (unquoted words)\n"
         "\n"
@@ -336,11 +358,13 @@ static int bi_help(void) {
         "          interactively); set -- words sets \"$@\"\n"
         "\n"
         "honest notes: all variables are exported (no shell-only variables; local gives\n"
-        "          function-scoped shadows); IFS is fixed to space/tab/newline; no arrays,\n"
-        "          trap, getopts, aliases, job tables, ${v/p/r}, [[ =~ ]], process\n"
-        "          substitution or history; functions cannot run inside pipelines or with\n"
-        "          redirections on Windows (no fork there); no line editing beyond the\n"
-        "          console's own backspace.\n",
+        "          function-scoped shadows); IFS is fixed to space/tab/newline; arrays are\n"
+        "          0-based, digits-only subscripts, dense with unset holes (unset arr[i]\n"
+        "          empties the slot; no declare/typeset, no local arrays, no slices, no\n"
+        "          negative indices); no trap, getopts, aliases, job tables, ${v/p/r},\n"
+        "          [[ =~ ]], process substitution or history; functions cannot run inside\n"
+        "          pipelines or with redirections on Windows (no fork there); no line\n"
+        "          editing beyond the console's own backspace.\n",
         stdout);
     return 0;
 }
@@ -416,6 +440,18 @@ int run_builtin(Cmd *c) {
 
 /* ------------------------------------------------------ assignment prefixes --- */
 
+/* the name part of an assignment word (everything before the first '='); ok when it is
+ * a plain name, a plain name with a trailing '+' (bash's compound +=), or NAME[N] with
+ * a digits-only subscript (bash's array element assignment) */
+static int assign_name_ok(const char *s, size_t n) {
+    char name[160];
+    if (n == 0 || n >= sizeof name) return 0;
+    memcpy(name, s, n); name[n] = 0;
+    if (wish_is_name(name)) return 1;
+    if (name[n - 1] == '+' && n >= 2) { name[n - 1] = 0; return wish_is_name(name); } /* += */
+    return strchr(name, '[') != NULL; /* NAME[N]: shell_setenv validates the form itself */
+}
+
 /* splits the leading NAME=VALUE words off a command (bash's env-prefix rule); the rest of the
  * word list is returned (NULL when the command is only assignments). The full expanded
  * NAME=VALUE strings land in *assigns. */
@@ -428,19 +464,37 @@ static Word *split_assigns(Word *words, Vec *assigns) {
         char *s = expand_word(w);
         const char *eq = strchr(s, '=');
         int ok = 0;
-        if (eq && eq != s) {
-            char name[128];
-            size_t n = (size_t)(eq - s);
-            if (n < sizeof name) {
-                memcpy(name, s, n); name[n] = 0;
-                ok = wish_is_name(name);
-            }
-        }
+        if (eq && eq != s) ok = assign_name_ok(s, (size_t)(eq - s));
         if (!ok) { free(s); break; }
         vec_push(assigns, s); /* keep the whole NAME=VALUE string */
         w = w->next;
     }
     return w;
+}
+
+/* applies one NAME=VALUE string to the shell: plain names set, a trailing '+' in the name
+ * appends (x+=v, and for an existing array appends to its element 0 like bash), a NAME[N]
+ * name writes that element. All of it routes through shell_setenv's array hooks. */
+static void apply_one_assign(char *a) {
+    char *eq = strchr(a, '=');
+    if (!eq) return;
+    size_t nl = (size_t)(eq - a);
+    int append = nl > 0 && a[nl - 1] == '+';
+    if (append) nl--;
+    char name[160];
+    if (nl == 0 || nl >= sizeof name) return;
+    memcpy(name, a, nl); name[nl] = 0;
+    if (append) {
+        Buf b; buf_init(&b);
+        const char *old = shell_getenv(name);
+        if (old) buf_puts(&b, old);
+        buf_puts(&b, eq + 1);
+        char *nv = buf_take(&b);
+        shell_setenv(name, nv);
+        free(nv);
+    } else {
+        shell_setenv(name, eq + 1);
+    }
 }
 
 typedef struct AssignSave { char *name; char *old; int had; } AssignSave;
@@ -453,14 +507,16 @@ static int apply_assigns(Vec *assigns, AssignSave *saves, int max) {
         char *eq = strchr(a, '=');
         if (!eq) continue;
         size_t nl = (size_t)(eq - a);
-        char name[128];
-        if (nl >= sizeof name) continue;
+        int append = nl > 0 && a[nl - 1] == '+';
+        if (append) nl--;
+        char name[160];
+        if (nl == 0 || nl >= sizeof name) continue;
         memcpy(name, a, nl); name[nl] = 0;
-        const char *old = getenv(name);
+        const char *old = shell_getenv(name); /* arrays answer through the hook too */
         saves[n].name = wish_strdup(name);
         saves[n].had = old != NULL;
         saves[n].old = old ? wish_strdup(old) : NULL;
-        shell_setenv(name, eq + 1);
+        apply_one_assign(a);
         n++;
     }
     return n;
@@ -468,8 +524,21 @@ static int apply_assigns(Vec *assigns, AssignSave *saves, int max) {
 
 static void restore_assigns(AssignSave *saves, int n) {
     for (int i = 0; i < n; i++) {
-        if (saves[i].had) shell_setenv(saves[i].name, saves[i].old);
-        else {
+        if (saves[i].had) {
+            shell_setenv(saves[i].name, saves[i].old);
+        } else if (strchr(saves[i].name, '[')) {
+            /* the element did not exist before: clear it back out */
+            char base[160];
+            const char *lb = strchr(saves[i].name, '[');
+            size_t nl = (size_t)(lb - saves[i].name);
+            if (nl < sizeof base) {
+                memcpy(base, saves[i].name, nl); base[nl] = 0;
+                long idx = strtol(lb + 1, NULL, 10);
+                wish_array_clear_elem(base, idx);
+            }
+        } else if (wish_array_exists(saves[i].name)) {
+            wish_array_unset(saves[i].name); /* the array was created by the prefix */
+        } else {
 #ifdef _WIN32
             SetEnvironmentVariableA(saves[i].name, NULL);
 #else
@@ -479,6 +548,113 @@ static void restore_assigns(AssignSave *saves, int n) {
         free(saves[i].name);
         free(saves[i].old);
     }
+}
+
+/* ------------------------------------------------------------ arrays --- */
+
+/* the sentinel assign string marking a failed array compound assignment (a syntax error
+ * bash would reject before running anything); the pure-assignment branches turn it into
+ * status 2 */
+#define WISH_ARRAY_ERR "\001wish: array-assignment-error\001"
+
+static Word *clone_word(Word *w) {
+    Word *cw = word_new();
+    cw->quoted = w->quoted;
+    for (Part *p = w->head; p; p = p->next) word_add(cw, p->text, p->flags);
+    return cw;
+}
+
+/* drops a word's last part; 0 when the word still has parts, 1 when it went empty */
+static int word_drop_tail(Word *w) {
+    Part *tp = w->tail;
+    if (!tp) return 1;
+    if (w->head == tp) { w->head = w->tail = NULL; }
+    else {
+        Part *prev = w->head;
+        while (prev && prev->next != tp) prev = prev->next;
+        if (prev) { prev->next = NULL; w->tail = prev; }
+    }
+    free(tp->text);
+    free(tp);
+    return w->head == NULL;
+}
+
+/* The array compound assignments: arr=(a b c), arr+=(a b). The list runs from the '(' to
+ * the bare ')' that closes it — bash's rule — with every element word expanded and field
+ * split (unquoted expansions split, quoted stay whole). Returns 1 when the command WAS an
+ * array assignment (applied here, or the error sentinel pushed to *err), 0 when it was
+ * not one and the normal assignment/command paths should take it. */
+static int try_array_assign(Word *words, Vec *err) {
+    if (!words || !words->head) return 0;
+    Part *p1 = words->head;
+    if (p1->flags != 0) return 0; /* the NAME= must come from bare text */
+    const char *s = p1->text;
+    size_t i = 0;
+    if (!(isalpha((unsigned char)s[i]) || s[i] == '_')) return 0;
+    while (isalnum((unsigned char)s[i]) || s[i] == '_') i++;
+    size_t name_end = i;
+    int append = 0;
+    if (s[i] == '+' && s[i + 1] == '=') { append = 1; i += 2; }
+    else if (s[i] == '=') i++;
+    else return 0;
+    if (s[i] != '(') return 0;
+    i++; /* past ( */
+    char name[128];
+    if (name_end == 0 || name_end >= sizeof name) {
+        fputs("wish: bad array name\n", stderr);
+        if (err) vec_push(err, wish_strdup(WISH_ARRAY_ERR));
+        return 1;
+    }
+    memcpy(name, s, name_end); name[name_end] = 0;
+
+    /* the element word list: word 1 loses the NAME=( prefix, the last word loses the
+     * closing ')' from its final bare part */
+    Vec ws; vec_init(&ws); /* Word* clones, all freed here */
+    Word *w1 = word_new();
+    w1->quoted = words->quoted;
+    int first = 1;
+    for (Part *p = words->head; p; p = p->next) {
+        if (first) { first = 0; if (s[i]) word_add(w1, s + i, p->flags); continue; }
+        word_add(w1, p->text, p->flags);
+    }
+    if (w1->head) vec_push(&ws, (char *)w1);
+    else word_free(w1);
+    for (Word *w = words->next; w; w = w->next) vec_push(&ws, (char *)clone_word(w));
+
+    int failed = 0;
+    if (ws.n == 0) {
+        /* nothing between ( and ): only legal when the closer already came in word 1,
+         * i.e. the list was empty to begin with (arr=()) */
+        if (!words->next) { /* arr=(): zero elements */ }
+        else failed = 1;
+    } else {
+        Word *lastw = (Word *)ws.v[ws.n - 1];
+        Part *tp = lastw->tail;
+        size_t tl = tp && tp->text[0] ? strlen(tp->text) : 0;
+        if (!tp || tp->flags != 0 || tl == 0 || tp->text[tl - 1] != ')') {
+            fputs("wish: expected ) to close the array assignment\n", stderr);
+            failed = 1;
+        } else {
+            tp->text[tl - 1] = 0;
+            if (!tp->text[0]) word_drop_tail(lastw); /* the closer was its own word: it goes away */
+        }
+    }
+
+    if (!failed) {
+        Vec elems; vec_init(&elems);
+        for (size_t k = 0; k < ws.n; k++) {
+            Word *cw = (Word *)ws.v[k];
+            if (cw->head) expand_word_fields(cw, &elems);
+        }
+        if (append) wish_array_append(name, elems.v, (int)elems.n);
+        else wish_array_replace(name, elems.v, (int)elems.n);
+        vec_free(&elems); /* the array holds its own copies */
+    } else if (err) {
+        vec_push(err, wish_strdup(WISH_ARRAY_ERR));
+    }
+    for (size_t k = 0; k < ws.n; k++) word_free((Word *)ws.v[k]);
+    free(ws.v); /* the container only: the words were freed above */
+    return 1;
 }
 
 static void free_argv(char **argv) {
@@ -786,7 +962,9 @@ static void flags_restore(const FlagSave *f) {
 /* ================================================ the pipeline executor === */
 
 /* Expands the argvs of the whole pipeline up front (the child handles need them); the
- * assignment-prefix strings of each command land in assigns[i] as NAME=VALUE strings. */
+ * assignment-prefix strings of each command land in assigns[i] as NAME=VALUE strings.
+ * An array compound assignment (arr=(a b)) applies right here and marks pure_assign[i]=1
+ * (a failed one pushes the sentinel string, which the executor turns into status 2). */
 static char ***expand_all(Cmd *cmds, int n, Vec *assigns, int *pure_assign) {
     char ***argvs = (char ***)calloc((size_t)n, sizeof(char **));
     if (!argvs) { fputs("wish: out of memory\n", stderr); exit(2); }
@@ -794,6 +972,11 @@ static char ***expand_all(Cmd *cmds, int n, Vec *assigns, int *pure_assign) {
     for (Cmd *c = cmds; c; c = c->pipe_next, i++) {
         vec_init(&assigns[i]);
         pure_assign[i] = 0;
+        if (!c->dbl && try_array_assign(c->argv, &assigns[i])) {
+            pure_assign[i] = 1;
+            argvs[i] = expand_argv(NULL);
+            continue;
+        }
         Word *rest = c->dbl ? c->argv : split_assigns(c->argv, &assigns[i]);
         if (!c->dbl && !rest) { /* the command was only assignments */
             pure_assign[i] = 1;
@@ -871,15 +1054,16 @@ static int exec_pipeline_win(Cmd *cmds, int bg) {
 
         /* pure assignment segment: the variables stay (bash's NAME=value line) */
         if (pure[i] && n == 1 && !c->redirs) {
+            int errst = 0;
             for (size_t k = 0; k < assigns[i].n; k++) {
                 char *a = assigns[i].v[k];
-                char *eq = strchr(a, '=');
-                if (eq) { *eq = 0; shell_setenv(a, eq + 1); *eq = '='; }
+                if (!strcmp(a, WISH_ARRAY_ERR)) { errst = 2; continue; }
+                apply_one_assign(a);
             }
             free_assigns(assigns, n);
             free_all(argvs, n);
             free(pure);
-            return 0;
+            return errst;
         }
 
         /* a [[ ]] runs in-process: it prints nothing, so the pipe wiring is untouched */
@@ -908,6 +1092,10 @@ static int exec_pipeline_win(Cmd *cmds, int bg) {
             int na = apply_assigns(&assigns[i], sv, 32);
             status = spawn_builtin(argvs[i], in, out, err);
             restore_assigns(sv, na);
+        } else if (!argvs[i][0]) {
+            /* an assignment-only segment cannot run as a pipeline stage (bash calls the
+             * shape a syntax error); nothing to spawn */
+            status = 2;
         } else {
             AssignSave sv[32];
             int na = apply_assigns(&assigns[i], sv, 32);
@@ -1006,6 +1194,7 @@ char *wish_capture(const char *cmd) {
 
     Vec names, vals;
     env_snapshot(&names, &vals);
+    wish_array_snapshot(); /* arrays are process state: the subshell's copies do not leak */
     FlagSave fs;
     flags_save(&fs);
 
@@ -1027,6 +1216,7 @@ char *wish_capture(const char *cmd) {
     g_def_out = NULL;
 
     flags_restore(&fs);
+    wish_array_rollback();
     env_restore(&names, &vals);
     vec_free(&names);
     vec_free(&vals);
@@ -1045,10 +1235,12 @@ char *wish_capture(const char *cmd) {
 int run_isolated(const char *cmd) {
     Vec names, vals;
     env_snapshot(&names, &vals);
+    wish_array_snapshot();
     FlagSave fs;
     flags_save(&fs);
     int st = run_text(cmd);
     flags_restore(&fs);
+    wish_array_rollback();
     env_restore(&names, &vals);
     vec_free(&names);
     vec_free(&vals);
@@ -1209,6 +1401,11 @@ static int exec_pipeline_posix(Cmd *cmds, int bg) {
         for (Cmd *c = cmds; c; c = c->pipe_next, i++) {
             vec_init(&assigns[i]);
             pure[i] = 0;
+            if (!c->dbl && try_array_assign(c->argv, &assigns[i])) {
+                pure[i] = 1; /* applied at expand time, or the error sentinel marks it */
+                argvs[i] = expand_argv(NULL);
+                continue;
+            }
             Word *rest = c->dbl ? c->argv : split_assigns(c->argv, &assigns[i]);
             if (!c->dbl && !rest) { pure[i] = 1; argvs[i] = expand_argv(NULL); }
             else argvs[i] = expand_argv(rest);
@@ -1224,11 +1421,15 @@ static int exec_pipeline_posix(Cmd *cmds, int bg) {
 
         /* pure assignment segment: the variables stay */
         if (pure[i] && n == 1 && !c->redirs) {
+            int errst = 0;
             for (size_t k = 0; k < assigns[i].n; k++) {
                 char *a = assigns[i].v[k];
-                char *eq = strchr(a, '=');
-                if (eq) { *eq = 0; shell_setenv(a, eq + 1); *eq = '='; }
+                if (!strcmp(a, WISH_ARRAY_ERR)) { errst = 2; continue; }
+                apply_one_assign(a);
             }
+            if (prev_read >= 0) close(prev_read);
+            if (!last) close(pfd[1]);
+            status = errst;
             break;
         }
 

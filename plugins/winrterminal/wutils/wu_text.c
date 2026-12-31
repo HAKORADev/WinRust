@@ -484,21 +484,32 @@ int wu_wc(int argc, char **argv) {
  * ranges, negation and a literal ] as the first member, \x escapes; -E adds top-level |
  * alternation, + ? postfix and {m} {m,} {m,n} braces. -F is plain substring text. */
 
-enum { RX_LIT, RX_ANY, RX_CLASS, RX_BOL, RX_EOL };
+enum { RX_LIT, RX_ANY, RX_CLASS, RX_BOL, RX_EOL, RX_GROUP };
 typedef struct RxNode {
     int type;
     int ch;                /* RX_LIT */
-    int min, max;          /* repetition bounds; max < 0 means unbounded */
+    long min, max;         /* repetition bounds; max < 0 means unbounded */
     unsigned char set[32]; /* RX_CLASS bitmap, 256 bits */
     int negate;
+    struct Rx *alts[16];   /* RX_GROUP: the compiled group branches, freed by the owner */
+    int nalts;
 } RxNode;
 
 #define RX_MAXNODES 256
+#define RX_MAXDEPTH 8
 typedef struct Rx { RxNode n[RX_MAXNODES]; int len; } Rx;
+
+static void rx_free(Rx *r) {
+    if (!r) return;
+    for (int i = 0; i < r->len; i++)
+        for (int k = 0; k < r->n[i].nalts; k++) rx_free(r->n[i].alts[k]);
+    free(r);
+}
 
 static int rx_add_atom(Rx *r, int type, int ch, int negate, const unsigned char *set) {
     if (r->len >= RX_MAXNODES) return -1;
     RxNode *n = &r->n[r->len++];
+    memset(n, 0, sizeof *n);
     n->type = type; n->ch = ch; n->min = 1; n->max = 1; n->negate = negate;
     if (set) memcpy(n->set, set, 32);
     return 0;
@@ -529,27 +540,110 @@ static const char *rx_parse_class(const char *p, unsigned char *set, int *negate
     return NULL; /* ran off the end: unmatched [ */
 }
 
-/* compiles one alternation branch (no top-level | here); -1 on a malformed pattern */
-static int rx_compile_branch(Rx *r, const char *pat, int ere) {
+/* splits a pattern on its top-level | (paren-, class- and escape-aware, the ERE rule);
+ * fills br[]/brlen[] and returns the branch count, or -1 when the caps are exceeded */
+static int rx_split_alts(const char *pat, const char *br[], size_t brlen[], int maxbr) {
+    const char *p = pat;
+    int nbr = 0;
+    int inclass = 0, pdepth = 0;
+    br[0] = p;
+    for (; *p; p++) {
+        if (*p == '[') inclass = 1;
+        else if (*p == ']') inclass = 0;
+        else if (*p == '\\' && p[1]) p++;
+        else if (!inclass && *p == '(') pdepth++;
+        else if (!inclass && *p == ')' && pdepth > 0) pdepth--;
+        else if (!inclass && *p == '|' && pdepth == 0) {
+            if (nbr == maxbr - 1) return -1;
+            brlen[nbr] = (size_t)(p - br[nbr]);
+            nbr++;
+            br[nbr] = p + 1;
+        }
+    }
+    brlen[nbr] = strlen(br[nbr]);
+    return nbr + 1;
+}
+
+/* scans to the ')' matching the '(' at q (class- and escape-aware); NULL when unterminated */
+static const char *rx_group_end(const char *q) {
+    const char *p = q + 1;
+    int inclass = 0, depth = 1;
+    for (; *p; p++) {
+        if (*p == '[') inclass = 1;
+        else if (*p == ']') inclass = 0;
+        else if (*p == '\\' && p[1]) p++;
+        else if (!inclass && *p == '(') depth++;
+        else if (!inclass && *p == ')') {
+            if (--depth == 0) return p;
+        }
+    }
+    return NULL;
+}
+
+/* compiles one alternation branch (no top-level | here; groups recurse); -1 on a
+ * malformed pattern. depth caps the group nesting. */
+static int rx_compile_branch(Rx *r, const char *pat, int ere, int depth) {
     r->len = 0;
+    if (depth > RX_MAXDEPTH) return -1;
     const char *p = pat;
     while (*p) {
         if (r->len >= RX_MAXNODES - 1) return -1;
         if (*p == '*' || (ere && (*p == '+' || *p == '?'))) return -1; /* nothing to repeat */
-        if (ere && (*p == '(' || *p == ')')) return -1; /* no ( ) grouping in the wave-1 subset */
-        if (*p == '^') {
+        if (!ere && (*p == '(' || *p == ')')) {
+            /* BRE: ( and ) are literals (the honest subset has no \( groups) */
+            if (rx_add_atom(r, RX_LIT, (unsigned char)*p, 0, NULL)) return -1;
+            p++;
+            continue;
+        }
+        if (ere && *p == ')') {
+            /* an unmatched ) is a literal under -E (GNU grep's documented behaviour;
+             * an unmatched ( still errors below) */
+            if (rx_add_atom(r, RX_LIT, (unsigned char)*p, 0, NULL)) return -1;
+            p++;
+            continue;
+        }
+        if (ere && *p == '(') {
+            const char *close = rx_group_end(p);
+            if (!close) return -1; /* unmatched ( */
+            size_t inner = (size_t)(close - p - 1);
+            if (inner >= 512) return -1;
+            char gbuf[512];
+            memcpy(gbuf, p + 1, inner);
+            gbuf[inner] = 0;
+            /* the group content is its own alternation */
+            const char *gbr[16];
+            size_t gbrlen[16];
+            int ng = rx_split_alts(gbuf, gbr, gbrlen, 16);
+            if (ng < 0) return -1;
+            if (r->len >= RX_MAXNODES - 1) return -1;
+            RxNode *nd = &r->n[r->len];
+            memset(nd, 0, sizeof *nd);
+            nd->type = RX_GROUP;
+            nd->min = 1; nd->max = 1;
+            for (int b = 0; b < ng; b++) {
+                Rx *sub = (Rx *)calloc(1, sizeof(Rx));
+                if (!sub) wu_die();
+                char piece[512];
+                if (gbrlen[b] >= sizeof piece) { rx_free(sub); return -1; }
+                memcpy(piece, gbr[b], gbrlen[b]);
+                piece[gbrlen[b]] = 0;
+                if (rx_compile_branch(sub, piece, ere, depth + 1) < 0) { rx_free(sub); return -1; }
+                if (nd->nalts >= 16) { rx_free(sub); return -1; }
+                nd->alts[nd->nalts++] = sub;
+            }
+            r->len++;
+            p = close + 1;
+        } else if (*p == '^') {
             if (r->len != 0) return -1; /* ^ only anchors the whole branch, like GNU BRE */
             if (rx_add_atom(r, RX_BOL, 0, 0, NULL)) return -1;
             p++;
             continue;
-        }
-        if (*p == '$') {
+        } else if (*p == '$') {
             if (p[1]) return -1; /* $ only anchors the end */
             if (rx_add_atom(r, RX_EOL, 0, 0, NULL)) return -1;
             p++;
             continue;
-        }
-        if (*p == '.') {
+        } else if (*p == '.') {
             if (rx_add_atom(r, RX_ANY, 0, 0, NULL)) return -1;
             p++;
         } else if (*p == '[') {
@@ -583,8 +677,8 @@ static int rx_compile_branch(Rx *r, const char *pat, int ere) {
             if (*p != '}' || !digits || (mx >= 0 && mx < m)) return -1;
             (void)comma;
             p++;
-            last->min = (int)m;
-            last->max = (mx == -2) ? (int)m : (int)mx;
+            last->min = m;
+            last->max = (mx == -2) ? m : mx;
         }
         if (last->max >= 0 && last->max < last->min) return -1;
     }
@@ -607,92 +701,163 @@ static int rx_char_ok(const RxNode *nd, unsigned char c, int icase) {
     return nd->negate ? !in : in;
 }
 
-/* backtracking match of nodes[0..hi) against s starting at k; returns the end offset of the
- * first way to consume all nodes, or -1. Greedy on the repetition, then backs off. */
-static long rx_run(const RxNode *nodes, int hi, const char *s, long k, int icase, int depth) {
-    if (depth > 512) return -1; /* runaway backtracking on pathological patterns */
-    long i = k;
-    for (int j = 0; j < hi; j++) {
-        const RxNode *nd = &nodes[j];
-        if (nd->type == RX_BOL) { if (i != 0) return -1; continue; }
-        if (nd->type == RX_EOL) { if (s[i] != 0) return -1; continue; }
-        long maxrep = nd->max < 0 ? (1L << 30) : nd->max;
-        long used = 0;
-        while (used < maxrep && s[i + used] && rx_char_ok(nd, (unsigned char)s[i + used], icase)) used++;
-        if (used < nd->min) return -1;
-        for (long c = used; c >= nd->min; c--) {
-            long r = rx_run(nd + 1, hi - j - 1, s, i + c, icase, depth + 1);
-            if (r >= 0) return r;
-        }
-        return -1;
+/* ------------------------------------------------- the position-set engine --- */
+/* Every node maps a set of reachable offsets to a new set; a branch's end set is the
+ * fold over its nodes. Groups recurse (their step is the union over the group's
+ * alternation branches). The engine then takes the LONGEST end over all branches at
+ * the earliest offset — GNU's leftmost-longest, now group-aware. */
+
+static void pset_set(unsigned char *b, long i) { b[i >> 3] |= (unsigned char)(1 << (i & 7)); }
+static int pset_get(const unsigned char *b, long i) { return (b[i >> 3] >> (i & 7)) & 1; }
+
+static unsigned char *pset_new(size_t nb) {
+    unsigned char *b = (unsigned char *)calloc(1, nb);
+    if (!b) wu_die();
+    return b;
+}
+
+/* walks the set bits of one byte with a callback macro body (p = the offset) */
+#define PSET_FOREACH(b, nb, body) do { \
+        for (size_t _w = 0; _w < (nb); _w++) { \
+            unsigned char _byte = (b)[_w]; \
+            for (int _bit = 0; _byte; _bit++, _byte >>= 1) { \
+                if (!(_byte & 1)) continue; \
+                long _p = (long)_w * 8 + _bit; \
+                { body } \
+            } \
+        } \
+    } while (0)
+
+static void seq_reach(const RxNode *nodes, int hi, const unsigned char *in, size_t nb,
+                      const char *s, size_t slen, int icase, int depth, unsigned char *out);
+
+/* one group application: the union over the group's alternation branches */
+static void group_reach(const RxNode *nd, const unsigned char *in, size_t nb,
+                        const char *s, size_t slen, int icase, int depth, unsigned char *out) {
+    if (depth > RX_MAXDEPTH + 2) return;
+    for (int a = 0; a < nd->nalts; a++)
+        seq_reach(nd->alts[a]->n, nd->alts[a]->len, in, nb, s, slen, icase, depth + 1, out);
+}
+
+/* applies one node with its repetition bounds; out receives every offset reachable
+ * after min..max applications */
+static void node_reach(const RxNode *nd, const unsigned char *in, size_t nb,
+                       const char *s, size_t slen, int icase, int depth, unsigned char *out) {
+    if (nd->type == RX_BOL) {
+        if (pset_get(in, 0)) pset_set(out, 0);
+        return;
     }
-    return i;
+    if (nd->type == RX_EOL) {
+        PSET_FOREACH(in, nb, { if ((size_t)_p == slen) pset_set(out, _p); });
+        return;
+    }
+    long maxrep = nd->max < 0 ? (1L << 30) : nd->max;
+    if (maxrep > (long)slen + 1) maxrep = (long)slen + 1; /* bounded by the line anyway */
+    unsigned char *cur = pset_new(nb);
+    memcpy(cur, in, nb);
+    if (nd->min == 0) memcpy(out, in, nb); /* zero applications are allowed */
+    for (long t = 1; t <= maxrep; t++) {
+        unsigned char *next = pset_new(nb);
+        if (nd->type == RX_GROUP) group_reach(nd, cur, nb, s, slen, icase, depth, next);
+        else PSET_FOREACH(cur, nb, {
+            if ((size_t)_p < slen && rx_char_ok(nd, (unsigned char)s[_p], icase))
+                pset_set(next, _p + 1);
+        });
+        int grew = memcmp(next, cur, nb) != 0;
+        if (t >= nd->min)
+            for (size_t w = 0; w < nb; w++) out[w] |= next[w];
+        memcpy(cur, next, nb);
+        free(next);
+        if (!grew) break; /* a fixpoint: further applications add nothing */
+    }
+    free(cur);
+}
+
+/* folds a node sequence over a position set */
+static void seq_reach(const RxNode *nodes, int hi, const unsigned char *in, size_t nb,
+                      const char *s, size_t slen, int icase, int depth, unsigned char *out) {
+    if (depth > RX_MAXDEPTH + 2) return;
+    if (hi == 0) { /* an empty branch matches in place — OR it in: the caller unions
+                    * several alternation branches into the same set */
+        for (size_t w = 0; w < nb; w++) out[w] |= in[w];
+        return;
+    }
+    unsigned char *cur = pset_new(nb);
+    memcpy(cur, in, nb);
+    for (int j = 0; j < hi; j++) {
+        unsigned char *nxt = pset_new(nb);
+        node_reach(&nodes[j], cur, nb, s, slen, icase, depth, nxt);
+        memcpy(cur, nxt, nb);
+        free(nxt);
+        int any = 0;
+        for (size_t w = 0; w < nb && !any; w++) any = cur[w] != 0;
+        if (!any) break; /* nothing survives: the sequence cannot match from in */
+    }
+    for (size_t w = 0; w < nb; w++) out[w] |= cur[w];
+    free(cur);
 }
 
 /* the shared engine under wu_rx_match_ex / wu_rx_search_ex / the -w matcher: at every
- * offset >= from it anchors one attempt and reports where it ended. Returns 1 with the
- * match offsets, 0 without, -1 on a malformed pattern. With -E alternation the top-level
- * | branches split (| inside [...] never splits) and GNU's leftmost-longest rule decides:
- * the earliest start wins, and at that start the LONGEST branch match wins — so -o 'a|ab'
- * on "ab" prints "ab", not "a" (probed against GNU grep 9.x on the host). */
+ * offset >= from it folds each branch over the start position and reports the longest
+ * end. With -E the top-level | splits (paren-, class- and escape-aware) and GNU's
+ * leftmost-longest rule decides: the earliest start wins, and at that start the LONGEST
+ * branch match wins — so -o 'a|ab' on "ab" prints "ab", and (a|ab) now repeats the
+ * longest way (probed against GNU grep 9.x on the host). */
 static int rx_engine(const char *pat, const char *s, long from, int icase, int ere,
                      long *mstart, long *mend) {
-    /* split the top-level alternation up front; 16 branches is the honest scope */
     const char *br[16];
     size_t brlen[16];
-    int nbr = 0;
+    int nbr;
     if (ere) {
-        const char *p = pat;
-        int inclass = 0;
-        br[0] = p;
-        for (; *p; p++) {
-            if (*p == '[') inclass = 1;
-            else if (*p == ']') inclass = 0;
-            else if (*p == '\\' && p[1]) p++;
-            else if (*p == '|' && !inclass) {
-                if (nbr == 15) return -1;
-                brlen[nbr] = (size_t)(p - br[nbr]);
-                nbr++;
-                br[nbr] = p + 1;
-            }
-        }
-        brlen[nbr] = strlen(br[nbr]);
-        nbr++;
+        nbr = rx_split_alts(pat, br, brlen, 16);
+        if (nbr < 0) return -1;
     } else {
         br[0] = pat;
         brlen[0] = strlen(pat);
         nbr = 1;
     }
-    Rx *rs = (Rx *)malloc((size_t)nbr * sizeof(Rx));
-    if (!rs) wu_die();
-    for (int i = 0; i < nbr; i++) {
-        if (brlen[i] >= 512) { free(rs); return -1; }
+    Rx *rs[16];
+    int ok = 1;
+    for (int i = 0; i < nbr && ok; i++) {
+        if (brlen[i] >= 512) { ok = 0; break; }
         char branch[512];
         memcpy(branch, br[i], brlen[i]);
         branch[brlen[i]] = 0;
-        if (rx_compile_branch(&rs[i], branch, ere) < 0) { free(rs); return -1; }
+        rs[i] = (Rx *)calloc(1, sizeof(Rx));
+        if (!rs[i]) wu_die();
+        if (rx_compile_branch(rs[i], branch, ere, 0) < 0) ok = 0;
+    }
+    if (!ok) {
+        for (int i = 0; i < nbr; i++) rx_free(rs[i]);
+        return -1;
     }
     size_t slen = strlen(s); /* offsets past the NUL must not be tried: ASan caught the
                               * search API reading s[k] for k > strlen (the unit pin "b"
                               * from=5 on "abcb"); k == strlen is the legal empty-match
                               * position and stays */
-    for (long k = from; ; k++) {
+    size_t nb = slen / 8 + 2;
+    int found = 0;
+    for (long k = from; k <= (long)slen; k++) {
         long best = -1;
-        if ((size_t)k > slen) break;
         for (int i = 0; i < nbr; i++) {
-            long e = rx_run(rs[i].n, rs[i].len, s, k, icase, 0);
-            if (e >= 0 && e > best) best = e;
+            unsigned char *start = pset_new(nb);
+            pset_set(start, k);
+            unsigned char *end = pset_new(nb);
+            seq_reach(rs[i]->n, rs[i]->len, start, nb, s, slen, icase, 0, end);
+            for (long e = (long)slen; e >= 0; e--)
+                if (pset_get(end, e)) { if (e > best) best = e; break; }
+            free(start);
+            free(end);
         }
         if (best >= 0) {
             if (mstart) *mstart = k;
             if (mend) *mend = best;
-            free(rs);
-            return 1;
+            found = 1;
+            break;
         }
-        if (!s[k]) break;
     }
-    free(rs);
-    return 0;
+    for (int i = 0; i < nbr; i++) rx_free(rs[i]);
+    return found;
 }
 
 int wu_rx_match_ex(const char *pat, const char *s, int icase, int ere) {
