@@ -1250,3 +1250,9 @@ round 22; it needs the user's test on the current build, not new code.
   -exec and -prune on the r33 tree, (c) ${v/pat/rep} substitution operators, (d) wish
   job tables (jobs/fg/bg). Same discipline as 34: probes first, replica battery, gates
   before the push.
+- Found this tick while standing up the wish standalone line: `exec_pipeline_win`
+  leaks the parent's pipe write end for every non-last stage (the close was guarded
+  by `last`, which never owns a write end — dead code), so any `builtin | external`
+  pipeline hangs: the next stage never sees EOF and the tail wait blocks forever.
+  POSIX never had it. The standalone wish carries the one-line fix already; queued
+  here as the round-35 opener, ahead of the \N-pattern backrefs.
