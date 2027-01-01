@@ -331,6 +331,47 @@ round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
 
+- Round 35 shipped, green (2027-01-02, this tick): **wutils round 35 — the pipeline
+  write-end fix**, the round-35 opener the last handoff queued. What landed:
+  1. **the one-line fix** (wish_exec.c): exec_pipeline_win closed its copy of the
+     stage's pipe write end only when the stage was the LAST one (the `last &&`
+     guard — dead code, the last stage never owns a write end), so for
+     `builtin | external` the parent's leaked handle starved the next stage of EOF
+     and the pipeline hung forever. The close is unconditional now, exactly like the
+     POSIX executor, which always did this right (`if (!last) close(pfd[1])`). The
+     fix mirrors the standalone wish's e813c28 one-liner — same bug, same line,
+     found by the spin-out's CI smoke test.
+  2. **verify_replica_r35.sh** (new, 25 checks, live bash 5.2 oracle): the pipeline
+     contract pinned through the POSIX executor. Wiring and EOF (15 probes: cat
+     chains to four stages, grep, wc, head, tail, a builtin feeding an applet, a
+     subshell stage, a function stage, [[ ]] as a stage, the operator path, file
+     redirects into and out of pipes, a missing middle command quiet with the tail's
+     rc). Status semantics (the tail's rc wins; `exit 7 | cat` is 0; `false | true`
+     is 0 and `true | false` is 1; an assignment stage leaks nothing into the
+     parent; a builtin stage's rc is not the tail's; pipelines inside lists). The
+     wish side of every pipeline probe runs under timeout 10 — if a future edit
+     leaks a write end again, the battery FAILS instead of hanging CI.
+  3. Honesty pin: brace groups as NON-first pipeline stages (`echo hi | { cat; }`)
+     run 127 wish-side — the pre-parser only extracts a brace group at segment
+     start, so the stage's `{` lands in argv. Bash runs the group as the stage.
+     Queued for a later round (below).
+  4. Gates: unit harness 285 checks; the r35 battery 25 checks, 0 failures;
+     r25-r34 all green; zh-TW 0 errors; clippy -D warnings green on winrterminal.
+     The Windows half compiles only on CI (MSVC) — and the identical fix already
+     compiled and smoke-tested green on the windows runner in the standalone wish
+     repo, so the one-liner is proven on the real compiler too.
+- Code commit `33f188b`, patch build run 53165224393 (recorded before CI could
+  confirm, the r34 discipline); the patch-2 prerelease asset rebuilds on the green
+  run, same as every tick.
+- NEXT (round 36): the honest queue — (a) **pattern-side \N backrefs** in the engine
+  (carried from 35; the backtracker can verify a \N candidate against its recorded
+  span); (b) **brace groups as pipeline stages** (the pin above makes this a natural
+  follow-up — teach the pre-parser to hand the block to the stage); (c) **find
+  -exec and -prune** on the r33 tree (carried); (d) **${v/pat/rep}** substitution
+  operators (carried); (e) **wish job tables** (jobs/fg/bg over the Windows job
+  objects). Same discipline: probes first, replica battery, gates before the push.
+  If the user steers elsewhere, anything else queues on request.
+
 - Round 34 shipped, green (2027-01-01, this tick): **wutils round 34 — the expander
   error signal, the ${@:o:l} positional slices, and sed \1..\9 replacement backrefs**,
   the whole round-33 queue in one round. What landed (details in the changelog):
