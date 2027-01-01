@@ -10,6 +10,23 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### wutils round 35 — the pipeline write-end fix
+
+- **the pipe write-end fix** (wish_exec.c): `exec_pipeline_win` closed its copy of a
+  stage's pipe write end only when the stage was the LAST one, so for
+  `builtin | external` the parent kept the write end alive after the writer stage
+  exited — the reader never saw EOF and the pipeline hung forever (found by the
+  standalone wish spin-out's CI smoke test, fixed there first; WinRust's bundled
+  copy had the identical bug at the identical line). The close is now unconditional
+  for every stage that owns the write end, exactly like the POSIX executor, which
+  always did this right (`if (!last) close(pfd[1])`). Battery: verify_replica_r35.sh
+  pins the pipeline contract live against bash 5.2 through the POSIX executor —
+  wiring and EOF (15 probes, wish side under timeout so a future leak FAILS instead
+  of hanging CI), status semantics (the tail's rc wins, `exit 7 | cat` is 0, an
+  assignment stage leaks nothing, a missing middle command is quiet), and one
+  honesty pin: brace groups as NON-first pipeline stages still run 127 wish-side
+  (the pre-parser only extracts them at segment start; queued for a later round).
+
 ### wutils round 34 — the expander error signal, positional slices, and sed backrefs
 
 - **the double-expansion fix** (wish_exec.c): the pipeline executor expanded a plain

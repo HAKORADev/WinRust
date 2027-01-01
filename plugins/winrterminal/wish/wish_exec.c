@@ -1195,7 +1195,9 @@ static int exec_pipeline_win(Cmd *cmds, int bg) {
         if (err_open && err != INVALID_HANDLE_VALUE && err != out) CloseHandle(err);
         if (prev_read != INVALID_HANDLE_VALUE) CloseHandle(prev_read);
         prev_read = next_read;
-        if (last && next_write != INVALID_HANDLE_VALUE) CloseHandle(next_write);
+        /* the parent's copy of the write end must die with the stage that wrote into
+         * it — the next stage's EOF depends on it (the ci smoke-test hang) */
+        if (next_write != INVALID_HANDLE_VALUE) CloseHandle(next_write);
     }
 
     if (tail_handle) status = wait_handle(tail_handle);
