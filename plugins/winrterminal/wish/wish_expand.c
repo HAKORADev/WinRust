@@ -43,13 +43,22 @@ static void env_slot_add(char *entry) {
     g_env_slots[g_env_slots_n++].entry = entry;
 }
 
-void shell_setenv(const char *name, const char *value) {
+int shell_setenv(const char *name, const char *value) {
+    /* readonly names refuse every write, array references included (bash:
+     * "r1: readonly variable") */
+    char robase[128];
+    wish_attr_base(name, robase, sizeof robase);
+    if (wish_attr_is_ro(robase)) {
+        fprintf(stderr, "wish: %s: readonly variable\n", robase);
+        return 1;
+    }
     /* array forms never touch the environment (bash keeps arrays out of env too):
      * a NAME[N] reference writes that element (creating the array when needed), a bare
      * name that already IS an array writes its element 0 */
     if (strchr(name, '[')) {
         /* NAME[N]=value: the subscript is arithmetic (digits, $i, i+1, a bare name —
-         * bash evaluates assignment subscripts too, an unset name counting 0) */
+         * bash evaluates assignment subscripts too, an unset name counting 0); a
+         * negative subscript counts from the span, beyond it is the error */
         const char *lb = strchr(name, '[');
         const char *rb = strchr(lb, ']');
         size_t nl = (size_t)(lb - name);
@@ -61,17 +70,30 @@ void shell_setenv(const char *name, const char *value) {
                 char sub[32];
                 memcpy(sub, lb + 1, sl); sub[sl] = 0;
                 long v = -1;
-                if (sub[0] >= '0' && sub[0] <= '9') v = strtol(sub, NULL, 10);
+                int parsed = 0;
+                if (sub[0] >= '0' && sub[0] <= '9') { v = strtol(sub, NULL, 10); parsed = 1; }
+                else if (sub[0] == '-' && sub[1] >= '0' && sub[1] <= '9') { v = strtol(sub, NULL, 10); parsed = 1; }
                 else {
                     char *a = wish_arith(sub);
-                    if (a) { v = strtol(a, NULL, 10); free(a); }
+                    if (a) { v = strtol(a, NULL, 10); free(a); parsed = 1; }
                 }
-                if (v >= 0) wish_array_set_elem(base, v, value);
+                if (parsed && v < 0) {
+                    long r = wish_array_resolve(base, v);
+                    if (r < 0) { fprintf(stderr, "wish: %s[%s]: bad array subscript\n", base, sub); return 1; }
+                    else wish_array_set_elem(base, r, value);
+                } else if (v >= 0) {
+                    wish_array_set_elem(base, v, value);
+                }
             }
         }
-        return;
+        return 0;
     }
-    if (wish_array_exists(name)) { wish_array_set_elem(name, 0, value); return; }
+    char *intbuf = NULL;
+    if (wish_attr_is_int(name)) { /* declare -i: the value re-evaluates arithmetically */
+        intbuf = wish_arith(value);
+        if (intbuf) value = intbuf;
+    }
+    if (wish_array_exists(name)) { wish_array_set_elem(name, 0, value); free(intbuf); return 0; }
 #ifdef _WIN32
     _putenv_s(name, value);
 #else
@@ -80,7 +102,8 @@ void shell_setenv(const char *name, const char *value) {
         size_t need = strlen(name) + strlen(value) + 2;
         if (strlen(old) + 1 >= need) { /* the value fits: rewrite in place, no orphan */
             sprintf(old, "%s=%s", name, value);
-            return;
+            free(intbuf);
+            return 0;
         }
         /* putenv below orphans the old string: free it and remember the new one */
     }
@@ -96,6 +119,8 @@ void shell_setenv(const char *name, const char *value) {
         env_slot_add(e);
     }
 #endif
+    free(intbuf);
+    return 0;
 }
 
 /* ------------------------------------------------------- the field builder --- */
@@ -383,6 +408,118 @@ static char *scan_subscript(const char **pp) {
     return buf_take(&raw);
 }
 
+/* scans a slice offset/length word up to ':' or '}', nested-expansion aware */
+static char *scan_slice_word(const char **pp) {
+    const char *p = *pp;
+    Buf raw; buf_init(&raw);
+    while (*p && *p != ':' && *p != '}') {
+        if (*p == '\\' && p[1]) { buf_putc(&raw, *p); buf_putc(&raw, p[1]); p += 2; continue; }
+        if (*p == '$' && (p[1] == '(' || p[1] == '{')) {
+            p++;
+            char opener2 = *p;
+            char *inner = scan_group(&p, opener2);
+            if (!inner) { buf_free(&raw); return NULL; }
+            buf_putc(&raw, '$');
+            buf_putc(&raw, opener2);
+            buf_puts(&raw, inner);
+            buf_putc(&raw, opener2 == '(' ? ')' : '}');
+            free(inner);
+            continue;
+        }
+        buf_putc(&raw, *p++);
+    }
+    if (!*p) { buf_free(&raw); return NULL; }
+    *pp = p;
+    return buf_take(&raw);
+}
+
+/* bash evaluates a slice offset/length word arithmetically after $-expansion */
+static int slice_number(const char *raw, long *val) {
+    if (!raw || !*raw) return 0;
+    char *x = expand_raw_value(raw);
+    if (!x) return 0;
+    int ok = 0;
+    char *a = wish_arith(x);
+    if (a) { *val = strtol(a, NULL, 10); free(a); ok = 1; }
+    free(x);
+    return ok;
+}
+
+/* ${NAME:off[:len]} substring extraction, bash 5.2 probed: a negative offset counts
+ * from the end (beyond the length → empty, no error), a negative length takes the
+ * text up to |len| from the end (the end before the start is just empty, an end
+ * below 0 is the "substring expression < 0" error). Emitted into out. The value
+ * core is shared with the array-element forms (${a[0]:o:l}). */
+static void emit_substring_value(Buf *out, const char *value, long off, int have_len, long len) {
+    long vl = value ? (long)strlen(value) : 0;
+    long start = off < 0 ? vl + off : off;
+    long end = start;
+    if (start >= 0 && start <= vl) {
+        if (have_len) {
+            if (len < 0) {
+                end = vl + len;
+                if (end < 0) {
+                    fprintf(stderr, "wish: %ld: substring expression < 0\n", len);
+                    end = start;
+                } else if (end < start) end = start;
+            } else {
+                end = start + len;
+                if (end > vl) end = vl;
+            }
+        } else {
+            end = vl;
+        }
+        if (end > start) buf_putn(out, value + start, (size_t)(end - start));
+    }
+}
+
+static void emit_substring(Buf *out, const char *nm, long off, int have_len, long len) {
+    emit_substring_value(out, shell_getenv(nm), off, have_len, len);
+}
+
+/* ${arr[@]:off[:len]} / ${arr[*]:off[:len]} — the slice walks RAW indices from the
+ * start (holes print nothing but still occupy the walk, bash probed), a negative
+ * offset counts from the span (one greater than the highest set index), a negative
+ * length is the "substring expression < 0" error for arrays, and a scalar name
+ * slices as a string (bash's ${s[*]:1:2} rule). */
+static void emit_array_slice(Fielder *f, Buf *out, const char *nm, int at, int from_dquote,
+                             long off, int have_len, long len) {
+    if (have_len && len < 0) {
+        /* bash aborts the whole command here (rc 1); wish warns and yields nothing */
+        fprintf(stderr, "wish: %ld: substring expression < 0\n", len);
+        return;
+    }
+    if (!wish_array_exists(nm)) { /* a scalar slices as a string */
+        emit_substring(out, nm, off, have_len, len);
+        if (!at || !from_dquote) f->saw_at = 1;
+        return;
+    }
+    long span = wish_array_span(nm);
+    if (span < 0) span = 0;
+    long start = off < 0 ? span + off : off;
+    if (start < 0) return; /* a negative offset beyond the span is empty (bash probed) */
+    Vec vals; vec_init(&vals); /* owned copies */
+    long printed = 0;
+    for (long k = start; k < span && (!have_len || printed < len); k++) {
+        const char *e = wish_array_get_elem(nm, k);
+        if (!e) continue; /* a hole prints nothing but still occupies the raw walk */
+        vec_push(&vals, wish_strdup(e));
+        printed++;
+    }
+    if (from_dquote && at) {
+        /* "${arr[@]:o:l}": one field per element, empty elements included */
+        walk_flush(f, out, from_dquote);
+        fe_each(f, vals.v, vals.n);
+    } else {
+        for (size_t i = 0; i < vals.n; i++) { /* joined with spaces, then split/glued per quoting */
+            if (i) buf_putc(out, ' ');
+            buf_puts(out, vals.v[i]);
+        }
+        f->saw_at = 1;
+    }
+    vec_free(&vals);
+}
+
 /* ${NAME...} — pp points AT '{'; the substitution lands in *out; pp lands past '}'.
  * f/from_dquote let "${arr[@]}" emit one field per element (bash's "$@" rule). */
 static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote) {
@@ -404,13 +541,21 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
                 }
             } else { /* the subscript is arithmetic: digits, $i, i+1, a bare name — bash's rule */
                 long idx = -2;
+                int parsed = 0;
                 const char *d = sub;
                 if (*d >= '0' && *d <= '9') {
                     idx = strtol(d, NULL, 10);
+                    parsed = 1;
                 } else if (*d) {
                     char *a = wish_arith(sub);
-                    if (a) { idx = strtol(a, NULL, 10); free(a); }
-                } else idx = -2;
+                    if (a) { idx = strtol(a, NULL, 10); free(a); parsed = 1; }
+                }
+                if (parsed && idx < 0) {
+                    /* a negative subscript counts from the span (bash 5.2 probed) */
+                    long r = wish_array_resolve(nm, idx);
+                    if (r < 0) fprintf(stderr, "wish: %s: bad array subscript\n", nm);
+                    else idx = r;
+                }
                 const char *e = idx >= 0 ? wish_array_get_elem(nm, idx) : NULL;
                 if (e) count = (int)strlen(e);
                 else {
@@ -452,34 +597,147 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
         *pp = *pp + 1;
         return;
     }
-    if (*p == '[') { /* ${arr[...]} — an array reference */
+    if (*p == '[') { /* ${arr[...]} — an array reference, with :off[:len] slicing */
         char *sub = scan_subscript(&p);
         if (!sub) { free(nm); fputs("wish: unterminated array subscript\n", stderr); while (*p && *p != '}') p++; if (*p) p++; *pp = p; return; }
-        if (*p == '}') {
-            if (!strcmp(sub, "@") || !strcmp(sub, "*")) {
-                char **vals = NULL;
-                int nvals = array_view(nm, &vals);
-                if (from_dquote && sub[0] == '@') {
-                    /* "${arr[@]}": one field per element, empty elements included */
-                    walk_flush(f, out, from_dquote);
-                    fe_each(f, vals, (size_t)nvals);
-                } else {
-                    for (int i = 0; i < nvals; i++) { /* joined with spaces, then split/glued per quoting */
-                        if (i) buf_putc(out, ' ');
-                        buf_puts(out, vals[i]);
-                    }
-                    f->saw_at = 1;
+        if (*p == '}' || *p == ':') {
+            long off = 0, len = 0, have_slice = 0, have_len = 0;
+            int at_or_star = !strcmp(sub, "@") || !strcmp(sub, "*");
+            if (*p == ':' && at_or_star) { /* ${arr[@]:off[:len]} — the slice forms */
+                p++;
+                char *oraw = scan_slice_word(&p);
+                if (!oraw || !slice_number(oraw, &off)) {
+                    fprintf(stderr, "wish: %s: substring expression < 0\n", nm);
+                    free(oraw); free(sub); free(nm);
+                    while (*p && *p != '}') p++;
+                    if (*p) p++;
+                    *pp = p;
+                    return;
                 }
-                free(vals);
+                free(oraw);
+                if (*p == ':') {
+                    p++;
+                    char *lraw = scan_slice_word(&p);
+                    if (!lraw || !slice_number(lraw, &len)) {
+                        fprintf(stderr, "wish: %s: substring expression < 0\n", nm);
+                        free(lraw); free(sub); free(nm);
+                        while (*p && *p != '}') p++;
+                        if (*p) p++;
+                        *pp = p;
+                        return;
+                    }
+                    free(lraw);
+                    have_len = 1;
+                }
+                have_slice = 1;
+            }
+            if (!at_or_star && *p == ':') { /* the ':' belongs to the element forms below */
+                have_slice = 0;
+            }
+            if (at_or_star) {
+                if (have_slice) {
+                    emit_array_slice(f, out, nm, sub[0] == '@', from_dquote, off, (int)have_len, len);
+                } else {
+                    char **vals = NULL;
+                    int nvals = array_view(nm, &vals);
+                    if (from_dquote && sub[0] == '@') {
+                        /* "${arr[@]}": one field per element, empty elements included */
+                        walk_flush(f, out, from_dquote);
+                        fe_each(f, vals, (size_t)nvals);
+                    } else {
+                        for (int i = 0; i < nvals; i++) { /* joined with spaces, then split/glued per quoting */
+                            if (i) buf_putc(out, ' ');
+                            buf_puts(out, vals[i]);
+                        }
+                        f->saw_at = 1;
+                    }
+                    free(vals);
+                }
             } else {
                 long idx = -2;
+                int parsed = 0;
                 const char *d = sub;
                 if (*d >= '0' && *d <= '9') {
                     idx = strtol(d, NULL, 10); /* the fast path */
+                    parsed = 1;
                 } else if (*d) {
                     /* the subscript is arithmetic: $i, i+1, a bare name — bash's rule */
                     char *a = wish_arith(sub);
-                    if (a) { idx = strtol(a, NULL, 10); free(a); }
+                    if (a) { idx = strtol(a, NULL, 10); free(a); parsed = 1; }
+                }
+                if (parsed && idx < 0) {
+                    /* a negative subscript counts from the span (bash 5.2 probed);
+                     * beyond it is bash's "bad array subscript" error */
+                    long r = wish_array_resolve(nm, idx);
+                    if (r < 0) fprintf(stderr, "wish: %s: bad array subscript\n", nm);
+                    else idx = r;
+                }
+                if (*p == ':') {
+                    /* ${a[N]:-w} and ${a[N]:o[:l]} run on the ELEMENT value (bash
+                     * probed); := :+: ? on an element stay honest rejections */
+                    p++;
+                    const char *ev = NULL;
+                    if (idx >= 0) ev = wish_array_get_elem(nm, idx);
+                    else if (idx == 0 && !wish_array_exists(nm)) ev = shell_getenv(nm);
+                    if (*p == '-' || *p == '=' || *p == '+' || *p == '?') {
+                        if (*p != '-') {
+                            free(sub);
+                            free(nm);
+                            fputs("wish: unsupported ${arr[...]} form\n", stderr);
+                            while (*p && *p != '}') p++;
+                            if (*p) p++;
+                            *pp = p;
+                            return;
+                        }
+                        p++;
+                        char *raw = scan_word_to_brace(&p); /* consumes the closing } */
+                        if (!raw) { free(sub); free(nm); fputs("wish: unterminated ${\n", stderr); *pp = p; return; }
+                        char *w = expand_raw_value(raw);
+                        free(raw);
+                        if (ev && *ev) buf_puts(out, ev);
+                        else buf_puts(out, w);
+                        free(w);
+                        free(sub);
+                        free(nm);
+                        *pp = p;
+                        return;
+                    } else {
+                        char *oraw = scan_slice_word(&p);
+                        long off = 0, len = 0;
+                        int have_len = 0;
+                        if (!oraw || !slice_number(oraw, &off)) {
+                            fprintf(stderr, "wish: %s: substring expression < 0\n", nm);
+                            free(oraw); free(sub); free(nm);
+                            while (*p && *p != '}') p++;
+                            if (*p) p++;
+                            *pp = p;
+                            return;
+                        }
+                        free(oraw);
+                        if (*p == ':') {
+                            p++;
+                            char *lraw = scan_slice_word(&p);
+                            if (!lraw || !slice_number(lraw, &len)) {
+                                fprintf(stderr, "wish: %s: substring expression < 0\n", nm);
+                                free(lraw); free(sub); free(nm);
+                                while (*p && *p != '}') p++;
+                                if (*p) p++;
+                                *pp = p;
+                                return;
+                            }
+                            free(lraw);
+                            have_len = 1;
+                        }
+                        emit_substring_value(out, ev, off, have_len, len);
+                    }
+                    free(sub);
+                    free(nm);
+                    if (*p == '}') { *pp = p + 1; return; }
+                    fputs("wish: unsupported ${arr[...]} form\n", stderr);
+                    while (*p && *p != '}') p++;
+                    if (*p) p++;
+                    *pp = p;
+                    return;
                 }
                 if (idx >= 0) {
                     const char *e = wish_array_get_elem(nm, idx);
@@ -488,13 +746,17 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
                         const char *v = shell_getenv(nm);
                         if (v) buf_puts(out, v);
                     }
-                } else if (*sub) {
+                } else if (!parsed && *sub) {
                     fprintf(stderr, "wish: %s[%s]: bad array subscript\n", nm, sub);
                 }
             }
             free(sub);
             free(nm);
-            *pp = p + 1;
+            if (*p == '}') { *pp = p + 1; return; }
+            fputs("wish: unsupported ${arr[...]} form\n", stderr);
+            while (*p && *p != '}') p++;
+            if (*p) p++;
+            *pp = p;
             return;
         }
         free(sub);
@@ -524,7 +786,46 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
     if (*p == ':') {
         p++;
         if (*p == '-' || *p == '=' || *p == '+' || *p == '?') { op = *p++; }
-        else { free(nm); fputs("wish: unsupported ${...} form\n", stderr); while (*p && *p != '}') p++; if (*p) p++; *pp = p; return; }
+        else { /* ${NAME:off[:len]} — substring extraction, bash-probed */
+            char *oraw = scan_slice_word(&p);
+            long off = 0, len = 0;
+            int have_len = 0;
+            if (!oraw || !slice_number(oraw, &off)) {
+                fprintf(stderr, "wish: %s: substring expression < 0\n", nm);
+                free(oraw); free(nm);
+                while (*p && *p != '}') p++;
+                if (*p) p++;
+                *pp = p;
+                return;
+            }
+            free(oraw);
+            if (*p == ':') {
+                p++;
+                char *lraw = scan_slice_word(&p);
+                if (!lraw || !slice_number(lraw, &len)) {
+                    fprintf(stderr, "wish: %s: substring expression < 0\n", nm);
+                    free(lraw); free(nm);
+                    while (*p && *p != '}') p++;
+                    if (*p) p++;
+                    *pp = p;
+                    return;
+                }
+                free(lraw);
+                have_len = 1;
+            }
+            if (*p != '}') {
+                free(nm);
+                fputs("wish: unsupported ${...} form\n", stderr);
+                while (*p && *p != '}') p++;
+                if (*p) p++;
+                *pp = p;
+                return;
+            }
+            emit_substring(out, nm, off, have_len, len);
+            free(nm);
+            *pp = p + 1;
+            return;
+        }
     } else if (*p == '#' || *p == '%') {
         op = *p;
         p++;

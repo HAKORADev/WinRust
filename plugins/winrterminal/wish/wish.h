@@ -123,7 +123,7 @@ void ctx_shift(int n);
 const char *shell_getenv(const char *name);
 /* writes a variable (exports it — wish keeps one flat exported variable space). An
  * existing array name writes its element 0; a NAME[N] form writes that element. */
-void shell_setenv(const char *name, const char *value);
+int shell_setenv(const char *name, const char *value); /* 0 ok, 1 refused (a readonly name) */
 
 /* --------------------------------------------------------------- arrays --- */
 /* Bash-flavoured arrays live in a shell-side table, never in the child environment
@@ -138,10 +138,24 @@ void wish_array_set_elem(const char *name, long idx, const char *value); /* grow
 const char *wish_array_get_elem(const char *name, long idx); /* NULL when unset or out of range */
 void wish_array_unset(const char *name);
 void wish_array_clear_elem(const char *name, long idx);
+/* the slice span: one greater than the highest SET index (bash's "one greater than
+ * the maximum specified parameter") — -1 when not an array */
+long wish_array_span(const char *name);
+/* a negative subscript counts from the span; -1 when |idx| exceeds it */
+long wish_array_resolve(const char *name, long idx);
 /* subshell isolation: snapshot() takes the current table out of the way, rollback()
  * frees what the subshell built and puts the snapped table back. Nestable. */
 void wish_array_snapshot(void);
 void wish_array_rollback(void);
+
+/* declare attributes wish tracks: -i re-evaluates assigned values arithmetically,
+ * -r refuses writes and unset (bash's "readonly variable") */
+void wish_attr_set_int(const char *name);
+void wish_attr_set_ro(const char *name);
+int wish_attr_is_int(const char *name);
+int wish_attr_is_ro(const char *name);
+void wish_attr_drop(const char *name);
+void wish_attr_base(const char *name, char *base, size_t basen); /* arr[3] → arr */
 
 /* ---------------------------------------------------------------------- glob --- */
 /* Pure pattern matcher: * ? [abc] [!abc] [a-z]. No ** , no brace expansion. */
@@ -185,6 +199,7 @@ int bi_shift(char **argv);
 int bi_eval(char **argv);
 int bi_source(char **argv);
 int bi_local(char **argv);
+int bi_declare(char **argv); /* typeset is the same builtin */
 int bi_break(char **argv, int is_continue);
 int bi_return(char **argv);
 

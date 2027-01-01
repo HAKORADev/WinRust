@@ -144,7 +144,9 @@ check "tree/f1.txt
 tree/sub/f2.txt
 tree/words.txt" sh -c './wutils find tree -iname "*.TXT"'
 check "5" sh -c './wutils find tree -type f | wc -l'
-checkrc 2 ./wutils find tree -perm 777
+# r33 moved find to GNU fidelity: an unknown predicate exits 1 (probed on GNU find,
+# was 2 under the old flat-predicate parser)
+checkrc 1 ./wutils find tree -perm 777
 
 # ---------------------------------------------- the wave-1 gap-fills ---
 check "tree:

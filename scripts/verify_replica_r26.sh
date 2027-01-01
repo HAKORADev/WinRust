@@ -115,9 +115,10 @@ x2" ./wutils ls a                             # piped output is one per line, li
 checkrc 1 ./wutils ls a/no-such-file
 
 # ls -l shape: mode, size, date, name — no owners on Windows, same columns here
+# (the year stays wildcarded: the pin is the SHAPE, and the clock rolled into 2027)
 ll="$(./wutils ls -l a/f1.txt)"
 case "$ll" in
-    "-rw"*" "*"2026-"*" "*a/f1.txt) ;;
+    -rw*" "*20[0-9][0-9]-*" "*a/f1.txt) ;;
     *) echo "FAIL: ls -l shape [$ll]"; fails=$((fails + 1)) ;;
 esac
 

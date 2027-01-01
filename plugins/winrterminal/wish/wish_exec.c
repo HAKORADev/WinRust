@@ -44,7 +44,7 @@ int g_busy = 0; /* a child/pipeline is running: the Ctrl+C handler stays quiet t
 enum {
     B_NONE = 0, B_CD, B_PWD, B_ECHO, B_EXIT, B_EXPORT, B_UNSET, B_ENV, B_SET,
     B_WHICH, B_TYPE, B_CLEAR, B_HELP,
-    B_TEST, B_PRINTF, B_READ, B_EVAL, B_SOURCE, B_LOCAL, B_SHIFT, B_BREAK, B_CONTINUE, B_RETURN
+    B_TEST, B_PRINTF, B_READ, B_EVAL, B_SOURCE, B_LOCAL, B_DECLARE, B_SHIFT, B_BREAK, B_CONTINUE, B_RETURN
 };
 
 static int builtin_id(const char *name) {
@@ -67,6 +67,7 @@ static int builtin_id(const char *name) {
     if (!strcmp(name, "eval")) return B_EVAL;
     if (!strcmp(name, "source") || !strcmp(name, ".")) return B_SOURCE;
     if (!strcmp(name, "local")) return B_LOCAL;
+    if (!strcmp(name, "declare") || !strcmp(name, "typeset")) return B_DECLARE;
     if (!strcmp(name, "shift")) return B_SHIFT;
     if (!strcmp(name, "break")) return B_BREAK;
     if (!strcmp(name, "continue")) return B_CONTINUE;
@@ -221,7 +222,15 @@ static void print_env(void); /* forward: defined below */
 
 static int bi_unset(char **argv) {
     for (int i = 1; argv[i]; i++) {
-        /* array forms: NAME drops the whole array, NAME[N] clears one element */
+        /* readonly names refuse unset like any other write (bash: "cannot unset") */
+        char robase[128];
+        wish_attr_base(argv[i], robase, sizeof robase);
+        if (wish_attr_is_ro(robase)) {
+            fprintf(stderr, "wish: unset: %s: cannot unset: readonly variable\n", robase);
+            return 1;
+        }
+        /* array forms: NAME drops the whole array, NAME[N] clears one element (a
+         * negative N counts from the span, bash probed) */
         const char *lb = strchr(argv[i], '[');
         if (lb && lb != argv[i] && lb[strlen(lb) - 1] == ']' && lb[1]) {
             char base[128];
@@ -230,17 +239,24 @@ static int bi_unset(char **argv) {
                 memcpy(base, argv[i], nl); base[nl] = 0;
                 char *end = NULL;
                 long idx = strtol(lb + 1, &end, 10);
-                if (wish_is_name(base) && end && *end == ']' && !end[1] && idx >= 0) {
-                    wish_array_clear_elem(base, idx);
-                    continue;
+                if (wish_is_name(base) && end && *end == ']' && !end[1]) {
+                    if (idx < 0) idx = wish_array_resolve(base, idx);
+                    if (idx >= 0) {
+                        wish_array_clear_elem(base, idx);
+                        continue;
+                    }
+                    fprintf(stderr, "wish: %s[%s]: bad array subscript\n", base, lb + 1);
+                    return 1;
                 }
             }
         }
         frame_unset(argv[i]); /* a local of an enclosing function goes first */
         if (wish_array_exists(argv[i])) {
             wish_array_unset(argv[i]);
+            wish_attr_drop(argv[i]);
             continue;
         }
+        wish_attr_drop(argv[i]);
 #ifdef _WIN32
         _putenv_s(argv[i], "");
         SetEnvironmentVariableA(argv[i], NULL); /* really remove it */
@@ -338,8 +354,12 @@ static int bi_help(void) {
         "          ${VAR:=def} ${VAR:?msg} ${#VAR} ${VAR#pat} ${VAR##pat} ${VAR%pat} ${VAR%%pat}\n"
         "          $((expr))  ((expr))   arithmetic: + - * / % ** ( ) < <= > >= == != && || ! & | ^ << >>\n"
         "          arr=(a b c)            create/replace an array; arr+=(x y) appends\n"
-        "          arr[0]=v               set one element (0-based; holes read empty)\n"
+        "          arr[0]=v  arr[-1]=v    set one element (0-based, or from the end; holes read empty)\n"
         "          \"${arr[@]}\"           the elements, one argument each; ${#arr[@]} is the count\n"
+        "          \"${arr[@]:2:3}\"       a slice: from index 2, 3 elements (negative = from the end)\n"
+        "          ${s:2:3}  ${s: -2}     substring of a scalar (the same offset rules)\n"
+        "          declare -a arr         mark an array (typeset too); -i integer, -r readonly,\n"
+        "                                 -x export, -p prints the current form\n"
         "          'lit'  \"exp $VAR\"      quotes; globs: * ? [abc] [!abc] [a-z]\n"
         "          ~ ~/path               the home folder (unquoted words)\n"
         "\n"
@@ -352,7 +372,7 @@ static int bi_help(void) {
         "          [[ expr ]]             test without word splitting; == matches globs\n"
         "\n"
         "builtins: cd pwd echo exit export unset env set which type clear help\n"
-        "          test [ printf read eval source . local shift break continue return\n"
+        "          test [ printf read eval source . local declare typeset shift break continue return\n"
         "\n"
         "options:  echo -n -e -E; set -e (errexit; unwinds scripts, returns to the prompt\n"
         "          interactively); set -- words sets \"$@\"\n"
@@ -390,6 +410,7 @@ int run_builtin_argv(char **argv) {
         case B_EVAL: return bi_eval(argv);
         case B_SOURCE: return bi_source(argv);
         case B_LOCAL: return bi_local(argv);
+        case B_DECLARE: return bi_declare(argv);
         case B_SHIFT: return bi_shift(argv);
         case B_BREAK: return bi_break(argv, 0);
         case B_CONTINUE: return bi_break(argv, 1);
@@ -475,14 +496,15 @@ static Word *split_assigns(Word *words, Vec *assigns) {
 /* applies one NAME=VALUE string to the shell: plain names set, a trailing '+' in the name
  * appends (x+=v, and for an existing array appends to its element 0 like bash), a NAME[N]
  * name writes that element. All of it routes through shell_setenv's array hooks. */
-static void apply_one_assign(char *a) {
+/* applies one NAME=VALUE string; returns 1 when the write was refused (readonly) */
+static int apply_one_assign(char *a) {
     char *eq = strchr(a, '=');
-    if (!eq) return;
+    if (!eq) return 0;
     size_t nl = (size_t)(eq - a);
     int append = nl > 0 && a[nl - 1] == '+';
     if (append) nl--;
     char name[160];
-    if (nl == 0 || nl >= sizeof name) return;
+    if (nl == 0 || nl >= sizeof name) return 0;
     memcpy(name, a, nl); name[nl] = 0;
     if (append) {
         Buf b; buf_init(&b);
@@ -490,11 +512,11 @@ static void apply_one_assign(char *a) {
         if (old) buf_puts(&b, old);
         buf_puts(&b, eq + 1);
         char *nv = buf_take(&b);
-        shell_setenv(name, nv);
+        int r = shell_setenv(name, nv);
         free(nv);
-    } else {
-        shell_setenv(name, eq + 1);
+        return r;
     }
+    return shell_setenv(name, eq + 1);
 }
 
 typedef struct AssignSave { char *name; char *old; int had; } AssignSave;
@@ -1058,7 +1080,7 @@ static int exec_pipeline_win(Cmd *cmds, int bg) {
             for (size_t k = 0; k < assigns[i].n; k++) {
                 char *a = assigns[i].v[k];
                 if (!strcmp(a, WISH_ARRAY_ERR)) { errst = 2; continue; }
-                apply_one_assign(a);
+                if (apply_one_assign(a)) errst = 1; /* a refused readonly write, bash's rc */
             }
             free_assigns(assigns, n);
             free_all(argvs, n);
@@ -1425,7 +1447,7 @@ static int exec_pipeline_posix(Cmd *cmds, int bg) {
             for (size_t k = 0; k < assigns[i].n; k++) {
                 char *a = assigns[i].v[k];
                 if (!strcmp(a, WISH_ARRAY_ERR)) { errst = 2; continue; }
-                apply_one_assign(a);
+                if (apply_one_assign(a)) errst = 1; /* a refused readonly write, bash's rc */
             }
             if (prev_read >= 0) close(prev_read);
             if (!last) close(pfd[1]);

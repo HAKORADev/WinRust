@@ -10,6 +10,67 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### wutils round 33 — find's expression tree, array slices, and declare/typeset
+
+- **find grew a real expression tree** (wu_wave2.c): the flat ANDed predicate struct is
+  gone; `-name -iname -type -mtime -newer` are tests, `-print -delete` are actions, and
+  `!` `-a`/`-and` `-o`/`-or` plus `( )` grouping parse with GNU's precedence (`!` over
+  `-a` over `-o`, adjacent terms join with an implicit `-a`). Evaluation is GNU's
+  left-to-right short-circuit per file, and actions fire in order and return their
+  success — `-print` and `-delete` gate what follows them, `find . -name '*.md' -o -name
+  '*.txt' -print` prints only the txt side (the trailing `-print` binds inside the `-o`
+  right operand), and with no action anywhere the whole tree is wrapped as
+  `( expr ) -a -print`. `-maxdepth` is the global option GNU accepts anywhere in the
+  expression (after tests too). `-delete` anywhere makes the walk depth-first
+  (children before their directory) and suppresses the implicit wrap; the literal `.`
+  start point is never deleted, silently, like GNU; delete failures report
+  `find: cannot delete 'P': reason` with the real errno text (the Windows wrappers
+  now map GetLastError to errno) and keep walking. Parse errors carry GNU's wording
+  and exit 1 (`unknown predicate`, `missing argument to`, the expecting-`)'` message,
+  `you have too many ')'`, `expected an expression after '-o'/'-a'/'!'`, the
+  binary-operator-with-nothing-before-it shape, and `paths must precede expression`) —
+  the old rc 2 is GNU's rc 1 now. The r33 battery diffs every expression LIVE against
+  real GNU find on the same tree (output sorted both sides; GNU walks directory order,
+  wutils walks sorted).
+- **`${arr[@]:o:l}` slices and negative subscripts** (wish_expand.c/ctrl): the slice
+  walks RAW indices — holes print nothing but still occupy the walk — a negative offset
+  counts from the span (one greater than the highest SET index; holes at the top lower
+  it), a negative offset beyond the span is empty without error, and a negative length
+  is bash's `N: substring expression < 0` error for arrays. `arr[-1]` reads from the
+  end everywhere (subscripts, `${#arr[-1]}`, `(( arr[-1] += 2 ))`, `arr[-1]=v`,
+  `unset arr[-1]`), with beyond-the-span reads erroring `NAME: bad array subscript`
+  like bash. Offsets and lengths are arithmetic (`${a[@]:n}`, `${a[@]:n+1}`,
+  `${a[@]:$(echo 1)}`); `"${a[@]:o:l}"` yields one field per element; `${a[*]:o:l}`
+  joins; a scalar name slices as a string (bash's `${s[*]:1:2}` rule).
+- **scalar `${s:o:l}` substrings**: a negative offset counts from the end (beyond the
+  length → empty, no error), a negative length takes the text up to |len| from the end
+  (an end below 0 is the error), lengths clamp, and the offset/length evaluate
+  arithmetically. `${a[N]:-default}` and `${a[N]:o:l}` run on the element value; the
+  other operator forms on a single element stay honest rejections.
+- **declare/typeset basics** (wish_ctrl.c): `-a` marks or converts (a scalar becomes
+  element 0, a re-declare preserves, `declare x=(a b)` arrays without `-a` like bash),
+  plain assigns, `-i` integer (the value re-evaluates arithmetically on every later
+  assignment, self-references included), `-r` readonly (every write and unset refuses
+  with `readonly variable` / `cannot unset`, the initial assign still lands, a refused
+  plain assignment is rc 1), `-x` plain export, `-p` prints `declare -- n="v"` /
+  `declare -i n="7"` / `declare -a a=([0]="x" [2]="c")` (holes keep their indices) with
+  `not found` rc 1 for unknown names; `typeset` is the same builtin. Inside a function
+  a scalar declare is frame-local like bash's. The help text covers the new forms and
+  stays honest about the subset.
+- **two battery-pinned divergences, stated not hidden**: bash aborts the whole command
+  when an array slice gets a negative length or a subscript reads beyond the span (rc
+  1) — wish's expander cannot abort a command, so it warns on stderr, yields an empty
+  expansion and the command still runs (rc 0); and bash treats a non-numeric array
+  element in `(( ))` as an error while wish coerces it to 0 (the r32 arithmetic
+  behaviour).
+- **gates**: the unit harness stays at 285 checks; **verify_replica_r33.sh** (new, 100
+  checks: 22 live GNU-find expression diffs + 4 live delete diffs, 14 GNU-shaped error
+  rcs, 25 live-bash array/slice pairs, 6 scalar-substring pairs, 21 declare pairs,
+  divergence pins, wish end-to-end); r25-r32 all green (r26's `ls -l` shape pin lost
+  its hard-coded 2026 — the clock rolled into 2027; r27's `-perm` pin moved to GNU's
+  rc 1); ASan/UBSan/LSan clean over the new find, slice, declare and error flows;
+  zh-TW 0 errors; clippy `-D warnings` green on both gates.
+
 ### wutils round 32 — wish arrays, the printf applet, and ( ) groups in -E
 
 - **wish arrays** (patch 2, round 32): the biggest missing bash chunk is in. `arr=(a b c)`

@@ -85,8 +85,9 @@ static ArrayVar *array_get_or_create(const char *name) {
     return a;
 }
 
-/* parses "base[N]" (digits only) from s; 0 ok with the base and index out, -1 when the
- * form is not an array reference at all, -2 when it looks like one but is malformed */
+/* parses "base[N]" (digits, a negative index resolves at the call site) from s; 0 ok
+ * with the base and index out, -1 when the form is not an array reference at all,
+ * -2 when it looks like one but is malformed */
 static int array_parse_ref(const char *s, char *base, size_t basen, long *idx) {
     const char *lb = strchr(s, '[');
     if (!lb) return -1;
@@ -98,7 +99,7 @@ static int array_parse_ref(const char *s, char *base, size_t basen, long *idx) {
     char *end = NULL;
     long v = strtol(lb + 1, &end, 10);
     if (!end || *end != ']' || end[1]) return -2;
-    if (v < 0) return -2; /* negative subscripts are not in the honest subset */
+    /* a negative index is legal: it resolves against the span at the call site */
     *idx = v;
     return 0;
 }
@@ -109,7 +110,13 @@ static const char *array_lookup(const char *name) {
     char base[128];
     long idx = 0;
     int r = array_parse_ref(name, base, sizeof base, &idx);
-    if (r == 0) return wish_array_get_elem(base, idx);
+    if (r == 0) {
+        if (idx < 0) {
+            idx = wish_array_resolve(base, idx);
+            if (idx < 0) return NULL;
+        }
+        return wish_array_get_elem(base, idx);
+    }
     if (r == -1) { /* plain name: element 0 of an array, if it is one */
         ArrayVar *a = array_find(name);
         if (!a) return NULL;
@@ -137,6 +144,82 @@ int wish_array_len(const char *name) {
     ArrayVar *a = array_find(name);
     if (!a) return -1;
     return (int)a->elems.n;
+}
+
+/* bash's span for slices and negative subscripts: one greater than the maximum
+ * specified (highest SET) index — unset holes at the top lower it (bash 5.2 probed:
+ * (a b c d) unset a[3] makes ${a[@]: -1} address index 2). -1 when not an array. */
+long wish_array_span(const char *name) {
+    ArrayVar *a = array_find(name);
+    if (!a) return -1;
+    for (size_t i = a->elems.n; i > 0; i--)
+        if (a->elems.v[i - 1]) return (long)i;
+    return 0;
+}
+
+/* a negative subscript counts from the span (bash: "one greater than the maximum
+ * specified parameter"); -1 when |idx| exceeds it — the caller decides whether that
+ * is the silent-empty slice case or bash's "bad array subscript" error */
+long wish_array_resolve(const char *name, long idx) {
+    if (idx >= 0) return idx;
+    long span = wish_array_span(name);
+    if (span < 0) return -1;
+    long r = span + idx;
+    return r >= 0 ? r : -1;
+}
+
+/* ------- declare attributes: integer (-i) and readonly (-r), bash probed -------
+ * -i re-evaluates every assigned value arithmetically (declare -i n=3+4 → 7, then
+ * plain n=5+1 → 6); -r refuses writes and unset ("readonly variable"). Only what the
+ * r32+ table can honestly support: no export/trace/local-attr tracking. */
+typedef struct AttrVar {
+    char *name;
+    int isint;
+    int isro;
+    struct AttrVar *next;
+} AttrVar;
+static AttrVar *g_attrs = NULL;
+
+static AttrVar *attr_find(const char *name) {
+    for (AttrVar *a = g_attrs; a; a = a->next)
+        if (!strcmp(a->name, name)) return a;
+    return NULL;
+}
+
+static AttrVar *attr_get_or_create(const char *name) {
+    AttrVar *a = attr_find(name);
+    if (a) return a;
+    a = (AttrVar *)calloc(1, sizeof(AttrVar));
+    if (!a) { fputs("wish: out of memory\n", stderr); exit(2); }
+    a->name = wish_strdup(name);
+    a->next = g_attrs;
+    g_attrs = a;
+    return a;
+}
+
+void wish_attr_set_int(const char *name) { attr_get_or_create(name)->isint = 1; }
+void wish_attr_set_ro(const char *name) { attr_get_or_create(name)->isro = 1; }
+int wish_attr_is_int(const char *name) { AttrVar *a = attr_find(name); return a && a->isint; }
+int wish_attr_is_ro(const char *name) { AttrVar *a = attr_find(name); return a && a->isro; }
+void wish_attr_drop(const char *name) {
+    for (AttrVar **pv = &g_attrs; *pv; pv = &(*pv)->next) {
+        if (!strcmp((*pv)->name, name)) {
+            AttrVar *a = *pv;
+            *pv = a->next;
+            free(a->name);
+            free(a);
+            return;
+        }
+    }
+}
+
+/* the base name of a reference: "arr[3]" → "arr", anything else unchanged */
+void wish_attr_base(const char *name, char *base, size_t basen) {
+    const char *lb = strchr(name, '[');
+    size_t nl = lb ? (size_t)(lb - name) : strlen(name);
+    if (nl >= basen) nl = basen - 1;
+    memcpy(base, name, nl);
+    base[nl] = 0;
 }
 
 void wish_array_replace(const char *name, char *const *elems, int n) {
@@ -2057,6 +2140,159 @@ int bi_local(char **argv) {
         if (frame_local(argv[i])) bad = 1;
     }
     return bad ? 1 : 0;
+}
+
+/* declare/typeset: -a arrays (with a =( ) initializer or a scalar becoming element 0),
+ * plain scalar assigns, -i integer (values re-evaluate arithmetically on every assign),
+ * -r readonly, -x plain environment assignment, -p prints the variable. Inside a
+ * function a scalar declare is frame-local like bash's; arrays and the attribute marks
+ * are global (honest subset). */
+int bi_declare(char **argv) {
+    int aflag = 0, iflag = 0, rflag = 0, xflag = 0, pflag = 0;
+    int i = 1;
+    for (; argv[i]; i++) {
+        const char *a = argv[i];
+        if (a[0] != '-' || !a[1]) break;
+        if (!strcmp(a, "--")) { i++; break; }
+        for (const char *f = a + 1; *f; f++) {
+            if (*f == 'a') aflag = 1;
+            else if (*f == 'i') iflag = 1;
+            else if (*f == 'r') rflag = 1;
+            else if (*f == 'x') xflag = 1;
+            else if (*f == 'p') pflag = 1;
+            else { fprintf(stderr, "wish: declare: unsupported flag -%c\n", *f); return 1; }
+        }
+    }
+    if (!argv[i]) return 0; /* bash lists every variable; wish no-ops on a bare declare */
+    int rc = 0;
+    for (; argv[i]; i++) {
+        const char *s = argv[i];
+        size_t nl = 0;
+        while (s[nl] && ((s[nl] >= 'a' && s[nl] <= 'z') || (s[nl] >= 'A' && s[nl] <= 'Z') ||
+                         (s[nl] >= '0' && s[nl] <= '9') || s[nl] == '_')) nl++;
+        char name[128];
+        int nameok = nl > 0 && nl < sizeof name && !(s[0] >= '0' && s[0] <= '9');
+        if (nameok) {
+            memcpy(name, s, nl); name[nl] = 0;
+        }
+        if (!nameok) {
+            fprintf(stderr, "wish: declare: %s: not a valid identifier\n", s);
+            rc = 1;
+            continue;
+        }
+        /* the initializer: "name=(...)"; the '(' may sit right after the name or after '=' */
+        const char *lp = s[nl] == '(' ? s + nl : (s[nl] == '=' && s[nl + 1] == '(') ? s + nl + 1 : NULL;
+        if (lp) {
+            const char *first = lp + 1; /* the initializer content inside this word */
+            Vec elems; vec_init(&elems);
+            int malformed = 0;
+            if (s[nl] == '=' && s[nl + 1] != '(') malformed = 1;
+            if (!malformed) {
+                size_t fl = strlen(first);
+                if (fl && first[fl - 1] == ')') {
+                    /* the whole initializer is this one word: "name=(x y)" or "name=()" */
+                    if (fl > 1) {
+                        char *inner = wish_strdup(first);
+                        inner[fl - 1] = 0;
+                        for (char *tok = strtok(inner, " \t"); tok; tok = strtok(NULL, " \t"))
+                            vec_push(&elems, wish_strdup(tok));
+                        free(inner);
+                    }
+                } else {
+                    /* the list spans words: this word's content, then the words up to
+                     * the one ending with a bare ')' (the r32 assignment shape) */
+                    int j = i, closed = 0;
+                    while (argv[j]) {
+                        const char *w = argv[j];
+                        if (j == i) w = first;
+                        size_t wl = strlen(w);
+                        if (wl && w[wl - 1] == ')') {
+                            if (wl > 1 || j > i) {
+                                char *tmp = wish_strdup(w);
+                                tmp[wl - 1] = 0;
+                                if (*tmp || j > i) vec_push(&elems, tmp);
+                                else free(tmp);
+                            }
+                            closed = 1;
+                            j++;
+                            break;
+                        }
+                        if (*w) vec_push(&elems, wish_strdup(w));
+                        j++;
+                    }
+                    if (!closed) malformed = 1;
+                    i = j - 1;
+                }
+            }
+            if (malformed) {
+                fputs("wish: declare: expected ) to close the array assignment\n", stderr);
+                rc = 1;
+            } else {
+                wish_array_replace(name, elems.v, (int)elems.n);
+            }
+            vec_free(&elems);
+            continue;
+        }
+        if (s[nl] == '=') {
+            const char *val = s + nl + 1;
+            if (aflag) { /* -a name=value: the scalar becomes element 0 (bash probed) */
+                char *one[] = { (char *)val };
+                wish_array_replace(name, one, 1);
+            } else if (iflag) {
+                /* -i evaluates the initial value too (declare -i n=3+4 → 7) */
+                char *a = wish_arith(val);
+                int r = shell_setenv(name, a ? a : val);
+                free(a);
+                if (r) rc = 1;
+            } else if (g_func_depth && !xflag) {
+                /* bash: a scalar declare inside a function is local */
+                if (frame_local(argv[i])) rc = 1;
+            } else {
+                if (shell_setenv(name, val)) rc = 1;
+            }
+            /* the marks land AFTER the assignment: declare -r x=v must be able to
+             * set x (the readonly check in shell_setenv would refuse it otherwise) */
+            if (rflag) wish_attr_set_ro(name);
+            if (iflag) wish_attr_set_int(name);
+            continue;
+        }
+        if (pflag) {
+            if (wish_array_exists(name)) {
+                long span = wish_array_span(name);
+                printf("declare -a %s=(", name);
+                int first = 1;
+                for (long k = 0; k < span; k++) {
+                    const char *e = wish_array_get_elem(name, k);
+                    if (!e) continue; /* holes keep their index in the printout */
+                    printf(first ? "[%ld]=\"%s\"" : " [%ld]=\"%s\"", k, e);
+                    first = 0;
+                }
+                puts(")");
+            } else {
+                const char *v = shell_getenv(name);
+                if (!v) { fprintf(stderr, "wish: declare: %s: not found\n", name); rc = 1; continue; }
+                char flags[8];
+                int fn = 0;
+                if (wish_attr_is_int(name)) flags[fn++] = 'i';
+                if (wish_attr_is_ro(name)) flags[fn++] = 'r';
+                flags[fn] = 0;
+                if (fn) printf("declare -%s %s=\"%s\"\n", flags, name, v);
+                else printf("declare -- %s=\"%s\"\n", name, v);
+            }
+            continue;
+        }
+        /* a bare name: -a converts/preserves the array, -i/-r mark the attribute */
+        if (aflag) {
+            if (!wish_array_exists(name)) {
+                const char *v = shell_getenv(name);
+                if (v) { char *one[] = { (char *)v }; wish_array_replace(name, one, 1); }
+                else wish_array_replace(name, NULL, 0);
+            }
+        }
+        if (iflag) wish_attr_set_int(name);
+        if (rflag) wish_attr_set_ro(name);
+    }
+    return rc;
 }
 
 int bi_break(char **argv, int is_continue) {

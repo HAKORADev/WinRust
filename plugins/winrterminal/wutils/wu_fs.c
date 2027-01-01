@@ -62,11 +62,37 @@ int wu_mkdir_one(const char *path) {
 #endif
 }
 
+/* map a failed Win32 call to an errno the strerror() callers can print (find -delete
+ * reports the reason like GNU); POSIX wrappers inherit rmdir/unlink's errno for free */
+#ifdef _WIN32
+static void wu_winerrno(void) {
+    DWORD e = GetLastError();
+    switch (e) {
+    case ERROR_ACCESS_DENIED:
+    case ERROR_SHARING_VIOLATION:
+    case ERROR_LOCK_VIOLATION:
+        errno = EACCES;
+        break;
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+        errno = ENOENT;
+        break;
+    case ERROR_DIR_NOT_EMPTY:
+        errno = ENOTEMPTY;
+        break;
+    default:
+        errno = EIO;
+        break;
+    }
+}
+#endif
+
 int wu_unlink_one(const char *path) {
 #ifdef _WIN32
     wchar_t *w = wish_utf16(path);
     if (!w) return -1;
     int ok = DeleteFileW(w) != 0;
+    if (!ok) wu_winerrno();
     free(w);
     return ok ? 0 : -1;
 #else
@@ -79,6 +105,7 @@ int wu_rmdir_one(const char *path) {
     wchar_t *w = wish_utf16(path);
     if (!w) return -1;
     int ok = RemoveDirectoryW(w) != 0;
+    if (!ok) wu_winerrno();
     free(w);
     return ok ? 0 : -1;
 #else
