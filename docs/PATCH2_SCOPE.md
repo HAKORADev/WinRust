@@ -331,6 +331,124 @@ round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
 
+- Round 33 shipped, green on the FIRST CI try (2027-01-01, this tick): **wutils round 33 —
+  find's expression tree, the array slices with negative subscripts, and declare/typeset
+  basics**, landed as `a58e57a`, green run **53068168500**; the release asset rebuilds on
+  the green tip. What landed:
+  1. **find's EXPRESSION TREE** (wu_wave2.c): the flat ANDed FindPred struct is gone —
+     an FNode tree with tests (-name -iname -type -mtime -newer), actions (-print
+     -delete) and operators ! -a/-and -o/-or plus ( ) grouping, GNU's precedence (!
+     over -a over -o, adjacent terms join with implicit -a), parsed by a
+     precedence-climbing parser over argv. Evaluation is GNU's per-file left-to-right
+     short-circuit; actions fire in order and return their success (print returns true,
+     delete returns removal success), so `-name x -print -o -name y -print` fires both
+     prints and `-type d -print -name nomatch` still prints the dirs. With NO action
+     anywhere the tree wraps as ( expr ) -a -print; -delete anywhere makes the walk
+     depth-first and suppresses the wrap (both GNU-probed). -maxdepth is the global
+     option GNU accepts anywhere (after tests too, rc 0 — probed; the parser treats it
+     as transparent and falls back to a TRUE node when nothing follows). Delete
+     failures print `find: cannot delete 'P': reason` with strerror text and keep
+     walking (GNU probed: "Permission denied"/"Directory not empty"); the literal "."
+     start point is silently never deleted (GNU's own rule — the old loud guard is
+     gone, it was unpinned). The Windows delete wrappers (wu_fs.c) now map
+     GetLastError → errno (EACCES/ENOENT/ENOTEMPTY/EIO) so strerror works there too.
+     Parse errors are GNU's wording and rc 1 EVERYWHERE (the old rc 2 is gone): unknown
+     predicate, missing argument to, the expecting-')' message, `you have too many ')'`,
+     `expected an expression after '-o'/'-a'/'!'`, the binary-operator-with-nothing-
+     before-it shape (including GNU's odd `-name x -a -o` reporting the -o side), and
+     `paths must precede expression: `X''. No-path defaults to `.` even when the
+     expression starts first (`find -name x` works). The r33 battery diffs 22
+     expressions LIVE against real GNU find on the same tree (output sorted on both
+     sides — GNU walks directory order, wutils walks sorted) plus 4 live -delete diffs
+     (rc + the remaining tree) and 14 error-rc pins.
+  2. **wish array SLICES and NEGATIVE SUBSCRIPTS** (wish_expand.c + ctrl): bash 5.2
+     probed on the host — the slice `${a[@]:o:l}` walks RAW indices (holes print
+     nothing but still occupy the walk: on (a _ c d), `${a[@]:2}` is "c d"), a NEGATIVE
+     offset counts from the SPAN (one greater than the highest SET index — `unset
+     a[3]` on (a b c d) makes `${a[@]: -1}` address index 2), a negative offset beyond
+     the span is EMPTY without error (`${a[@]: -5}` on 4 elements → nothing), and a
+     negative LENGTH is bash's error for arrays (`-2: substring expression < 0`) while
+     for SCALARS it clamps (up to |len| from the end, an end below 0 errors) — the
+     asymmetry is real on bash 5.2 and wish matches it. Lengths count PRINTED
+     elements (holes skipped). Offsets/lengths evaluate arithmetically
+     (`${a[@]:n}`, `${a[@]:n+1}`, `${a[@]:$(echo 1)}`). `arr[-1]` resolves EVERYWHERE:
+     reads, `${#arr[-1]}`, `(( arr[-1] += 2 ))` (the arith ref path resolves through
+     array_lookup), `arr[-1]=v`, `unset arr[-1]`; beyond-span reads error `NAME: bad
+     array subscript` (bash's shape, no bracket part) while beyond-span ASSIGNMENTS
+     keep the bracket form (bash differs between the two, probed). New ctrl APIs:
+     wish_array_span (highest set index + 1), wish_array_resolve (negative → span+idx,
+     -1 when beyond).
+  3. **scalar ${s:o:l} SUBSTRINGS** (the `${NAME:...}` op branch): negative offset
+     from the end (beyond → empty, NO error — bash probed `${s: -9}` is empty), a
+     negative length takes text up to |len| from the end (`${s:0:-1}` → hell), the
+     end below 0 errors with the length value in the message, lengths clamp, and the
+     offset/length words expand + evaluate arithmetically. `${a[N]:-default}` and
+     `${a[N]:o:l}` now run on the ELEMENT value (they were unsupported in r32); :=
+     :+: ? on a single element stay honest rejections.
+  4. **declare/typeset BASICS** (wish_ctrl.c bi_declare, wish.h attr API): `-a` marks
+     or converts (an existing scalar becomes element 0 — bash probed `${#x[@]}` = 1
+     after `x=5; declare -a x`; a re-declare preserves; `declare x=(a b)` arrays
+     WITHOUT -a, like bash), plain assigns, `-i` integer (the declare-time value
+     evaluates AND every later plain assignment re-evaluates arithmetically, self-
+     references included, via an attr table checked in shell_setenv), `-r` readonly
+     (writes AND unset refuse — `readonly variable` / `cannot unset: readonly
+     variable`; the INITIAL `declare -r x=v` lands because the marks apply AFTER the
+     assign — the first cut refused its own initializer and the battery caught it), a
+     refused plain assignment is rc 1 (shell_setenv returns int now; the
+     prefix-assignment form ignores the refusal and the command still runs, bash
+     probed B:0), `-x` plain export, `-p` prints `declare -- n="v"` / `declare -i
+     n="7"` / `declare -a a=([0]="x" [2]="c")` (holes keep their indices) with `not
+     found` rc 1; `typeset` is the same builtin. Inside a function a scalar declare is
+     frame-local (bash's rule); arrays and attribute marks stay global (honest). The
+     help text covers the new forms and stays honest.
+  5. **two battery-pinned divergences, stated not hidden**: bash ABORTS the command
+     when an array slice gets a negative length or a subscript reads beyond the span
+     (rc 1, nothing printed) — wish's expander cannot abort a command, so it warns on
+     stderr, yields an empty expansion and the command still runs (rc 0); and a non-
+     numeric array element in `(( ))` errors in bash (the assignment is refused) while
+     wish coerces it to 0 (the r32 arithmetic behaviour — `(( a[0] += 5 ))` on "a"
+     gives 5 in wish, leaves "a" in bash).
+  6. Gates: the unit harness stays at 285 checks; **verify_replica_r33.sh** (new, 100
+     checks, the round list above); r25-r32 all green — r26's `ls -l` shape pin lost
+     its hard-coded "2026-" (the clock rolled into 2027; the pin is the SHAPE), and
+     r27's `-perm 777` pin moved from rc 2 to GNU's rc 1 with a comment; ASan/UBSan/
+     LSan clean over 17 new find/slice/declare/error flows; zh-TW 0 errors (no new
+     UI strings); clippy -D warnings green on plugin-launcher and winrterminal.
+  7. Round-33 harness lessons: (a) **bash 5.2 on this host rejects ALL negative array
+     slice lengths** while scalar negative lengths work — probe both before assuming;
+     (b) the `${a[@]:-1}` form is the `:-` DEFAULT OPERATOR, not a negative offset —
+     probes need the space (`${a[@]: -1}`) or the whole probe set lies; (c) bash case
+     globs inside DOUBLE QUOTES are literal — `"20[0-9][0-9]-"` never matches "2027-";
+     unquote the bracket part; (d) `scan_word_to_brace` CONSUMES the closing `}` — a
+     caller that then checks `*p == '}'` double-consumes (the element-:-default path
+     printed "gone" then "unsupported" until the tail was fixed); (e) sorting both
+     sides is the right live-diff shape for tree walks whose ORDER differs between
+     GNU and wutils (GNU: directory order; wutils: sorted) — sort, diff, and pin the
+     set; (f) battery-authoring: a `both` pair with a non-numeric array element in
+     `(( ))` pins an arithmetic divergence, not the slice feature — keep the live
+     pairs on the feature under test and note the divergences separately.
+  8. **two PRE-EXISTING r32 quirks observed and re-queued, not fixed here** (the
+     traces are on the r32 baseline): (a) the argv of an in-process builtin expands
+     TWICE (the pipeline executor expands, then run_builtin expands again) — stdout
+     is correct and command substitutions still run effectively once per result, but
+     expander DIAGNOSTICS print doubled (verified with an instrumented r32 baseline:
+     `echo "${nosuch"` prints "unsupported" twice on HEAD too); (b) the `?` operator's
+     message never reaches the terminal (`echo "${nosuch?msg}"` prints nothing on the
+     r32 baseline — bash prints `bash: nosuch: msg` and aborts the command). Both
+     want one code pass: make the pipeline path hand the pre-expanded argv to the
+     builtin executor instead of re-expanding, and give the expander a real error
+     signal so `?` and the abort-divergences above can match bash's rc-1 behaviour.
+  NEXT (round 34): the honest queue — (a) the **double-expansion fix** above (one
+  pass, the diagnostics single-print, and it unlocks (b)); (b) an **expander error
+  signal** so `${x?msg}`, negative-length slices and beyond-span reads abort the
+  command with bash's rc 1 instead of warn-and-continue; (c) **sed `\1` backreferences**
+  (the group engine remembers capture spans — the biggest engine step left; honest
+  scope first); (d) `${@:o:l}` positional-parameter slices (cheap once (a) is done);
+  (e) `find -exec`/`-prune` if the tree grows honestly. Same discipline: dual branch,
+  clang-quiet C with every POSIX call guarded for the Windows half, replica script per
+  tick, additive-only wu_applets.h, honest usage notes. If the user steers elsewhere,
+  anything else queues on request.
+
 - Round 32 shipped, green on the FIRST CI try (2027-01-01, this tick): **wutils round 32 —
   wish arrays, the printf applet, and ( ) groups in the -E engine**, landed as `6af4b95`,
   green run **53041576113**; the release asset rebuilds on the green tip. What landed:
