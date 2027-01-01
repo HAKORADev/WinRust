@@ -1235,3 +1235,18 @@ round 22; it needs the user's test on the current build, not new code.
   (`https://api.github.com/repos/HAKORADev/WinRust/actions/runs?branch=patch-2`); the sandbox's
   shared IP gets rate-limited, so fetch through a server-side reader when that happens.
 - CI failure handling: fix, commit, push again; the patch-2 release asset rebuilds on green.
+
+- Round 34 CI green (2027-01-01): patch build run 53156473155 on `038f5d4`, success on
+  the first push — the second first-try round in a row (33 was the first). The run id
+  is recorded here because the round-34 entry above ships inside the code commit,
+  written the tick before CI could confirm it; nothing it claims needed correcting.
+- Remote tip after this handoff: this commit on `patch-2` (round 34 + the run-id
+  record); the patch-2 prerelease asset rebuilt on the green run, same as every tick.
+- The wish spin-out happened this tick (2027-01-01): the user asked for the wish
+  standalone repo (`HAKORADev/wish`, pure C — terminal, tools, installer, its own ci
+  and release lines) and it now exists; patch-2 stays this user's own build track and
+  the rounds continue here on the queue below.
+- Round 35 reminder: the queue above stands — (a) pattern-side \N backrefs, (b) find
+  -exec and -prune on the r33 tree, (c) ${v/pat/rep} substitution operators, (d) wish
+  job tables (jobs/fg/bg). Same discipline as 34: probes first, replica battery, gates
+  before the push.
