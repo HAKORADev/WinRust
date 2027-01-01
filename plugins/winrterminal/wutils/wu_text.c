@@ -493,6 +493,8 @@ typedef struct RxNode {
     int negate;
     struct Rx *alts[16];   /* RX_GROUP: the compiled group branches, freed by the owner */
     int nalts;
+    int gidx;              /* RX_GROUP: capture number 1..9 in pattern order (0 = past
+                            * the sed \1..\9 range: compiles, records no span) */
 } RxNode;
 
 #define RX_MAXNODES 256
@@ -580,29 +582,75 @@ static const char *rx_group_end(const char *q) {
     return NULL;
 }
 
+/* scans to the '\)' matching the '\(' at q (class-aware); NULL when unterminated.
+ * Returns the pointer AT the backslash; the caller steps past '\)'. */
+static const char *rx_group_end_bre(const char *q) {
+    const char *p = q + 2;
+    int inclass = 0, depth = 1;
+    for (; *p; p++) {
+        if (*p == '[') inclass = 1;
+        else if (*p == ']') inclass = 0;
+        else if (*p == '\\' && p[1]) {
+            if (!inclass && p[1] == '(') { depth++; p++; continue; }
+            if (!inclass && p[1] == ')') {
+                if (--depth == 0) return p;
+                p++;
+                continue;
+            }
+            p++;
+        }
+    }
+    return NULL;
+}
+
 /* compiles one alternation branch (no top-level | here; groups recurse); -1 on a
- * malformed pattern. depth caps the group nesting. */
-static int rx_compile_branch(Rx *r, const char *pat, int ere, int depth) {
+ * malformed pattern. depth caps the group nesting. gid is the pattern-wide capture
+ * counter (groups number in encounter order, POSIX's rule); NULL when captures do
+ * not matter. */
+static int rx_compile_branch(Rx *r, const char *pat, int ere, int depth, int *gid) {
     r->len = 0;
     if (depth > RX_MAXDEPTH) return -1;
     const char *p = pat;
     while (*p) {
         if (r->len >= RX_MAXNODES - 1) return -1;
         if (*p == '*' || (ere && (*p == '+' || *p == '?'))) return -1; /* nothing to repeat */
-        if (!ere && (*p == '(' || *p == ')')) {
-            /* BRE: ( and ) are literals (the honest subset has no \( groups) */
+        if (!ere && *p == '\\' && p[1] == '(') {
+            /* BRE capture group: \( ... \) (round 34; the old literal behaviour is
+             * gone — GNU grep/sed always spoke groups here). No | inside: POSIX BRE
+             * has no alternation, GNU's \| stays out of the honest subset. */
+            const char *close = rx_group_end_bre(p);
+            if (!close) return -1; /* unmatched \( */
+            size_t inner = (size_t)(close - p - 2);
+            if (inner >= 512) return -1;
+            char gbuf[512];
+            memcpy(gbuf, p + 2, inner);
+            gbuf[inner] = 0;
+            if (r->len >= RX_MAXNODES - 1) return -1;
+            RxNode *nd = &r->n[r->len];
+            memset(nd, 0, sizeof *nd);
+            nd->type = RX_GROUP;
+            nd->min = 1; nd->max = 1;
+            if (gid) {
+                int idx = ++(*gid);
+                nd->gidx = idx <= 9 ? idx : 0;
+            }
+            Rx *sub = (Rx *)calloc(1, sizeof(Rx));
+            if (!sub) wu_die();
+            if (rx_compile_branch(sub, gbuf, ere, depth + 1, gid) < 0) { rx_free(sub); return -1; }
+            nd->alts[nd->nalts++] = sub;
+            r->len++;
+            p = close + 2;
+        } else if (!ere && (*p == '(' || *p == ')')) {
             if (rx_add_atom(r, RX_LIT, (unsigned char)*p, 0, NULL)) return -1;
             p++;
             continue;
-        }
-        if (ere && *p == ')') {
+        } else if (ere && *p == ')') {
             /* an unmatched ) is a literal under -E (GNU grep's documented behaviour;
              * an unmatched ( still errors below) */
             if (rx_add_atom(r, RX_LIT, (unsigned char)*p, 0, NULL)) return -1;
             p++;
             continue;
-        }
-        if (ere && *p == '(') {
+        } else if (ere && *p == '(') {
             const char *close = rx_group_end(p);
             if (!close) return -1; /* unmatched ( */
             size_t inner = (size_t)(close - p - 1);
@@ -620,6 +668,10 @@ static int rx_compile_branch(Rx *r, const char *pat, int ere, int depth) {
             memset(nd, 0, sizeof *nd);
             nd->type = RX_GROUP;
             nd->min = 1; nd->max = 1;
+            if (gid) { /* capture number in encounter order, 1..9 like sed's refs */
+                int idx = ++(*gid);
+                nd->gidx = idx <= 9 ? idx : 0;
+            }
             for (int b = 0; b < ng; b++) {
                 Rx *sub = (Rx *)calloc(1, sizeof(Rx));
                 if (!sub) wu_die();
@@ -627,7 +679,7 @@ static int rx_compile_branch(Rx *r, const char *pat, int ere, int depth) {
                 if (gbrlen[b] >= sizeof piece) { rx_free(sub); return -1; }
                 memcpy(piece, gbr[b], gbrlen[b]);
                 piece[gbrlen[b]] = 0;
-                if (rx_compile_branch(sub, piece, ere, depth + 1) < 0) { rx_free(sub); return -1; }
+                if (rx_compile_branch(sub, piece, ere, depth + 1, gid) < 0) { rx_free(sub); return -1; }
                 if (nd->nalts >= 16) { rx_free(sub); return -1; }
                 nd->alts[nd->nalts++] = sub;
             }
@@ -797,14 +849,89 @@ static void seq_reach(const RxNode *nodes, int hi, const unsigned char *in, size
     free(cur);
 }
 
+/* ------------------------------------------------- capture recovery (r34) --- */
+/* The pset engine knows THAT a match exists and how long it is, not WHICH path the
+ * nodes took — captures need the path. After the engine pins the overall span, a
+ * small backtracking matcher re-walks the winning branch from the match start with
+ * the end pinned, recording each group's (start, end) per application (the LAST
+ * application of a repeated group wins the span, glibc's rule for backref purposes).
+ * Greedy order: the most repetitions first, the first alternation branch that lets
+ * the whole match complete. Groups past 9 compile but record nothing (sed only
+ * speaks \1..\9). */
+typedef struct { long s[10], e[10]; } RxCaps; /* group 1..9 spans; -1 unset */
+
+static int bt_rest(const RxNode *nd, int hi, int j, const char *s, size_t slen,
+                   long pos, long pin, int icase, RxCaps *c, int depth, long *outpos);
+
+/* one application of nd from pos; *ap = the end offset, 0 when it cannot apply */
+static int bt_apply_once(const RxNode *nd, const char *s, size_t slen, long pos,
+                         int icase, RxCaps *c, int depth, long *ap) {
+    if (depth > RX_MAXDEPTH + 4) return 0;
+    if (nd->type == RX_GROUP) {
+        for (int a = 0; a < nd->nalts; a++) {
+            long bpos;
+            RxCaps save = *c;
+            if (bt_rest(nd->alts[a]->n, nd->alts[a]->len, 0, s, slen, pos, -1, icase,
+                        c, depth + 1, &bpos)) {
+                if (nd->gidx > 0 && nd->gidx <= 9) { c->s[nd->gidx] = pos; c->e[nd->gidx] = bpos; }
+                *ap = bpos;
+                return 1;
+            }
+            *c = save;
+        }
+        return 0;
+    }
+    if (nd->type == RX_BOL) { if (pos == 0) { *ap = 0; return 1; } return 0; }
+    if (nd->type == RX_EOL) { if (pos == (long)slen) { *ap = pos; return 1; } return 0; }
+    if (pos < (long)slen && rx_char_ok(nd, (unsigned char)s[pos], icase)) { *ap = pos + 1; return 1; }
+    return 0;
+}
+
+/* applies nd exactly `reps` times from pos, then continues with node j+1 of seq */
+static int bt_reps(const RxNode *m, const RxNode *seq, int hi, int j, long reps, const char *s,
+                   size_t slen, long pos, long pin, int icase, RxCaps *c, int depth, long *outpos) {
+    if (depth > RX_MAXDEPTH + 4) return 0;
+    if (reps == 0) return bt_rest(seq, hi, j + 1, s, slen, pos, pin, icase, c, depth, outpos);
+    long ap;
+    RxCaps save = *c;
+    if (!bt_apply_once(m, s, slen, pos, icase, c, depth, &ap)) { *c = save; return 0; }
+    if (ap == pos && reps > 1) { *c = save; return 0; } /* an empty step cannot repeat */
+    if (bt_reps(m, seq, hi, j, reps - 1, s, slen, ap, pin, icase, c, depth, outpos)) return 1;
+    *c = save;
+    return 0;
+}
+
+/* matches nodes j..hi from pos; pin >= 0 demands the sequence end exactly there */
+static int bt_rest(const RxNode *nd, int hi, int j, const char *s, size_t slen,
+                   long pos, long pin, int icase, RxCaps *c, int depth, long *outpos) {
+    if (depth > RX_MAXDEPTH + 4) return 0;
+    if (j == hi) {
+        if (pin >= 0 && pos != pin) return 0;
+        *outpos = pos;
+        return 1;
+    }
+    const RxNode *m = &nd[j];
+    long maxrep = m->max < 0 ? (long)slen + 1 : m->max;
+    if (maxrep > (long)slen + 1) maxrep = (long)slen + 1;
+    RxCaps save = *c;
+    for (long rep = maxrep; rep >= m->min; rep--) { /* greedy: the most reps first */
+        if (bt_reps(m, nd, hi, j, rep, s, slen, pos, pin, icase, c, depth, outpos)) return 1;
+        *c = save;
+    }
+    *c = save;
+    return 0;
+}
+
 /* the shared engine under wu_rx_match_ex / wu_rx_search_ex / the -w matcher: at every
  * offset >= from it folds each branch over the start position and reports the longest
  * end. With -E the top-level | splits (paren-, class- and escape-aware) and GNU's
  * leftmost-longest rule decides: the earliest start wins, and at that start the LONGEST
  * branch match wins — so -o 'a|ab' on "ab" prints "ab", and (a|ab) now repeats the
- * longest way (probed against GNU grep 9.x on the host). */
+ * longest way (probed against GNU grep 9.x on the host). caps (may be NULL) receives
+ * the capture spans of groups 1..9 on the winning match, recovered by the backtracker
+ * above from the winning branch with the overall span pinned. */
 static int rx_engine(const char *pat, const char *s, long from, int icase, int ere,
-                     long *mstart, long *mend) {
+                     long *mstart, long *mend, long *caps) {
     const char *br[16];
     size_t brlen[16];
     int nbr;
@@ -818,6 +945,7 @@ static int rx_engine(const char *pat, const char *s, long from, int icase, int e
     }
     Rx *rs[16];
     int ok = 1;
+    int gid = 0; /* the capture counter spans every branch, pattern-wide */
     for (int i = 0; i < nbr && ok; i++) {
         if (brlen[i] >= 512) { ok = 0; break; }
         char branch[512];
@@ -825,7 +953,7 @@ static int rx_engine(const char *pat, const char *s, long from, int icase, int e
         branch[brlen[i]] = 0;
         rs[i] = (Rx *)calloc(1, sizeof(Rx));
         if (!rs[i]) wu_die();
-        if (rx_compile_branch(rs[i], branch, ere, 0) < 0) ok = 0;
+        if (rx_compile_branch(rs[i], branch, ere, 0, &gid) < 0) ok = 0;
     }
     if (!ok) {
         for (int i = 0; i < nbr; i++) rx_free(rs[i]);
@@ -839,19 +967,29 @@ static int rx_engine(const char *pat, const char *s, long from, int icase, int e
     int found = 0;
     for (long k = from; k <= (long)slen; k++) {
         long best = -1;
+        int win = -1;
         for (int i = 0; i < nbr; i++) {
             unsigned char *start = pset_new(nb);
             pset_set(start, k);
             unsigned char *end = pset_new(nb);
             seq_reach(rs[i]->n, rs[i]->len, start, nb, s, slen, icase, 0, end);
             for (long e = (long)slen; e >= 0; e--)
-                if (pset_get(end, e)) { if (e > best) best = e; break; }
+                if (pset_get(end, e)) { if (e > best) { best = e; win = i; } break; }
             free(start);
             free(end);
         }
         if (best >= 0) {
             if (mstart) *mstart = k;
             if (mend) *mend = best;
+            if (caps && win >= 0) {
+                RxCaps c;
+                for (int g = 0; g < 10; g++) { c.s[g] = -1; c.e[g] = -1; }
+                long tmp;
+                /* the winning branch re-walked with the overall span pinned; a refusal
+                 * (a pathological rep chain) leaves the spans unset — honest empty */
+                if (bt_rest(rs[win]->n, rs[win]->len, 0, s, slen, k, best, icase, &c, 0, &tmp))
+                    for (int g = 1; g <= 9; g++) { caps[g * 2] = c.s[g]; caps[g * 2 + 1] = c.e[g]; }
+            }
             found = 1;
             break;
         }
@@ -862,14 +1000,48 @@ static int rx_engine(const char *pat, const char *s, long from, int icase, int e
 
 int wu_rx_match_ex(const char *pat, const char *s, int icase, int ere) {
     if (!pat) return -1;
-    return rx_engine(pat, s, 0, icase, ere, NULL, NULL);
+    return rx_engine(pat, s, 0, icase, ere, NULL, NULL, NULL);
 }
 
 int wu_rx_search_ex(const char *pat, const char *s, long from, int icase, int ere,
                     long *mstart, long *mend) {
     if (!pat) return -1;
     if (from < 0) from = 0;
-    return rx_engine(pat, s, from, icase, ere, mstart, mend);
+    return rx_engine(pat, s, from, icase, ere, mstart, mend, NULL);
+}
+
+/* like wu_rx_search_ex but also recovers the capture spans of groups 1..9 on the
+ * winning match: caps[g*2] / caps[g*2+1] hold group g's span in s (unset groups are
+ * -1). sed's \1..\9 replacement refs live on this. */
+int wu_rx_search_caps(const char *pat, const char *s, long from, int icase, int ere,
+                      long *mstart, long *mend, long caps[20]) {
+    if (!pat) return -1;
+    if (from < 0) from = 0;
+    for (int g = 0; g < 10; g++) { caps[g * 2] = -1; caps[g * 2 + 1] = -1; }
+    return rx_engine(pat, s, from, icase, ere, mstart, mend, caps);
+}
+
+/* how many capture groups the pattern opens (sed's \N validation): ERE counts
+ * unescaped ( outside classes; BRE counts \( outside classes. -1 on an unbalanced
+ * pattern (the compile will refuse it anyway, so no ref decision is made). */
+int wu_rx_count_groups(const char *pat, int ere) {
+    if (!pat) return -1;
+    int n = 0, inclass = 0, depth = 0;
+    for (const char *p = pat; *p; p++) {
+        if (*p == '[') inclass = 1;
+        else if (*p == ']') inclass = 0;
+        else if (*p == '\\' && p[1]) {
+            if (!inclass && !ere && p[1] == '(') n++;
+            p++;
+            continue;
+        }
+        else if (!inclass && ere && *p == '(') { n++; depth++; }
+        else if (!inclass && ere && *p == ')') {
+            depth--;
+            if (depth < 0) return -1; /* a ) with no open ( is unbalanced */
+        }
+    }
+    return depth != 0 ? -1 : n;
 }
 
 /* ASCII word char for -w */
@@ -881,7 +1053,7 @@ int wu_rx_word_match_ex(const char *pat, const char *s, int icase, int ere) {
     if (!pat) return -1;
     for (long k = 0; ; k++) {
         long ms, me;
-        int r = rx_engine(pat, s, k, icase, ere, &ms, &me);
+        int r = rx_engine(pat, s, k, icase, ere, &ms, &me, NULL);
         if (r < 0) return -1;
         if (r == 1) {
             int before_ok = (ms == 0) || !rx_word((unsigned char)s[ms - 1]);

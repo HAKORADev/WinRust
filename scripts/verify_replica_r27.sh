@@ -122,8 +122,10 @@ printf "abc\n" | ./wutils sed 's/b/[&]/' > s10.txt
 check "a[b]c" cat s10.txt
 printf "x\n" | ./wutils sed 's/x/\ty/' > s11.txt # escapes in the replacement
 check "$(printf '\ty')" cat s11.txt
-checkrc 2 ./wutils sed 's/a[/b/' </dev/null      # an unmatched [ stays a bad pattern
-checkrc 2 ./wutils sed 's/a/b' </dev/null        # unterminated s
+# r34 moved sed's script compile errors to GNU's exit 1 (probed on GNU sed: the
+# invalid-ref and every compile error is rc 1); the r27 pin kept the old rc 2
+checkrc 1 ./wutils sed 's/a[/b/' </dev/null      # an unmatched [ stays a bad pattern
+checkrc 1 ./wutils sed 's/a/b' </dev/null        # unterminated s
 printf "one\ntwo\n" | ./wutils sed -e 's/o/0/' -e 's/t/T/' > s12.txt
 check "0ne
 Tw0" cat s12.txt

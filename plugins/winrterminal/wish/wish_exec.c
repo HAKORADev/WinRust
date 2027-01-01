@@ -380,11 +380,14 @@ static int bi_help(void) {
         "honest notes: all variables are exported (no shell-only variables; local gives\n"
         "          function-scoped shadows); IFS is fixed to space/tab/newline; arrays are\n"
         "          0-based, digits-only subscripts, dense with unset holes (unset arr[i]\n"
-        "          empties the slot; no declare/typeset, no local arrays, no slices, no\n"
-        "          negative indices); no trap, getopts, aliases, job tables, ${v/p/r},\n"
-        "          [[ =~ ]], process substitution or history; functions cannot run inside\n"
-        "          pipelines or with redirections on Windows (no fork there); no line\n"
-        "          editing beyond the console's own backspace.\n",
+        "          empties the slot); declare/typeset speak -a -i -r -x -p (local arrays\n"
+        "          stay global inside functions, honest); slices: ${arr[@]:o:l} and the\n"
+        "          r34 ${@:o:l} positional slices (offset 0 is $0), negative offsets count\n"
+        "          from the span, negative lengths and ${x?msg} ABORT the command with\n"
+        "          rc 1 like bash (a script also ends); no trap, getopts, aliases, job\n"
+        "          tables, ${v/p/r}, [[ =~ ]], process substitution or history; functions\n"
+        "          cannot run inside pipelines or with redirections on Windows (no fork\n"
+        "          there); no line editing beyond the console's own backspace.\n",
         stdout);
     return 0;
 }
@@ -422,12 +425,20 @@ int run_builtin_argv(char **argv) {
 /* --------------------------------------------------------- argv expansion --- */
 
 /* Expands every word into argv entries with bash field semantics: unquoted expansions split on
- * IFS, unquoted fields glob, unmatched patterns stay literal. */
+ * IFS, unquoted fields glob, unmatched patterns stay literal. Returns NULL when a hard
+ * expansion error fired (the ${x?msg} abort, bad slices — the message is already on stderr):
+ * r34's callers skip the command with rc 1, bash's abort semantics. */
 static char **expand_argv(Word *words) {
+    wish_expand_failed = 0; /* a fresh command, a fresh expansion */
     Vec a; vec_init(&a);
     for (Word *w = words; w; w = w->next) {
         Vec fields; vec_init(&fields);
         expand_word_fields(w, &fields);
+        if (wish_expand_failed) {
+            vec_free(&fields); /* vec_free frees the strings too */
+            vec_free(&a);
+            return NULL;
+        }
         for (size_t i = 0; i < fields.n; i++) {
             if (!w->quoted) {
                 char **g = glob_expand(fields.v[i]);
@@ -452,8 +463,10 @@ static void free_argv(char **argv);
 
 int run_builtin(Cmd *c) {
     /* expands the argv of a parsed command (with globs) and runs it in-process (no redirections
-     * here: the caller handles those by re-entering wish --exec or forking) */
+     * here: the caller handles those by re-entering wish --exec or forking). A hard expansion
+     * error (r34) skips the command with rc 1; the message is already on stderr. */
     char **argv = expand_argv(c->argv);
+    if (!argv) return 1;
     int st = run_builtin_argv(argv);
     free_argv(argv);
     return st;
@@ -483,6 +496,7 @@ static Word *split_assigns(Word *words, Vec *assigns) {
          * double-quoted first part) is never an assignment, but V="a b" is one */
         if (w->head && w->head->flags != 0) break;
         char *s = expand_word(w);
+        if (wish_expand_failed) { free(s); break; } /* r34: the abort reaches the argv pass */
         const char *eq = strchr(s, '=');
         int ok = 0;
         if (eq && eq != s) ok = assign_name_ok(s, (size_t)(eq - s));
@@ -990,10 +1004,16 @@ static void flags_restore(const FlagSave *f) {
 static char ***expand_all(Cmd *cmds, int n, Vec *assigns, int *pure_assign) {
     char ***argvs = (char ***)calloc((size_t)n, sizeof(char **));
     if (!argvs) { fputs("wish: out of memory\n", stderr); exit(2); }
+    wish_expand_failed = 0; /* a fresh pipeline, a fresh expansion (the flag may be stale
+                             * from the previous command's abort) */
     int i = 0;
     for (Cmd *c = cmds; c; c = c->pipe_next, i++) {
         vec_init(&assigns[i]);
         pure_assign[i] = 0;
+        if (wish_expand_failed) { /* stop expanding: later segments must not run or widen */
+            argvs[i] = NULL;
+            continue;
+        }
         if (!c->dbl && try_array_assign(c->argv, &assigns[i])) {
             pure_assign[i] = 1;
             argvs[i] = expand_argv(NULL);
@@ -1034,6 +1054,7 @@ static int exec_pipeline_win(Cmd *cmds, int bg) {
 
     int i = 0;
     for (Cmd *c = cmds; c; c = c->pipe_next, i++) {
+        if (!argvs[i]) { status = 1; break; } /* a hard expansion error aborted the pipeline */
         int last = (i == n - 1);
         HANDLE next_read = INVALID_HANDLE_VALUE, next_write = INVALID_HANDLE_VALUE;
         if (!last) {
@@ -1091,6 +1112,7 @@ static int exec_pipeline_win(Cmd *cmds, int bg) {
         /* a [[ ]] runs in-process: it prints nothing, so the pipe wiring is untouched */
         if (c->dbl) {
             status = dbl_bracket_eval(c->argv);
+            if (wish_expand_failed) status = 1; /* a hard expansion error aborts it (r34) */
         }
         /* a plain single-command function call runs in-process (Windows has no fork) */
         else if (first_word_is_function(c) && n == 1 && !c->redirs) {
@@ -1105,7 +1127,7 @@ static int exec_pipeline_win(Cmd *cmds, int bg) {
         } else if (first_word_is_builtin(c) && n == 1 && !c->redirs) {
             AssignSave sv[32];
             int na = apply_assigns(&assigns[i], sv, 32);
-            status = run_builtin(c);
+            status = run_builtin_argv(argvs[i]); /* pre-expanded: r34 killed the second pass */
             restore_assigns(sv, na);
             fflush(stdout);
             fflush(stderr);
@@ -1196,6 +1218,12 @@ int exec_line(Seg *segs, int interactive) {
         if (s->negate) status = status ? 0 : 1;
         g_ctx.last_status = status;
         prev_conn = s->conn;
+        if (wish_expand_failed) { /* r34: a hard expansion error aborts the whole LIST
+                                   * (bash probed: one line stops, the next line runs) */
+            status = 1;
+            g_ctx.last_status = 1;
+            break;
+        }
         if (g_errexit && status != 0 && !g_cond_depth && s->conn != C_AND && s->conn != C_OR) g_fatal = 1;
         if (g_quit || g_fatal) break;
     }
@@ -1353,10 +1381,10 @@ static void restore_redirects(int saved[3]) {
     }
 }
 
-static int run_in_process(Cmd *c) {
+static int run_in_process(Cmd *c, char **argv) { /* argv comes pre-expanded (r34: no re-expansion) */
     int saved[3];
     if (apply_redirects(c, saved)) { restore_redirects(saved); return 1; }
-    int st = run_builtin(c);
+    int st = run_builtin_argv(argv);
     fflush(stdout);
     fflush(stderr);
     restore_redirects(saved);
@@ -1418,11 +1446,16 @@ static int exec_pipeline_posix(Cmd *cmds, int bg) {
     if (!assigns || !pure) { fputs("wish: out of memory\n", stderr); exit(2); }
     char ***argvs = (char ***)calloc((size_t)n, sizeof(char **));
     if (!argvs) { fputs("wish: out of memory\n", stderr); exit(2); }
+    wish_expand_failed = 0; /* a fresh pipeline, a fresh expansion */
     {
         int i = 0;
         for (Cmd *c = cmds; c; c = c->pipe_next, i++) {
             vec_init(&assigns[i]);
             pure[i] = 0;
+            if (wish_expand_failed) { /* stop expanding: later segments must not run */
+                argvs[i] = NULL;
+                continue;
+            }
             if (!c->dbl && try_array_assign(c->argv, &assigns[i])) {
                 pure[i] = 1; /* applied at expand time, or the error sentinel marks it */
                 argvs[i] = expand_argv(NULL);
@@ -1437,6 +1470,7 @@ static int exec_pipeline_posix(Cmd *cmds, int bg) {
     int prev_read = -1, status = 0;
     int i = 0;
     for (Cmd *c = cmds; c; c = c->pipe_next, i++) {
+        if (!argvs[i]) { status = 1; break; } /* a hard expansion error aborted the pipeline */
         int last = (i == n - 1);
         int pfd[2] = { -1, -1 };
         if (!last && pipe(pfd) < 0) { fputs("wish: pipe failed\n", stderr); status = 1; break; }
@@ -1458,6 +1492,7 @@ static int exec_pipeline_posix(Cmd *cmds, int bg) {
         /* a [[ ]] runs in-process: it prints nothing, so the pipe wiring is untouched */
         if (c->dbl) {
             status = dbl_bracket_eval(c->argv);
+            if (wish_expand_failed) status = 1; /* a hard expansion error aborts it (r34) */
             if (prev_read >= 0) close(prev_read);
             if (!last) close(pfd[1]);
             prev_read = pfd[0];
@@ -1479,7 +1514,7 @@ static int exec_pipeline_posix(Cmd *cmds, int bg) {
         if (first_word_is_builtin(c) && n == 1) {
             AssignSave sv[32];
             int na = apply_assigns(&assigns[i], sv, 32);
-            status = run_in_process(c);
+            status = run_in_process(c, argvs[i]);
             restore_assigns(sv, na);
             free_argv(argvs[i]);
             argvs[i] = NULL;
@@ -1553,6 +1588,12 @@ int exec_line(Seg *segs, int interactive) {
         if (s->negate) status = status ? 0 : 1;
         g_ctx.last_status = status;
         prev_conn = s->conn;
+        if (wish_expand_failed) { /* r34: a hard expansion error aborts the whole LIST
+                                   * (bash probed: one line stops, the next line runs) */
+            status = 1;
+            g_ctx.last_status = 1;
+            break;
+        }
         if (g_errexit && status != 0 && !g_cond_depth && s->conn != C_AND && s->conn != C_OR) g_fatal = 1;
         if (g_quit || g_fatal) break;
     }

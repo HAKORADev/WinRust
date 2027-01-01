@@ -331,6 +331,69 @@ round 22; it needs the user's test on the current build, not new code.
 
 ## Handoff notes for the next tick
 
+- Round 34 shipped, green (2027-01-01, this tick): **wutils round 34 — the expander
+  error signal, the ${@:o:l} positional slices, and sed \1..\9 replacement backrefs**,
+  the whole round-33 queue in one round. What landed (details in the changelog):
+  1. **the double-expansion fix**: the pipeline executor hands the pre-expanded argv
+     to the builtin executor now (run_builtin_argv at the plain-builtin stage;
+     run_in_process takes the argv and keeps its redirections) — expander diagnostics
+     print ONCE (`echo "${nosuch"` is one "unsupported", the r32 trace is closed).
+  2. **the expander error signal**: ${x?msg} / ${x:?msg}, a negative slice length that
+     would read, a scalar end-below-0 on a SET parameter, and non-arithmetic slice
+     words abort the command with bash's rc 1. The probed bash quirks are in: the
+     abort unit is the LINE (a one-line list stops whole, the next line runs — so
+     -c strings and one-liner files stop while multi-line scripts continue), a bare ?
+     never fires on set-but-null, an UNSET name slices quiet where SET-but-null
+     aborts, beyond-span stays empty. ? (both forms) also ENDS a non-interactive
+     script with rc 1 (run_text_x polls a pending flag; interactive keeps going).
+     The bare ${x-w} ${x=w} ${x+w} ${x?w} forms parse now. [[ ]] and case abort rc 1.
+  3. **${@:o:l} positional slices**: the walk is [$0, $1, ..] raw, offset 0 is $0
+     (bash: "${@:0}" is the script name plus every argument), negative offsets count
+     from the span, beyond-span empty, negative lengths abort, "${@:o:l}" is one field
+     per element in dquote, ${*:o:l} joins like $*, arithmetic offsets work, and
+     ${#@}/${#*} are $# (the count — the old join-length answer is gone).
+  4. **the r33 `:-`-vs-slice lesson is code**: ':' glued onto - = + ? is the operator,
+     never a negative offset (${a[@]:-1} is the default op on the $@ view; a=() gets
+     the default word; ${@:=z} on a NULL $@ is bash's "$@: cannot assign in this way";
+     ${a[@]:?m}/${@:?m} fire the ? abort; ${a[@]:=z} on an empty array is bash's
+     "bad array subscript").
+  5. **sed \1..\9 replacement refs**: the shared engine grew BRE \( \) groups (the old
+     literal-\( is gone — grep '\(ab\)' is GNU-correct now) and a capture-recovery
+     backtracker (the bitset engine pins the span, the backtracker re-walks the winning
+     branch with the end pinned and records the spans; last application of a repeated
+     group wins, greedy-first, first alternation that completes). sed speaks & , \0
+     (whole match) and \1..\9; an unset group expands empty; a \N past the group count
+     is GNU's pre-input refusal — "sed: -e expression #1, char N: invalid reference \N
+     on `s' command's RHS", rc 1, char anchored on the closing delimiter, exact on the
+     probes. sed's script compile errors moved to GNU's exit 1 (r27 pins updated).
+     Honest scope: pattern-side \N backrefs stay out of the engine (pinned live).
+     Bonus: the arith parser refuses a missing operand now ($(( x+ )) was a silent 0).
+  6. Gates: unit harness 285 checks; **verify_replica_r34.sh** (new, 84 checks, live
+     bash + live GNU-sed oracles, script-file pairs for the $0-bearing forms);
+     r25-r33 all green (r27's sed rc-2 pins moved to GNU's rc 1; r33's
+     ${a[@]:0:-1} divergence pin is a matching pair now); ASan/UBSan/LSan clean over
+     15 new flows; zh-TW 0 errors; clippy -D warnings green on both gates.
+  7. Round-34 harness lessons: (a) bash's abort classes are NOT one rule — ? exits the
+     script, the slice/arith aborts stop the current LINE only; a one-line file and a
+     -c string behave like ONE list, a multi-line script continues per line — probe
+     BOTH shapes before pinning; (b) a bitset NFA cannot give captures — pin the
+     overall span first, then re-walk with a backtracker and RESTORE the caps on every
+     backtrack (a snapshot per try); the sequencer must thread the sequence array AND
+     the single node separately or j-indexing reads the wrong slab (the (a)X(b) bug);
+     (c) the group counter must count SIBLING groups, not nest them ((a)(b) is two);
+     (d) sed's "char N" anchors on the CLOSING delimiter, 1-based, exact on probes;
+     (e) vec_free frees the strings — never double-free by hand in an error path;
+     (f) a stale error flag leaks across commands: reset per pipeline, not per process.
+  NEXT (round 35): the honest queue — (a) **pattern-side \N backrefs** in the engine
+  (the backtracker can verify a \N candidate against its recorded span — honest scope
+  first, the greedy span choice interacts with leftmost-longest); (b) **find -exec**
+  and **-prune** on the r33 tree; (c) **${v/pat/rep}** substitution operators in the
+  expander (the trim_pat machinery is close); (d) **wish job tables** (jobs/fg/bg over
+  the Windows job objects — the biggest remaining bash chunk). Same discipline: dual
+  branch, clang-quiet C with every POSIX call guarded for the Windows half, replica
+  script per tick, additive-only wu_applets.h, honest usage notes. If the user steers
+  elsewhere, anything else queues on request.
+
 - Round 33 shipped, green on the FIRST CI try (2027-01-01, this tick): **wutils round 33 —
   find's expression tree, the array slices with negative subscripts, and declare/typeset
   basics**, landed as `a58e57a`, green run **53068168500**; the release asset rebuilds on

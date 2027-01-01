@@ -210,6 +210,12 @@ int main(int argc, char **argv) {
             g_ctx.nargs = 1;
         }
         int st = run_text(argv[i + 1]);
+        if (wish_take_script_exit()) { /* ${x?msg} ends a -c run too, like bash -c
+                                        * (bash's own -c rc for this is its odd 127; the
+                                        * honest wish rc is 1, pinned in the battery) */
+            g_ctx.last_status = 1;
+            return 1;
+        }
         return st;
     }
 
@@ -242,6 +248,10 @@ int main(int argc, char **argv) {
         int st = run_text(body);
         g_busy = 0;
         free(body);
+        if (wish_take_script_exit()) { /* ${x?msg} ends a script with rc 1, like bash */
+            g_ctx.last_status = 1;
+            return 1;
+        }
         return st;
     }
 
@@ -290,6 +300,9 @@ int main(int argc, char **argv) {
         run_text(cmdtext);
         g_busy = 0;
         free(cmdtext);
+        if (wish_take_script_exit()) { /* a stdin filter (a piped script) ends on ?, like bash */
+            if (!g_interactive) { g_ctx.last_status = 1; break; }
+        }
         if (g_quit) break;
     }
     if (g_interactive) fputs("exit\n", stderr);

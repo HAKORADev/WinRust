@@ -168,10 +168,11 @@ both 'a=(a b c); unset a[-1]; echo "${a[@]}"'
 both 'a=(1 2 3); echo "${#a[-1]}|${#a[@]}"'
 both 'echo "${u[@]:1:2}|${u[-1]}"'                     # unset names: empty, no error
 
-# the honest divergence: bash aborts the command on a negative array length (rc 1);
-# wish warns on stderr and yields an empty expansion (rc 0) — pinned wish-side
-check "[]" "$WORK/wish" -c 'a=(1 2 3); echo "[${a[@]:0:-1}]"'
-checkrc 0 "$WORK/wish" -c 'a=(1 2 3); echo "[${a[@]:0:-1}]"'
+# the r34 fix landed: a negative array length now aborts the command with bash's rc 1,
+# so this pair matches on both sides (stdout empty, rc 1); the r33 pin kept the old
+# warn-and-continue shape
+check "" "$WORK/wish" -c 'a=(1 2 3); echo "[${a[@]:0:-1}]"'
+checkrc 1 "$WORK/wish" -c 'a=(1 2 3); echo "[${a[@]:0:-1}]"'
 checkrc 1 bash -c 'a=(1 2 3); echo "[${a[@]:0:-1}]"'
 # and the same family for a negative subscript beyond the span: the message is out,
 # but wish's expander cannot abort the command, so echo still succeeds (rc 0)

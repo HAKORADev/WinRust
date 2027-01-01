@@ -10,6 +10,69 @@ Focus: the explorer's search bar and toolbar states first, then the Tinkers tool
 manager's numbers and controls, and the settings fixes from the test report. One line per change;
 every change of this patch is listed as it lands.
 
+### wutils round 34 — the expander error signal, positional slices, and sed backrefs
+
+- **the double-expansion fix** (wish_exec.c): the pipeline executor expanded a plain
+  builtin's argv, then `run_builtin` expanded it AGAIN — stdout was right but expander
+  diagnostics printed twice (the r32 trace: `echo "${nosuch"` printed "unsupported"
+  twice). The pre-expanded argv now goes straight to `run_builtin_argv` at both call
+  sites (the plain-builtin stage and `run_in_process`, which also keeps its
+  redirections), so diagnostics print exactly once.
+- **the expander error signal** (wish.h / wish_expand.c / wish_exec.c / wish_ctrl.c /
+  wish_main.c): a hard expansion error no longer warns-and-continues. `${x?msg}` and
+  `${x:?msg}` on their trigger conditions, a negative slice length that would actually
+  read (arrays, positional parameters), a scalar substring whose end lands below 0
+  while the parameter is SET, and slice words that are not arithmetic all ABORT the
+  command with rc 1 — the message lands on stderr, the expansion yields nothing, and
+  the executor skips the command (`expand_argv` resets the flag per pipeline, checks
+  it after every word and hands NULL back). Probed against bash 5.2, including its
+  quirks: the abort unit is the whole LINE (one line stops, the next line runs), a
+  bare `?` never fires on a set-but-null parameter, an UNSET name slices quiet where
+  a SET-but-null one aborts, and beyond-span offsets stay empty on both sides.
+  `${x?msg}` (both forms) additionally ENDS a non-interactive script with rc 1 like
+  bash (the chunk loop polls the pending flag; interactive prompts keep going).
+  The bare `${x-w} ${x=w} ${x+w} ${x?w}` forms now parse too (unset-only triggers).
+  [[ ]] and case check the flag and abort rc 1; the r33 divergence pins
+  (`${a[@]:0:-1}` rc 0 wish-side) are updated to the now-matching behavior.
+- **${@:o:l} positional-parameter slices** (wish_expand.c): the walk is
+  [$0, $1, .. $N] raw — offset 0 starts at $0 (bash: "${@:0}" is the script name plus
+  every argument), a negative offset counts from that span, beyond-span is empty and
+  quiet, a negative length aborts, `"${@:o:l}"` in double quotes emits one field per
+  element and bare (or `${*:o:l}`) joins like $*. Arithmetic offsets work
+  (`${*:4-1}`); `${#@}`/`${#*}` are now $# (the count, not the join length).
+- **the `:`-glued operator rule from the r33 lesson is code now**: a ':' glued straight
+  onto `- = + ?` is bash's operator, never a negative offset — `${a[@]:-1}` and
+  `${@:-1}` are the default operators. On arrays and @ the operators see the $@ view
+  (bash probed: `a=(x y); ${a[@]:-1}` is "x y", `a=()` gives the default word);
+  `${@:=z}` with positionals is the value, and on a NULL $@ it is bash's
+  "$@: cannot assign in this way" error; `${a[@]:?m}` / `${@:?m}` fire the ? abort on
+  null, `${a[@]:=z}` on an empty array is bash's "bad array subscript".
+- **sed \1..\9 replacement backrefs** (wu_text.c + wu_wave2.c): the shared engine
+  gained BRE `\( \)` capture groups (round 32 gave the -E engine `( )`; the old
+  literal-`\(` behaviour is gone, which also makes `grep '\(ab\)'` GNU-correct) and a
+  capture-recovery pass — the bitset engine knows THAT a match exists and how long it
+  is, so after it pins the overall span a small backtracking matcher re-walks the
+  winning branch with the end pinned and records each group's span (the last
+  application of a repeated group wins, glibc's rule; greedy-first, first alternation
+  that lets the whole match complete). `wu_rx_search_caps` exposes the spans and
+  `wu_rx_count_groups` the group count; sed's replacement speaks `&`, `\0` (the whole
+  match, GNU's rule) and `\1..\9`, an unset group expands empty, and a `\N` past the
+  group count is GNU's refusal before any input is read —
+  "sed: -e expression #1, char N: invalid reference \N on `s' command's RHS", rc 1,
+  char anchored on the closing delimiter, char-for-char on the GNU probes. sed's
+  script compile errors moved to GNU's exit 1 (the r27 rc-2 pins updated with
+  comments). Honest scope: pattern-side backrefs (`\1` INSIDE the regex) stay out of
+  the engine; the arith parser no longer accepts a missing operand (`$(( x+ ))` was a
+  silent 0, now "unexpected end of arithmetic" like bash's syntax error).
+- **gates**: the unit harness stays at 285 checks; **verify_replica_r34.sh** (new, 84
+  checks, live bash and live GNU-sed oracles, script-file pairs for the $0-bearing
+  forms); r25-r33 all green (r27's two sed rc-2 pins moved to GNU's rc 1 with
+  comments; r33's `${a[@]:0:-1}` divergence pin is now a matching pair);
+  ASan/UBSan/LSan clean over the 15 new error/slice/backref flows; zh-TW 0 errors (no
+  new UI strings); clippy -D warnings green on both gates. wish's honest-notes help
+  text covers the abort semantics and the slices; wutils' usage text covers the sed
+  refs and find's tree (the stale "no -o, no ( )" line is gone).
+
 ### wutils round 33 — find's expression tree, array slices, and declare/typeset
 
 - **find grew a real expression tree** (wu_wave2.c): the flat ANDed predicate struct is

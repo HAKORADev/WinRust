@@ -4,7 +4,8 @@
  * Same story as waves past: the Windows side does its path work through wide APIs with UTF-8
  * in and out via the shell's codec (wu.h includes windows.h inside its branch — the r25
  * lesson), the POSIX branch mirrors everything so the host replica builds and tests the same
- * logic. Honest scope everywhere: sed speaks s/d/p/q (no groups, no backrefs) with -i
+ * logic. Honest scope everywhere: sed speaks s/d/p/q with \1..\9 replacement refs (r34;
+ * pattern-side \1 backrefs are NOT in the engine) with -i
  * (in-place through a same-directory temp file + rename, -i.suffix keeps a backup; GNU's
  * exit codes: no input files 4, an unreadable operand 2), find ANDs its predicates (no -o,
  * no parentheses), df/du report byte sizes, date's +FORMAT knows a small specifier set,
@@ -945,7 +946,9 @@ int wu_uniq(int argc, char **argv) {
  * /re/,$ and /re/,/re2/ — one address per command plus one optional second endpoint,
  * ANDed in script order like GNU's simple cases; a trailing ! negates the address (the
  * range still tracks open/close, only the answer flips). The pattern subset is grep's BRE
- * half: no ( ) groups and no backreferences, printed in wutils' usage.
+ * half since round 34 WITH \( ) capture groups; replacement \1..\9 (and \0 = the whole
+ * match) resolve from the recovered capture spans; pattern-side backrefs (\1 INSIDE the
+ * regex) stay out of the engine, printed in wutils' usage.
  * -i[SUFFIX] rewrites each operand in place through a temp file in the same directory and
  * a rename (probed on GNU sed: line numbers restart per file, the last -i wins, a missing
  * operand is exit 2, no operands at all is exit 4 with "no input files", "-" is not stdin
@@ -972,6 +975,8 @@ typedef struct SedCmd {
     int sglobal; /* SC_S: g */
     int sicase;  /* SC_S: i */
     int ere;     /* the -E/-r flavor, invocation-wide (round 32: groups) */
+    int closepos; /* SC_S: 1-based offset of the closing delimiter in the script (GNU's
+                   * "char N" in the invalid-reference error) */
     int active;  /* range state while running */
     int negate;  /* the address carries ! — the predicate result flips, the range still tracks */
 } SedCmd;
@@ -1066,6 +1071,7 @@ static int sed_parse_script(const char *script, SedCmd **out, int *ncmds, int er
             if (!*p) { fputs("sed: unterminated s command\n", stderr); return -1; }
             c->repl = w2_strdup_n(start, (size_t)(p - start));
             p++;
+            c->closepos = (int)(p - script); /* 1-based: GNU's "char N" anchors here */
             while (*p == 'g' || *p == 'i') {
                 if (*p == 'g') c->sglobal = 1;
                 else c->sicase = 1;
@@ -1092,9 +1098,28 @@ static int sed_parse_script(const char *script, SedCmd **out, int *ncmds, int er
             fputs("sed: bad pattern in address\n", stderr);
             return -1;
         }
-        if (c->op == SC_S && wu_rx_match_ex(c->re, "", c->sicase, ere) < 0) {
-            fputs("sed: bad pattern in s command\n", stderr);
-            return -1;
+        if (c->op == SC_S) {
+            if (wu_rx_match_ex(c->re, "", c->sicase, ere) < 0) {
+                fputs("sed: bad pattern in s command\n", stderr);
+                return -1;
+            }
+            /* GNU validates \N replacement refs up front and refuses the whole run
+             * (probed: "sed: -e expression #1, char 7: invalid reference \1 on `s'
+             * command's RHS", rc 1, nothing read); N is the closing delimiter's own
+             * 1-based offset in the script, char-for-char on the probes */
+            int ng = wu_rx_count_groups(c->re, ere);
+            if (ng >= 0) {
+                for (const char *q = c->repl; *q; q++) {
+                    if (*q != '\\' || !q[1]) continue;
+                    q++;
+                    if (*q >= '1' && *q <= '9' && *q - '0' > ng) {
+                        fprintf(stderr,
+                                "sed: -e expression #1, char %d: invalid reference \\%c on `s' command's RHS\n",
+                                c->closepos, *q);
+                        return -1;
+                    }
+                }
+            }
         }
     }
     *out = cmds;
@@ -1144,14 +1169,18 @@ static int sed_addr_on(SedCmd *c, long idx, long total, const char *line) {
     return 1;
 }
 
-/* one s command over the whole line; returns the substitution count or -1 */
+/* one s command over the whole line; returns the substitution count or -1. The
+ * replacement speaks & (the whole match), \0 (also the whole match, GNU) and the
+ * round-34 \1..\9 capture refs (BRE \(..\) and -E (..) groups alike; an unset group
+ * expands empty, GNU's rule for a group that did not participate). */
 static long sed_subst(const char *re, const char *repl, char **line, int icase, int gflag, int ere) {
     const char *s = *line;
     StrBuf b = {NULL, 0, 0};
     long from = 0, count = 0;
+    long caps[20];
     for (;;) {
         long ms, me;
-        int r = wu_rx_search_ex(re, s, from, icase, ere, &ms, &me);
+        int r = wu_rx_search_caps(re, s, from, icase, ere, &ms, &me, caps);
         if (r < 0) { free(b.s); return -1; }
         if (r == 0) break;
         sb_putn(&b, s + from, (size_t)(ms - from));
@@ -1159,6 +1188,13 @@ static long sed_subst(const char *re, const char *repl, char **line, int icase, 
             if (*q == '&') { sb_putn(&b, s + ms, (size_t)(me - ms)); continue; }
             if (*q == '\\' && q[1]) {
                 q++;
+                if (*q >= '0' && *q <= '9') { /* \0 and \1..\9: the capture refs */
+                    int g = *q - '0';
+                    long a = g == 0 ? ms : caps[g * 2];
+                    long z = g == 0 ? me : caps[g * 2 + 1];
+                    if (a >= 0 && z >= a) sb_putn(&b, s + a, (size_t)(z - a));
+                    continue;
+                }
                 if (*q == 'n') sb_putn(&b, "\n", 1);
                 else if (*q == 't') sb_putn(&b, "\t", 1);
                 else sb_putn(&b, q, 1); /* \\ -> \, \& -> &, \/ -> /, \c -> c */
@@ -1366,7 +1402,8 @@ int wu_sed(int argc, char **argv) {
     if (sed_parse_script(script.s, &cmds, &ncmds, ere)) {
         free(script.s);
         free(suffix);
-        return 2;
+        return 1; /* GNU: every script compile error (unmatched [, unterminated s,
+                   * an invalid \N ref) is exit 1, probed on GNU sed 4.x */
     }
     free(script.s);
     int rc;

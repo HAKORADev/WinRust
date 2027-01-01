@@ -110,6 +110,20 @@ extern WishCtx g_ctx;
  * string (the caller passes it through globbing unless the word was quoted). */
 char *expand_word(const Word *w);
 
+/* Hard expansion errors (r34, bash's abort semantics): ${x?msg} on an unset parameter,
+ * a negative slice length on arrays or positional parameters, a scalar substring whose
+ * end lands below 0, and slice words that are not arithmetic all ABORT the command with
+ * rc 1 instead of warn-and-continue. The expander raises the flag; the executor checks
+ * it right after expanding an argv (expand_argv hands back NULL) and skips the command. */
+extern int wish_expand_failed; /* 1 while the current expansion has a hard error */
+void wish_expand_fail(const char *fmt, ...); /* prints "wish: ..." and raises the flag */
+
+/* ${x?msg} on a script (a non-interactive shell) also EXITS the script with rc 1, like
+ * bash. The flag survives past the command abort; the script driver reads and clears it
+ * after each run_text. */
+int wish_take_script_exit(void); /* 1 when a ? abort asked to end the script; clears it */
+int wish_script_exit_pending(void); /* 1 while the flag is up (the chunk loop polls it) */
+
 /* bash field algorithm: one word becomes zero or more fields. Literal and quoted parts glue
  * to the current field; unquoted expansions are split on space/tab/newline; "$@" yields one
  * field per argument. Caller frees the strings in *fields. */

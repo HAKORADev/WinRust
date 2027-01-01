@@ -924,6 +924,7 @@ static int run_case(const char *text, const char **endp) {
     char *wraw = slice_trim(p, inw);
     char *value = case_expand_word(wraw); /* the case word expands with quote removal */
     free(wraw);
+    if (wish_expand_failed) { free(value); if (endp) *endp = text + strlen(text); return 1; } /* r34 */
     int w2 = -1;
     const char *esacw = find_any(inw + 2, (const char *[]){ "esac", NULL }, &w2);
     if (!esacw) { free(value); fputs("wish: case without esac\n", stderr); if (endp) *endp = text + strlen(text); return 2; }
@@ -995,6 +996,7 @@ static int run_case(const char *text, const char **endp) {
                 buf_putn(&one, alt_start, (size_t)(alt_end - alt_start));
                 char *pat = case_expand_word(one.s);
                 buf_free(&one);
+                if (wish_expand_failed) { free(pat); status = 1; break; } /* r34 */
                 if (!strcmp(pat, value) || glob_match(pat, value)) matched = 1;
                 free(pat);
                 if (*wp) wp++; /* step past the | */
@@ -1305,7 +1307,8 @@ static int run_text_x(const char *text, Vec *pre) {
     int status = 0;
     const char *p = text;
     while (*p) {
-        if (g_fatal || g_quit || g_return_flag || g_break_depth || g_continue_depth) break;
+        if (g_fatal || g_quit || g_return_flag || g_break_depth || g_continue_depth ||
+            (!g_interactive && wish_script_exit_pending())) break; /* ${x?m} ends a script */
         Vec heredocs; vec_init(&heredocs);
         size_t end;
         int r = scan_next_command(p, &end, &heredocs);
@@ -1494,7 +1497,13 @@ static long long ap_primary(void) {
         return strtoll(ap, (char **)&ap, 0);
     }
     if (isalpha((unsigned char)*ap) || *ap == '_' || *ap == '$') return ap_variable();
-    if (!*ap) return 0;
+    if (!*ap) {
+        /* an operand is MISSING here ("x+", "(1+"): bash 5.2 calls it a syntax error
+         * and the r34 slice words must refuse it too — the old silent 0 hid it */
+        fputs("wish: unexpected end of arithmetic\n", stderr);
+        ap_err = 1;
+        return 0;
+    }
     fputs("wish: bad character in arithmetic\n", stderr);
     ap_err = 1;
     return 0;

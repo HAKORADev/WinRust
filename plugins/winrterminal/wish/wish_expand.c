@@ -8,8 +8,38 @@
  * A leading ~ on an unquoted word becomes HOME. Missing variables expand to nothing (bash's
  * default). Pure C, no platform code (wish_capture lives in wish_exec.c). */
 #include "wish.h"
+#include <stdarg.h>
 
 WishCtx g_ctx = { 0, NULL, 0, 0, 0 };
+
+/* -------------------------------------------------- hard expansion errors --- */
+/* r34: the ${x?msg} abort, negative slice lengths, a scalar substring whose end is
+ * below 0, and non-arithmetic slice words all abort the command with rc 1 (bash's
+ * semantics, probed on bash 5.2: the message lands on stderr, the expansion yields
+ * nothing, the command never runs and $? is 1; the script keeps its next commands
+ * except for ?, which ends the script). expand_argv resets the flag at entry, checks
+ * it after every word and hands NULL back so the executors can skip the command. */
+int wish_expand_failed = 0;
+static int g_script_exit = 0;
+
+void wish_expand_fail(const char *fmt, ...) {
+    if (wish_expand_failed) return; /* the first error wins; the message prints once */
+    wish_expand_failed = 1;
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "wish: ");
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+}
+
+int wish_take_script_exit(void) {
+    int v = g_script_exit;
+    g_script_exit = 0;
+    return v;
+}
+
+int wish_script_exit_pending(void) { return g_script_exit; }
 
 static int name_start(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
 static int name_char(char c) { return name_start(c) || (c >= '0' && c <= '9'); }
@@ -459,7 +489,12 @@ static void emit_substring_value(Buf *out, const char *value, long off, int have
             if (len < 0) {
                 end = vl + len;
                 if (end < 0) {
-                    fprintf(stderr, "wish: %ld: substring expression < 0\n", len);
+                    /* bash 5.2 probed: an end below 0 aborts the command (rc 1) — but
+                     * only when the parameter is SET; an unset name is the quiet empty */
+                    if (value) {
+                        wish_expand_fail("%ld: substring expression < 0", len);
+                        return;
+                    }
                     end = start;
                 } else if (end < start) end = start;
             } else {
@@ -477,18 +512,63 @@ static void emit_substring(Buf *out, const char *nm, long off, int have_len, lon
     emit_substring_value(out, shell_getenv(nm), off, have_len, len);
 }
 
+/* the $@ view of a value list: "${@...}" in dquote is one field per element, bare
+ * (or ${*...}) joins with spaces and splits per quoting — bash's "$@" rule */
+static void emit_at_view(Fielder *f, Buf *out, int at, int from_dquote, char **vals, size_t n) {
+    if (from_dquote && at) {
+        walk_flush(f, out, from_dquote);
+        fe_each(f, vals, n);
+    } else {
+        for (size_t i = 0; i < n; i++) {
+            if (i) buf_putc(out, ' ');
+            buf_puts(out, vals[i]);
+        }
+        f->saw_at = 1;
+    }
+}
+
+/* ${@:off[:len]} / ${*:off[:len]} — positional-parameter slices (r34). The walk is
+ * [$0, $1, .. $N] RAW, so offset 0 starts at $0 (bash probed: "${@:0}" is the script
+ * name plus every argument), a negative offset counts from that span, beyond the span
+ * is empty and quiet, and a negative length aborts the command (rc 1). "${@:o:l}" in
+ * double quotes emits one field per element (bash's "$@" rule); otherwise the values
+ * join with spaces and split per quoting, like $*. */
+static void emit_positional_slice(Fielder *f, Buf *out, int at, int from_dquote,
+                                  long off, int have_len, long len) {
+    long span = g_ctx.args ? (long)g_ctx.nargs : 0; /* args[0] is $0: the span counts it */
+    long start = off < 0 ? span + off : off;
+    if (start < 0) start = span; /* a negative offset beyond the span is empty (bash probed) */
+    /* the same read-only-when-readable rule as the array slices (bash probed) */
+    if (have_len && len < 0 && start < span) {
+        wish_expand_fail("%ld: substring expression < 0", len);
+        return;
+    }
+    Vec vals; vec_init(&vals); /* owned copies */
+    long printed = 0;
+    for (long k = start; k < span && (!have_len || printed < len); k++) {
+        if (g_ctx.args && g_ctx.args[k]) vec_push(&vals, wish_strdup(g_ctx.args[k]));
+        printed++; /* raw walk: positions occupy even when empty, like array holes */
+    }
+    if (from_dquote && at) {
+        walk_flush(f, out, from_dquote);
+        fe_each(f, vals.v, vals.n);
+    } else {
+        for (size_t i = 0; i < vals.n; i++) {
+            if (i) buf_putc(out, ' ');
+            buf_puts(out, vals.v[i]);
+        }
+        f->saw_at = 1;
+    }
+    vec_free(&vals);
+}
+
 /* ${arr[@]:off[:len]} / ${arr[*]:off[:len]} — the slice walks RAW indices from the
  * start (holes print nothing but still occupy the walk, bash probed), a negative
  * offset counts from the span (one greater than the highest set index), a negative
- * length is the "substring expression < 0" error for arrays, and a scalar name
- * slices as a string (bash's ${s[*]:1:2} rule). */
+ * length ABORTS the command since r34 (bash's rc 1), and a scalar name slices as a
+ * string (bash's ${s[*]:1:2} rule). */
 static void emit_array_slice(Fielder *f, Buf *out, const char *nm, int at, int from_dquote,
                              long off, int have_len, long len) {
-    if (have_len && len < 0) {
-        /* bash aborts the whole command here (rc 1); wish warns and yields nothing */
-        fprintf(stderr, "wish: %ld: substring expression < 0\n", len);
-        return;
-    }
     if (!wish_array_exists(nm)) { /* a scalar slices as a string */
         emit_substring(out, nm, off, have_len, len);
         if (!at || !from_dquote) f->saw_at = 1;
@@ -498,6 +578,12 @@ static void emit_array_slice(Fielder *f, Buf *out, const char *nm, int at, int f
     if (span < 0) span = 0;
     long start = off < 0 ? span + off : off;
     if (start < 0) return; /* a negative offset beyond the span is empty (bash probed) */
+    /* bash 5.2 probed: the negative-length abort only fires when the slice would READ
+     * something — a start at or past the span is the quiet empty, whatever the length */
+    if (have_len && len < 0 && start < span) {
+        wish_expand_fail("%ld: substring expression < 0", len);
+        return;
+    }
     Vec vals; vec_init(&vals); /* owned copies */
     long printed = 0;
     for (long k = start; k < span && (!have_len || printed < len); k++) {
@@ -524,13 +610,19 @@ static void emit_array_slice(Fielder *f, Buf *out, const char *nm, int at, int f
  * f/from_dquote let "${arr[@]}" emit one field per element (bash's "$@" rule). */
 static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote) {
     const char *p = *pp + 1; /* past { */
+    int had_colon = 0; /* ':' glued to an operator: bash's null-or-unset trigger (the bare
+                        * forms trigger on UNSET only, bash's ${x-w} / ${x?w} rules) */
     if (*p == '#') { /* ${#NAME} — the length (also ${#@} / ${#*}) */
         p++;
         Buf name; buf_init(&name);
         while (name_char(*p) || *p == '@' || *p == '*' || *p == '?' || *p == '!') buf_putc(&name, *p++);
         char *nm = buf_take(&name);
         int count = -1;
-        if (*p == '[') { /* ${#arr[N]} or ${#arr[@]} */
+        if (!strcmp(nm, "@") || !strcmp(nm, "*")) {
+            /* ${#@} / ${#*} is $# — the COUNT of the positional parameters (bash
+             * probed: set -- "" x gives 2), not the length of the $* join */
+            count = g_ctx.nargs > 1 ? g_ctx.nargs - 1 : 0;
+        } else if (*p == '[') { /* ${#arr[N]} or ${#arr[@]} */
             char *sub = scan_subscript(&p);
             if (!sub) { free(nm); fputs("wish: unterminated array subscript\n", stderr); while (*p && *p != '}') p++; if (*p) p++; *pp = p; return; }
             if (!strcmp(sub, "@") || !strcmp(sub, "*")) {
@@ -589,7 +681,10 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
         return;
     }
     Buf name; buf_init(&name);
-    while (name_char(*p) || *p == '@' || *p == '*' || *p == '?' || *p == '!' || *p == '$') buf_putc(&name, *p++);
+    /* the specials (@ * ? ! $) count only as the WHOLE name (bash's ${?} ${@} ${!});
+     * after a real name a '?' is the ${x?msg} operator, not part of the name (r34) */
+    while (name_char(*p) || (!name.len && (*p == '@' || *p == '*' || *p == '?' || *p == '!' || *p == '$')))
+        buf_putc(&name, *p++);
     char *nm = buf_take(&name);
     if (!nm[0]) { /* a lone ${ : literal */
         free(nm);
@@ -597,17 +692,103 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
         *pp = *pp + 1;
         return;
     }
+    if ((!strcmp(nm, "@") || !strcmp(nm, "*")) && *p == ':') { /* positional-parameter forms (r34) */
+        int at = (nm[0] == '@');
+        if (!(p[1] == '-' || p[1] == '=' || p[1] == '+' || p[1] == '?')) {
+            /* ${@:o[:l]} — the positional slice. A ':' glued straight onto -/=/+/?
+             * is bash's operator instead (the r33 lesson: "${a[@]:-1}" is never a
+             * negative offset), so only the unglued colon reaches here. */
+            p++;
+            char *oraw = scan_slice_word(&p);
+            long off = 0, len = 0;
+            int have_len = 0;
+            if (!oraw || !slice_number(oraw, &off)) {
+                wish_expand_fail("%s: substring expression < 0", nm);
+                free(oraw); free(nm);
+                while (*p && *p != '}') p++;
+                if (*p) p++;
+                *pp = p;
+                return;
+            }
+            free(oraw);
+            if (*p == ':') {
+                p++;
+                char *lraw = scan_slice_word(&p);
+                if (!lraw || !slice_number(lraw, &len)) {
+                    wish_expand_fail("%s: substring expression < 0", nm);
+                    free(lraw); free(nm);
+                    while (*p && *p != '}') p++;
+                    if (*p) p++;
+                    *pp = p;
+                    return;
+                }
+                free(lraw);
+                have_len = 1;
+            }
+            emit_positional_slice(f, out, at, from_dquote, off, have_len, len);
+            free(nm);
+            if (*p == '}') { *pp = p + 1; return; }
+            fputs("wish: unsupported ${...} form\n", stderr);
+            while (*p && *p != '}') p++;
+            if (*p) p++;
+            *pp = p;
+            return;
+        }
+        if (p[1] == '-' || p[1] == '+' || p[1] == '=' || p[1] == '?') {
+            /* ${@:-w} ${@:+w} ${@:=w} ${@:?w} run on the $* view, bash probed: the
+             * value when positionals exist, the operator word when they do not */
+            char op = p[1];
+            p += 2;
+            char *raw = scan_word_to_brace(&p); /* consumes the closing } */
+            if (!raw) { free(nm); fputs("wish: unterminated ${\n", stderr); *pp = p; return; }
+            char *w = expand_raw_value(raw); /* the operator word expands too */
+            free(raw);
+            Vec vals; vec_init(&vals); /* owned copies of $1.. */
+            for (int i = 1; g_ctx.args && i < g_ctx.nargs; i++)
+                if (g_ctx.args[i]) vec_push(&vals, wish_strdup(g_ctx.args[i]));
+            int nonempty = 0;
+            for (size_t i = 0; i < vals.n; i++) if (vals.v[i] && vals.v[i][0]) { nonempty = 1; break; }
+            const char *atname = at ? "$@" : "$*";
+            if (op == '-') {
+                if (nonempty) emit_at_view(f, out, at, from_dquote, vals.v, vals.n);
+                else buf_puts(out, w); /* no positionals: the default word, glued */
+            } else if (op == '+') {
+                if (nonempty) buf_puts(out, w);
+                else if (from_dquote && at) { /* null "$@" keeps bash's one empty field */
+                    walk_flush(f, out, from_dquote);
+                    fe_each(f, vals.v, vals.n);
+                }
+            } else if (op == '=') {
+                if (nonempty) emit_at_view(f, out, at, from_dquote, vals.v, vals.n);
+                else wish_expand_fail("%s: cannot assign in this way", atname); /* bash probed */
+            } else { /* '?' */
+                if (nonempty) emit_at_view(f, out, at, from_dquote, vals.v, vals.n);
+                else {
+                    wish_expand_fail("%s: %s", at ? "@" : "*", *w ? w : "parameter null or not set");
+                    g_script_exit = 1; /* the ? rule ends a script, like bash */
+                }
+            }
+            vec_free(&vals);
+            free(w);
+            free(nm);
+            *pp = p;
+            return;
+        }
+    }
     if (*p == '[') { /* ${arr[...]} — an array reference, with :off[:len] slicing */
         char *sub = scan_subscript(&p);
         if (!sub) { free(nm); fputs("wish: unterminated array subscript\n", stderr); while (*p && *p != '}') p++; if (*p) p++; *pp = p; return; }
         if (*p == '}' || *p == ':') {
             long off = 0, len = 0, have_slice = 0, have_len = 0;
             int at_or_star = !strcmp(sub, "@") || !strcmp(sub, "*");
-            if (*p == ':' && at_or_star) { /* ${arr[@]:off[:len]} — the slice forms */
+            int op_glued = (*p == ':' && (p[1] == '-' || p[1] == '=' || p[1] == '+' || p[1] == '?'));
+            if (*p == ':' && at_or_star && !op_glued) { /* ${arr[@]:off[:len]} — the slice forms.
+                 * A ':' glued onto an operator is bash's ${arr[@]:-w} instead (the r33
+                 * lesson: "${a[@]:-1}" is the default operator, never a negative offset) */
                 p++;
                 char *oraw = scan_slice_word(&p);
                 if (!oraw || !slice_number(oraw, &off)) {
-                    fprintf(stderr, "wish: %s: substring expression < 0\n", nm);
+                    wish_expand_fail("%s: substring expression < 0", nm);
                     free(oraw); free(sub); free(nm);
                     while (*p && *p != '}') p++;
                     if (*p) p++;
@@ -619,7 +800,7 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
                     p++;
                     char *lraw = scan_slice_word(&p);
                     if (!lraw || !slice_number(lraw, &len)) {
-                        fprintf(stderr, "wish: %s: substring expression < 0\n", nm);
+                        wish_expand_fail("%s: substring expression < 0", nm);
                         free(lraw); free(sub); free(nm);
                         while (*p && *p != '}') p++;
                         if (*p) p++;
@@ -637,6 +818,68 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
             if (at_or_star) {
                 if (have_slice) {
                     emit_array_slice(f, out, nm, sub[0] == '@', from_dquote, off, (int)have_len, len);
+                } else if (op_glued && (p[1] == '-' || p[1] == '+' || p[1] == '=' || p[1] == '?')) {
+                    /* ${arr[@]:-w} and friends: the operator sees the array's $@ view
+                     * (bash probed: "x y" for a=(x y)); an unset name falls back to the
+                     * scalar rules (${a[@]:-w} IS ${a:-w} there); on an EMPTY array the
+                     * '=' and '?' forms are bash's own errors, probed on 5.2 */
+                    char op = p[1];
+                    p += 2;
+                    char *raw = scan_word_to_brace(&p); /* consumes the closing } */
+                    if (!raw) { free(sub); free(nm); fputs("wish: unterminated ${\n", stderr); *pp = p; return; }
+                    char *w = expand_raw_value(raw);
+                    free(raw);
+                    if (!wish_array_exists(nm)) { /* the scalar operator rules */
+                        const char *value = shell_getenv(nm);
+                        int set = value && *value;
+                        int unset = (value == NULL);
+                        if (op == '-') buf_puts(out, (had_colon ? set : !unset) ? value : w);
+                        else if (op == '+') { if (had_colon ? set : !unset) buf_puts(out, w); }
+                        else if (op == '=') {
+                            if (had_colon ? !set : unset) { shell_setenv(nm, w); buf_puts(out, w); }
+                            else buf_puts(out, value);
+                        } else {
+                            if (had_colon ? !set : unset) {
+                                wish_expand_fail("%s: %s", nm, *w ? w : "parameter null or not set");
+                                g_script_exit = 1;
+                            } else buf_puts(out, value);
+                        }
+                        free(w);
+                        free(sub);
+                        free(nm);
+                        *pp = p;
+                        return;
+                    }
+                    char **vals = NULL;
+                    int nvals = array_view(nm, &vals);
+                    int nonempty = 0;
+                    for (int i = 0; i < nvals; i++) if (vals[i] && vals[i][0]) { nonempty = 1; break; }
+                    int atsub = (sub[0] == '@');
+                    if (op == '-') {
+                        if (nonempty) emit_at_view(f, out, atsub, from_dquote, vals, (size_t)nvals);
+                        else buf_puts(out, w);
+                    } else if (op == '+') {
+                        if (nonempty) buf_puts(out, w);
+                        else if (from_dquote && atsub) { /* null "${a[@]}" keeps the empty field */
+                            walk_flush(f, out, from_dquote);
+                            fe_each(f, vals, (size_t)nvals);
+                        }
+                    } else if (op == '=') {
+                        if (nonempty) emit_at_view(f, out, atsub, from_dquote, vals, (size_t)nvals);
+                        else wish_expand_fail("%s[@]: bad array subscript", nm); /* bash probed */
+                    } else { /* '?' */
+                        if (nonempty) emit_at_view(f, out, atsub, from_dquote, vals, (size_t)nvals);
+                        else {
+                            wish_expand_fail("%s[@]: %s", nm, *w ? w : "parameter null or not set");
+                            g_script_exit = 1; /* the ? rule ends a script, like bash */
+                        }
+                    }
+                    free(vals);
+                    free(w);
+                    free(sub);
+                    free(nm);
+                    *pp = p;
+                    return;
                 } else {
                     char **vals = NULL;
                     int nvals = array_view(nm, &vals);
@@ -706,7 +949,7 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
                         long off = 0, len = 0;
                         int have_len = 0;
                         if (!oraw || !slice_number(oraw, &off)) {
-                            fprintf(stderr, "wish: %s: substring expression < 0\n", nm);
+                            wish_expand_fail("%s: substring expression < 0", nm);
                             free(oraw); free(sub); free(nm);
                             while (*p && *p != '}') p++;
                             if (*p) p++;
@@ -718,7 +961,7 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
                             p++;
                             char *lraw = scan_slice_word(&p);
                             if (!lraw || !slice_number(lraw, &len)) {
-                                fprintf(stderr, "wish: %s: substring expression < 0\n", nm);
+                                wish_expand_fail("%s: substring expression < 0", nm);
                                 free(lraw); free(sub); free(nm);
                                 while (*p && *p != '}') p++;
                                 if (*p) p++;
@@ -785,13 +1028,13 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
     int longest = 0;
     if (*p == ':') {
         p++;
-        if (*p == '-' || *p == '=' || *p == '+' || *p == '?') { op = *p++; }
+        if (*p == '-' || *p == '=' || *p == '+' || *p == '?') { op = *p++; had_colon = 1; }
         else { /* ${NAME:off[:len]} — substring extraction, bash-probed */
             char *oraw = scan_slice_word(&p);
             long off = 0, len = 0;
             int have_len = 0;
             if (!oraw || !slice_number(oraw, &off)) {
-                fprintf(stderr, "wish: %s: substring expression < 0\n", nm);
+                wish_expand_fail("%s: substring expression < 0", nm);
                 free(oraw); free(nm);
                 while (*p && *p != '}') p++;
                 if (*p) p++;
@@ -803,7 +1046,7 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
                 p++;
                 char *lraw = scan_slice_word(&p);
                 if (!lraw || !slice_number(lraw, &len)) {
-                    fprintf(stderr, "wish: %s: substring expression < 0\n", nm);
+                    wish_expand_fail("%s: substring expression < 0", nm);
                     free(lraw); free(nm);
                     while (*p && *p != '}') p++;
                     if (*p) p++;
@@ -826,6 +1069,8 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
             *pp = p + 1;
             return;
         }
+    } else if (*p == '?' || *p == '-' || *p == '=' || *p == '+') {
+        op = *p++; /* the bare ${x?w} / ${x-w} / ${x=w} / ${x+w} forms (no colon) */
     } else if (*p == '#' || *p == '%') {
         op = *p;
         p++;
@@ -843,17 +1088,22 @@ static void expand_brace(Fielder *f, Buf *out, const char **pp, int from_dquote)
     char *w = expand_raw_value(raw); /* the operator word expands too */
     free(raw);
     const char *value = shell_getenv(nm);
-    int set = value && *value;
+    int set = value && *value;   /* set AND non-null */
+    int unset = (value == NULL); /* the bare forms trigger on unset only */
     switch (op) {
-        case '-': buf_puts(out, set ? value : w); break;
+        case '-': buf_puts(out, (had_colon ? set : !unset) ? value : w); break;
         case '=':
-            if (!set) { shell_setenv(nm, w); buf_puts(out, w); }
+            if (had_colon ? !set : unset) { shell_setenv(nm, w); buf_puts(out, w); }
             else buf_puts(out, value);
             break;
-        case '+': if (set) buf_puts(out, w); break;
+        case '+': if (had_colon ? set : !unset) buf_puts(out, w); break;
         case '?':
-            if (!set) fprintf(stderr, "wish: %s: %s\n", nm, *w ? w : "parameter null or not set");
-            else buf_puts(out, value);
+            if (had_colon ? !set : unset) {
+                /* r34: the abort — bash prints "name: msg", skips the command with rc 1
+                 * and ENDS a non-interactive script (probed: script rc 1, nothing after) */
+                wish_expand_fail("%s: %s", nm, *w ? w : "parameter null or not set");
+                g_script_exit = 1;
+            } else buf_puts(out, value);
             break;
         case '#': case '%': {
             char *empty = wish_strdup("");

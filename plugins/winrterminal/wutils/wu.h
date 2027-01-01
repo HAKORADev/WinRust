@@ -129,6 +129,16 @@ int wu_rx_match(const char *pat, const char *s); /* the plain, case-sensitive de
 int wu_rx_search_ex(const char *pat, const char *s, long from, int icase, int ere,
                     long *mstart, long *mend);
 
+/* the search plus capture spans (round 34): caps[g*2] / caps[g*2+1] hold group g's span
+ * in s for g = 1..9, in pattern order (BRE \(..\) and ERE (..) alike); a group that did
+ * not participate is -1, so an unset \1 in sed's replacement expands empty. */
+int wu_rx_search_caps(const char *pat, const char *s, long from, int icase, int ere,
+                      long *mstart, long *mend, long caps[20]);
+
+/* how many capture groups the pattern opens (1..9 for sed's \N validation; -1 when
+ * unbalanced — the compile refuses those anyway) */
+int wu_rx_count_groups(const char *pat, int ere);
+
 /* grep -w semantics: the match must start on a word boundary and end on one */
 int wu_rx_word_match_ex(const char *pat, const char *s, int icase, int ere);
 
