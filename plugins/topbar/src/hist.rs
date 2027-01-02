@@ -543,7 +543,7 @@ unsafe fn image_from_hdrop() -> Option<Content> {
     let pfiles = u32::from_le_bytes(bytes[0..4].try_into().ok()?) as usize;
     let fwide = u32::from_le_bytes(bytes[16..20].try_into().ok()?) != 0;
     let mut names: Vec<String> = Vec::new();
-    if fwide && pfiles < len && pfiles % 2 == 0 {
+    if fwide && pfiles < len && pfiles.is_multiple_of(2) {
         let rest = std::slice::from_raw_parts(p.add(pfiles) as *const u16, (len - pfiles) / 2);
         let mut s = rest;
         loop {
@@ -560,15 +560,14 @@ unsafe fn image_from_hdrop() -> Option<Content> {
         }
     }
     GlobalUnlock(h as _);
-    let picked = names
+    names
         .into_iter()
         .find(|n| {
             image_ext(std::path::Path::new(n))
                 && std::fs::metadata(n).map(|m| m.len() <= MAX_IMAGE_BYTES as u64 && m.is_file()).unwrap_or(false)
         })
         .and_then(|n| unsafe { dib_from_image_file(&n) })
-        .map(|(dib, w, h)| Content::Image { dib, w, h });
-    picked
+        .map(|(dib, w, h)| Content::Image { dib, w, h })
 }
 
 fn image_ext(p: &std::path::Path) -> bool {
