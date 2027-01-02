@@ -1,5 +1,6 @@
 //! rust-explorer: the file manager that replaces Explorer as folder handler and (with rs-shell) as the shell.
 use crate::*;
+use winrust_common::assoc::ARC_EXTS;
 use windows_sys::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD, RRF_RT_REG_DWORD,
     RegCloseKey, RegDeleteValueW, RegFlushKey, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
@@ -12,8 +13,41 @@ use dword_snapshot::{Dword, backup_and_set, restore};
 use service_control::{change_start, current_state, ensure_state, is_stopped};
 use service_state::{ServiceState, restore_start_and_state};
 
+use winrust_common::assoc::{ARC_APP, ARC_PROG};
+
 pub(crate) fn rx_dir() -> PathBuf {
     winrust_dir()
+}
+
+/// The archive file types (patch 2): our ProgID with the rust-explorer icon, set as the
+/// default for .zip and .7z - a browser download opens in rust-explorer (a zip browses like
+/// a folder, a 7z offers its extract rows) instead of landing in the system explorer - and
+/// offered in Open With. Uninstall restores .zip/.7z only while they still point at us.
+pub(crate) fn archive_assoc_install() -> Result<(), String> {
+    let exe = rx_dir().join("rust-explorer.exe").display().to_string().replace('\\', r"\\");
+    let mut reg = format!(
+        "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\{ARC_PROG}]\r\n@=\"{ARC_APP}\"\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\{ARC_PROG}\\DefaultIcon]\r\n@=\"{exe},0\"\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\{ARC_PROG}\\shell\\open\\command]\r\n@=\"\\\"{exe}\\\" \\\"%1\\\"\"\r\n"
+    );
+    for e in ARC_EXTS {
+        reg += &format!("\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.{e}]\r\n@=\"{ARC_PROG}\"\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\.{e}\\OpenWithProgids]\r\n\"{ARC_PROG}\"=hex(0):\r\n");
+    }
+    // the .reg lives in the WinRust folder (admin-written), not %TEMP%
+    let f = rx_dir().join("archiveassoc.reg");
+    fs::write(&f, reg).map_err(|e| format!("{}: {e}", f.display()))?;
+    let r = run("reg", &["import", &f.display().to_string()]);
+    let _ = fs::remove_file(&f);
+    r
+}
+
+pub(crate) fn archive_assoc_remove() -> Result<(), String> {
+    for e in ARC_EXTS {
+        if let Ok(o) = out("reg", &["query", &format!(r"HKLM\SOFTWARE\Classes\.{e}"), "/ve"]) {
+            if o.to_lowercase().contains(&ARC_PROG.to_lowercase()) {
+                let _ = run("reg", &["delete", &format!(r"HKLM\SOFTWARE\Classes\.{e}"), "/f"]);
+            }
+        }
+    }
+    run("reg", &["delete", &format!(r"HKLM\SOFTWARE\Classes\{ARC_PROG}"), "/f"])
 }
 
 // ---------- rust-explorer: file manager + Explorer replacement ----------
@@ -452,6 +486,7 @@ pub(crate) fn rx_install() -> Result<(), String> {
         let lnk = rx_lnk();
         let _ = fs::create_dir_all(lnk.parent().unwrap());
         soft(t!("overlay не запущен сейчас: он стартует при следующем входе", "overlay is not running now: it starts at the next logon", ja: "オーバーレイは現在動作していません: 次回のログオン時に起動します", pt: "o overlay não está em execução agora: ele inicia no próximo logon", zh: "rs-overlay 当前未运行：它会在下次登录时启动", es: "el overlay no está en marcha ahora: se iniciará en el próximo inicio de sesión", de: "overlay läuft derzeit nicht: Es startet bei der nächsten Anmeldung", fr: "la surcouche n’est pas active pour le moment : elle démarrera à la prochaine ouverture de session", tr: "Arayüz şuan çalışmıyor:bir sonraki açışında belki gözükür", tw: "overlay 目前未執行：它將在下次登入時啟動", uk: "overlay зараз не запущено: він стартує під час наступного входу"), shortcut(&lnk, &sh, "--overlay"));
+        soft("archive file types", archive_assoc_install());
         if !(task_ok && crate::task::run("rs-overlay").is_ok()) {
             let _ = Command::new(winrust_common::launch::system_program("explorer.exe")).arg(&lnk).spawn();
         }
@@ -499,6 +534,7 @@ pub(crate) fn rx_uninstall() -> Result<(), String> {
     }
     let _ = run("reg", &["delete", RUN_KEY, "/v", "rs-overlay", "/f"]);
     let _ = crate::task::delete("rs-overlay");
+    soft("archive file types", archive_assoc_remove());
     // Only undo the installer-owned switch. NativeDesktop is a user preference that must survive a reinstall.
     let _ = winrust_common::reg::delete_value(RX_SWITCH, "ReplaceExplorer");
     let folder_restore = restore_folder_bindings();

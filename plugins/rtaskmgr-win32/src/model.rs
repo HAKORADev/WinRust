@@ -229,7 +229,7 @@ fn proc_row(d: &Data, key: String, depth: u8, name: String, members: &[&Proc], e
         expanded,
         icon_path: members.iter().find_map(|p| p.exe.clone()),
         cells: vec![name, status.into(), fmt_cpu(cpu), fmt_mem_ru(mem), fmt_disk_ru(disk), fmt_net_ru(net, etw), if gpu >= 0.05 { format!("{}%", dec(gpu as f64, 0)) } else { "0%".into() }, suspect::label(sev).to_string()],
-        heat: vec![None, None, Some((cpu as f64, 40.0)), Some((mem as f64, 1.5e9)), Some((disk, 5e6)), Some((net, 5e6)), Some((gpu as f64, 40.0)), None],
+        heat: vec![None, None, Some((cpu as f64, 40.0)), Some((mem as f64, 1.5e9)), Some((disk, d.disk_scale)), Some((net, d.net_scale)), Some((gpu as f64, 40.0)), None],
         sortv: vec![f64::NAN, f64::NAN, cpu as f64, mem as f64, disk, net, gpu as f64, sev as f64],
         sev,
         tip: tip_for(members, members.len() > 1),
@@ -285,7 +285,22 @@ pub fn build_rows(d: &Data, c: &BuildCtx) -> Vec<Row> {
                 if !q.is_empty() && !members.iter().any(|p| matches(d, p, &q) || suspect::label(p.reasons.iter().map(|r| r.sev).max().unwrap_or(0)).to_lowercase().contains(&q)) {
                     continue;
                 }
-                members.sort_by(|a, b| is_webview(a).cmp(&is_webview(b)).then(b.cpu.total_cmp(&a.cpu))); // the app names the group
+                // the app names the group; but the children follow the column the table is sorted
+                // by (the net report: a heavy-net child sat low inside a CPU-ordered group)
+                let (sci, sdesc) = c.sort;
+                let key_of = |p: &Proc| -> f64 {
+                    let r = proc_row(d, String::new(), 0, String::new(), &[p], false, false);
+                    r.sortv.get(sci).copied().unwrap_or(f64::NAN)
+                };
+                let mut keyed: Vec<(&Proc, f64)> = members.iter().map(|p| (*p, key_of(p))).collect();
+                keyed.sort_by(|a, b| {
+                    is_webview(a.0).cmp(&is_webview(b.0)).then({
+                        let o = if a.1.is_nan() || b.1.is_nan() { std::cmp::Ordering::Equal } else { a.1.total_cmp(&b.1) };
+                        if sdesc { o.reverse() } else { o }
+                    })
+                });
+                members.clear();
+                members.extend(keyed.into_iter().map(|(p, _)| p));
                 let multi = members.len() > 1;
                 let base = if members[0].name.eq_ignore_ascii_case("svchost.exe") { t!("Узел службы", "Service host", ja: "サービス ホスト", pt: "Host de serviço", zh: "服务主机", es: "Host de servicio", de: "Dienst-Host", fr: "Hôte de service", tr: "Hizmet ana bilgisayarı", tw: "服務主機", uk: "Вузол служби").to_string() } else { friendly(d, members[0]) };
                 let name = if multi { format!("{base} ({})", members.len()) } else if members[0].name.eq_ignore_ascii_case("svchost.exe") { child_name(d, members[0]) } else { members[0].title.clone().filter(|_| false).unwrap_or(base) };

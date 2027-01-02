@@ -162,6 +162,8 @@ pub enum Act {
     RefreshNow,
     SetSpeed(u8),
     CopyPerf,
+    ToggleTopmost,
+    SetDefaultPage(usize),
 }
 
 /// `Ui::last_click` key of a click on the Performance graph (double-click there toggles the graph summary view).
@@ -1317,6 +1319,12 @@ impl App {
             MI::Item(t!("Экспорт в CSV", "Export to CSV", ja: "CSV にエクスポート", pt: "Exportar para CSV", zh: "导出为 CSV", es: "Exportar a CSV", de: "Als CSV exportieren", fr: "Exporter au format CSV", tr: "CSV'ye aktar", tw: "匯出為 CSV", uk: "Експорт у CSV"), Act::Export),
             MI::Sep,
             MI::Sub(t!("Вид", "View", ja: "表示", pt: "Exibir", zh: "查看", es: "Ver", de: "Ansicht", fr: "Affichage", tr: "Görünüm", tw: "檢視", uk: "Вигляд"), self.speed_menu(&d)),
+            MI::Check(t!("Поверх всех окон", "Always on top", ja: "常に手前に表示", pt: "Sempre no topo", zh: "窗口置顶", es: "Siempre visible", de: "Immer im Vordergrund", fr: "Toujours au premier plan", tr: "Her zaman üstte", tw: "視窗最上層", uk: "Поверх усіх вікон"), Act::ToggleTopmost, d.cfg.always_top),
+            MI::Sub(t!("Страница при запуске", "Page on startup", ja: "起動時のページ", pt: "Página na inicialização", zh: "启动时打开的页", es: "Página al iniciar", de: "Seite beim Start", fr: "Page au démarrage", tr: "Başlangıç sayfası", tw: "啟動時的頁面", uk: "Сторінка під час запуску"), {
+                let mut items = vec![MI::Check(t!("Как в прошлый раз", "As last time", ja: "前回と同じ", pt: "Como da última vez", zh: "记住上次", es: "Como la última vez", de: "Wie beim letzten Mal", fr: "Comme la dernière fois", tr: "Son açılan gibi", tw: "記住上次", uk: "Як минулого разу"), Act::SetDefaultPage(usize::MAX), d.cfg.default_page == usize::MAX)];
+                items.extend(NAV.iter().enumerate().map(|(i, n)| MI::Radio(n.2, Act::SetDefaultPage(i), d.cfg.default_page == i)));
+                items
+            }),
             MI::Sep,
             MI::Sub(t!("Тема", "Theme", ja: "テーマ", pt: "Tema", zh: "主题", es: "Tema", de: "Design", fr: "Thème", tr: "Tema", tw: "佈景主題", ko: "테마", uk: "Тема"), vec![MI::Check(t!("Светлая", "Light", ja: "ライト", pt: "Claro", zh: "浅色", es: "Claro", de: "Hell", fr: "Clair", tr: "Açık", tw: "淺色", uk: "Світла"), Act::SetTheme(0), d.cfg.theme == 0), MI::Check(t!("Тёмная", "Dark", ja: "ダーク", pt: "Escuro", zh: "深色", es: "Oscuro", de: "Dunkel", fr: "Sombre", tr: "Koyu", tw: "深色", uk: "Темна"), Act::SetTheme(1), d.cfg.theme == 1), MI::Check(t!("Системная", "System", ja: "システム", pt: "Sistema", zh: "系统", es: "Sistema", fr: "Système", tr: "Sistem", tw: "系統", uk: "Системна"), Act::SetTheme(2), d.cfg.theme == 2)]),
             MI::Item(t!("Параметры", "Settings", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定", uk: "Параметри"), Act::Go(Page::Settings)),
@@ -1527,6 +1535,25 @@ impl App {
             Act::SetSpeed(v) => {
                 self.data.borrow_mut().cfg.speed = v;
                 self.apply_speed();
+                self.save_settings();
+                return;
+            }
+            Act::ToggleTopmost => {
+                let on = {
+                    let mut d = self.data.borrow_mut();
+                    d.cfg.always_top = !d.cfg.always_top;
+                    d.cfg.always_top
+                };
+                if let Some(h) = self.win.handle.hwnd() {
+                    unsafe {
+                        SetWindowPos(h, if on { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    }
+                }
+                self.save_settings();
+                return;
+            }
+            Act::SetDefaultPage(i) => {
+                self.data.borrow_mut().cfg.default_page = i;
                 self.save_settings();
                 return;
             }
@@ -1869,6 +1896,16 @@ impl App {
             2 => Some(4000),
             3 => None,
             _ => Some(1000),
+        }
+    }
+
+    /// Поверх всех окон: применяется при запуске и по флажку в меню «…».
+    pub fn apply_topmost(&self) {
+        let on = self.data.borrow().cfg.always_top;
+        if let Some(h) = self.win.handle.hwnd() {
+            unsafe {
+                SetWindowPos(h, if on { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
         }
     }
 

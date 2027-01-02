@@ -66,6 +66,10 @@ pub struct Settings {
     pub all_disks: bool,    // J4: все физические диски рядом, каждый со своим графиком
     /// Частота обновления: 0 — высокая (0,5 с), 1 — обычная (1 с), 2 — низкая (4 с), 3 — приостановлено.
     pub speed: u8,
+    /// Поверх всех окон (опция «…»), выключена по умолчанию.
+    pub always_top: bool,
+    /// Страница при запуске: usize::MAX — «как в прошлый раз» (запомненный view), иначе номер из NAV.
+    pub default_page: usize,
     /// Ширины колонок, заданные перетаскиванием: номер страницы → ширины по колонкам (логические px).
     /// Нет записи или 0 — ширина по умолчанию из `columns()`.
     pub colw: HashMap<usize, Vec<f64>>,
@@ -74,7 +78,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { view: 0, sort: 2, desc: true, pos: (150, 60), size: (1000, 740), to_tray: false, tray_asked: false, theme: 2, etw: true, gpu_temp_always: false, cpu_graph: 0, kernel_times: false, summary: false, all_disks: false, speed: 1, colw: HashMap::new(), rules: vec![] }
+        Self { view: 0, sort: 2, desc: true, pos: (150, 60), size: (1000, 740), to_tray: false, tray_asked: false, theme: 2, etw: true, gpu_temp_always: false, cpu_graph: 0, kernel_times: false, summary: false, all_disks: false, speed: 1, always_top: false, default_page: usize::MAX, colw: HashMap::new(), rules: vec![] }
     }
 }
 
@@ -85,8 +89,8 @@ pub fn dir() -> PathBuf {
 
 pub fn render(s: &Settings) -> String {
     let mut t = format!(
-        "view={}\npsort={}\ndesc={}\nx={}\ny={}\nw={}\nh={}\nto_tray={}\ntray_asked={}\ntheme={}\nnetproc={}\ngputemp={}\ncpugraph={}\nkerneltimes={}\nsummary={}\nalldisks={}\nspeed={}\n",
-        s.view, s.sort, s.desc as u8, s.pos.0, s.pos.1, s.size.0, s.size.1, s.to_tray as u8, s.tray_asked as u8, s.theme, s.etw as u8, s.gpu_temp_always as u8, s.cpu_graph, s.kernel_times as u8, s.summary as u8, s.all_disks as u8, s.speed
+        "view={}\npsort={}\ndesc={}\nx={}\ny={}\nw={}\nh={}\nto_tray={}\ntray_asked={}\ntheme={}\nnetproc={}\ngputemp={}\ncpugraph={}\nkerneltimes={}\nsummary={}\nalldisks={}\nspeed={}\nalwaystop={}\ndefpage={}\n",
+        s.view, s.sort, s.desc as u8, s.pos.0, s.pos.1, s.size.0, s.size.1, s.to_tray as u8, s.tray_asked as u8, s.theme, s.etw as u8, s.gpu_temp_always as u8, s.cpu_graph, s.kernel_times as u8, s.summary as u8, s.all_disks as u8, s.speed, s.always_top as u8, if s.default_page == usize::MAX { "last".to_string() } else { s.default_page.to_string() }
     );
     for r in &s.rules {
         let act = match r.act {
@@ -130,6 +134,8 @@ pub fn parse(text: &str) -> Settings {
             "summary" => s.summary = v == "1",
             "alldisks" => s.all_disks = v == "1",
             "speed" => s.speed = v.parse().unwrap_or(1).min(3),
+            "alwaystop" => s.always_top = v == "1",
+            "defpage" => s.default_page = if v == "last" { usize::MAX } else { v.parse().unwrap_or(usize::MAX) },
             "colw" => {
                 // «страница:ширина,ширина,...»
                 if let Some((p, ws)) = v.split_once(':') {
@@ -278,6 +284,8 @@ mod tests {
         s.desc = false;
         s.to_tray = true;
         s.tray_asked = true;
+        s.always_top = true;
+        s.default_page = 1;
         s.rules.push(Rule { proc: "chrome.exe".into(), cpu: 50.0, secs: 60, act: RuleAct::Lower, hits: 2, enabled: true });
         s.colw.insert(0, vec![300.0, 120.0, 0.0]);
         s.colw.insert(3, vec![90.0]);

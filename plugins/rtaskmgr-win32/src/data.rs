@@ -128,6 +128,10 @@ pub struct Data {
     sig: suspect::SigCache,
     susp_info: HashMap<u32, (u8, u32)>,
     pub net: HashMap<u32, f64>,
+    /// Adaptive heat scales: the fixed 5 MB/s made the net meter useless on fast links —
+    /// every heavy talker looked equally hot; the scale follows the top consumer instead.
+    pub net_scale: f64,
+    pub disk_scale: f64,
     pub etw: Option<net::Session>,
     pub perf: Option<perf::Perf>,
     pub sample: perf::Sample,
@@ -219,6 +223,8 @@ impl Data {
             sig: suspect::SigCache::new(),
             susp_info: HashMap::new(),
             net: HashMap::new(),
+            net_scale: 5e6,
+            disk_scale: 5e6,
             perf: perf::Perf::new(),
             sample: perf::Sample::default(),
             sysinfo: perf::static_info(),
@@ -413,6 +419,10 @@ impl Data {
             })
             .collect();
         self.procs = procs;
+        // адаптивные шкалы тепловой подсветки: пол делается видимым относительно самого
+        // громкого потребителя такта (с запасом 15%), а не относительно фиксированных 5 МБ/с
+        self.net_scale = self.procs.iter().map(|p| p.net).fold(5e6, f64::max) * 1.15;
+        self.disk_scale = self.procs.iter().map(|p| p.disk).fold(5e6, f64::max) * 1.15;
         self.user_cache.retain(|k, _| cur.contains_key(k));
         self.efficiency.retain(|p| cur.contains_key(p));
         self.suspended.retain(|p| cur.contains_key(p));

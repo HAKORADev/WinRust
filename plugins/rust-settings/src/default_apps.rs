@@ -3,7 +3,7 @@
 //! and opens Windows Settings on the app's own page, where one click makes it the default.
 
 use super::*;
-use winrust_common::assoc::{PV_APP, PV_EXTS, PV_PROG, WT_REPLACES, WT_TYPES};
+use winrust_common::assoc::{ARC_APP, ARC_EXTS, ARC_PROG, PV_APP, PV_EXTS, PV_PROG, WT_REPLACES, WT_TYPES};
 
 /// True when `rel` is a file under Program Files, where the installer puts our tools.
 fn installed(rel: &str) -> bool {
@@ -78,6 +78,7 @@ pub(super) unsafe fn open(hwnd: HWND, app: &str) {
 pub(super) fn rows() -> Vec<Row> {
     let wt = installed(r"wintools\wintools.exe"); // WinRust Notepad, WinRust Player and the redirects
     let pv = installed(r"photoview\photoview.exe");
+    let rx = installed(r"rust-explorer.exe"); // the archive types: rust-explorer in the shared WinRust folder
     let (mut todo, mut missing, mut good): (Vec<Row>, Vec<Row>, Vec<Row>) = (vec![], vec![], vec![]);
     let item = |label: String, status: String, app: Option<&'static str>, done: bool| match app {
         Some(a) => Row::Item(label, status, Cmd::DefaultApps(a.to_string(), done)),
@@ -92,7 +93,7 @@ pub(super) fn rows() -> Vec<Row> {
             todo.push(item(label, status, app, false));
         }
     };
-    let handlers = WT_TYPES.iter().map(|&(prog, app, _, _, exts)| (prog, app, wt, exts)).chain([(PV_PROG, PV_APP, pv, &PV_EXTS[..])]);
+    let handlers = WT_TYPES.iter().map(|&(prog, app, _, _, exts)| (prog, app, wt, exts)).chain([(PV_PROG, PV_APP, pv, &PV_EXTS[..]), (ARC_PROG, ARC_APP, rx, &ARC_EXTS[..])]);
     for (prog, app, is_installed, exts) in handlers {
         let ours = exts.iter().filter(|e| is_ours(prog, choice(e).as_deref())).count();
         add(app_label(app), status_text(is_installed, ours, exts.len()), is_installed, ours == exts.len(), Some(app));

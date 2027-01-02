@@ -13,4 +13,11 @@ pub const WT_TYPES: [(&str, &str, &str, &str, &[&str]); 2] = [
 /// Photo Viewer's types, in step with photoview's EXTS.
 pub const PV_EXTS: [&str; 11] = ["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff", "webp", "heic", "avif"];
 pub const PV_PROG: &str = "WinRustPhoto";
+
+/// rust-explorer's archive types (patch 2): a browser download of a .zip/.7z opens in
+/// rust-explorer instead of the system explorer; shared by the installer and the Default
+/// apps page so the lists cannot drift apart.
+pub const ARC_PROG: &str = "WinRustArchive";
+pub const ARC_APP: &str = "WinRust Archive";
+pub const ARC_EXTS: [&str; 2] = ["zip", "7z"];
 pub const PV_APP: &str = "WinRust Photo Viewer";

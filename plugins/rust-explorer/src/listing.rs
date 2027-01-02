@@ -490,7 +490,12 @@ pub(super) unsafe fn refresh_if_changed(h: HWND) { unsafe {
     let root: PathBuf = dir.components().take(2).collect();
     if windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(w(&root.to_string_lossy()).as_ptr()) == 4 { return; } // DRIVE_REMOTE
     let now = changed_at(&dir);
-    if now == SEEN_CHANGE.get() { return; }
+    // every 8th tick a slow pass re-stats the rows even when the folder's own time stood still:
+    // an in-place edit (Paint saving over the picture) moves the FILE's size and time, not the
+    // folder's, and the Size column used to stay stale until something else touched the folder
+    static TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let slow = TICKS.fetch_add(1, Relaxed).wrapping_add(1) % 8 == 0;
+    if now == SEEN_CHANGE.get() && !slow { return; }
     if ABSORB_POLLS.get() > 0 { // our own rename's folder time landing late: take it, do not reload
         ABSORB_POLLS.set(ABSORB_POLLS.get() - 1);
         SEEN_CHANGE.set(now);

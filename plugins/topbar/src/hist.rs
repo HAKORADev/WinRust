@@ -19,6 +19,8 @@ use windows_sys::Win32::{
 
 const MAX: usize = 25;
 const CF_DIB: u32 = 8;
+const CF_HDROP: u32 = 15;   // files copied in Explorer: an image file shows as an image card
+const CF_DIBV5: u32 = 17;   // browsers' "copy image" often puts only the V5 header
 const CF_UNICODETEXT: u32 = 13;
 const MAX_IMAGE_BYTES: usize = 24 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES: usize = 64 * 1024 * 1024;
@@ -67,6 +69,9 @@ impl Entry {
 enum Hit {
     Close,
     Clear,
+    Filter,
+    FilterPick(u8),
+    Thumb,
     Card(usize),
     Remove(usize),
     Pin(usize),
@@ -81,6 +86,10 @@ struct PanelState {
     hover: Option<Hit>,
     tracking: bool,
     dragging: bool,
+    thumb_grab: Option<i32>, // pointer offset inside the scrollbar thumb while it is dragged
+    clear_armed: bool,       // the first press on Clear all asks for the second one
+    filter: u8,              // 0 all, 1 pinned, 2 text, 3 images
+    filter_open: bool,       // the filter drop-down is unfolded
 }
 
 thread_local! {
@@ -430,7 +439,9 @@ unsafe fn read() -> Option<Content> {
     let excluded = ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"].iter().any(|f| IsClipboardFormatAvailable(format(f)) != 0);
     let has_text = IsClipboardFormatAvailable(CF_UNICODETEXT) != 0;
     let has_dib = IsClipboardFormatAvailable(CF_DIB) != 0;
-    if excluded || (!has_text && !has_dib) {
+    let has_dibv5 = IsClipboardFormatAvailable(CF_DIBV5) != 0;
+    let has_hdrop = IsClipboardFormatAvailable(CF_HDROP) != 0;
+    if excluded || (!has_text && !has_dib && !has_dibv5 && !has_hdrop) {
         return None;
     }
     // it may be open elsewhere for a moment
@@ -486,8 +497,151 @@ unsafe fn read() -> Option<Content> {
             }
         }
     }
+    if allowed && captured.is_none() && !has_dib && has_dibv5 {
+        // the V5 header is a superset of BITMAPINFOHEADER: the same preview and paste-back
+        // path consumes it as long as it is uncompressed (dib_complete only takes those)
+        let h = GetClipboardData(CF_DIBV5);
+        if !h.is_null() {
+            let len = GlobalSize(h as _);
+            if (124..=MAX_IMAGE_BYTES).contains(&len) {
+                let p = GlobalLock(h as _) as *const u8;
+                if !p.is_null() {
+                    let bytes = std::slice::from_raw_parts(p, len).to_vec();
+                    GlobalUnlock(h as _);
+                    if let Some((w, hh)) = dib_dims(&bytes).filter(|_| dib_complete(&bytes)) {
+                        captured = Some(Content::Image { dib: bytes, w, h: hh });
+                    }
+                }
+            }
+        }
+    }
+    if allowed && captured.is_none() && !has_text && !has_dib && !has_dibv5 && has_hdrop {
+        // an image file copied in Explorer: the shell history shows it, so does the panel now
+        if let Some(c) = image_from_hdrop() {
+            captured = Some(c);
+        }
+    }
     CloseClipboard();
     captured
+}
+
+/// The first image file on an HDROP copy, decoded into the panel's DIB shape.
+unsafe fn image_from_hdrop() -> Option<Content> {
+    let h = GetClipboardData(CF_HDROP);
+    if h.is_null() {
+        return None;
+    }
+    let len = GlobalSize(h as _);
+    if len < 20 {
+        return None;
+    }
+    let p = GlobalLock(h as _) as *const u8;
+    if p.is_null() {
+        return None;
+    }
+    let bytes = std::slice::from_raw_parts(p, len);
+    let pfiles = u32::from_le_bytes(bytes[0..4].try_into().ok()?) as usize;
+    let fwide = u32::from_le_bytes(bytes[16..20].try_into().ok()?) != 0;
+    let mut names: Vec<String> = Vec::new();
+    if fwide && pfiles < len && pfiles % 2 == 0 {
+        let rest = std::slice::from_raw_parts(p.add(pfiles) as *const u16, (len - pfiles) / 2);
+        let mut s = rest;
+        loop {
+            let nul = s.iter().position(|&c| c == 0)?;
+            let name = String::from_utf16_lossy(&s[..nul]);
+            s = &s[nul + 1..];
+            if name.is_empty() {
+                break;
+            }
+            names.push(name);
+            if names.len() >= 64 {
+                break;
+            }
+        }
+    }
+    GlobalUnlock(h as _);
+    let picked = names
+        .into_iter()
+        .find(|n| {
+            image_ext(std::path::Path::new(n))
+                && std::fs::metadata(n).map(|m| m.len() <= MAX_IMAGE_BYTES as u64 && m.is_file()).unwrap_or(false)
+        })
+        .and_then(|n| unsafe { dib_from_image_file(&n) })
+        .map(|(dib, w, h)| Content::Image { dib, w, h });
+    picked
+}
+
+fn image_ext(p: &std::path::Path) -> bool {
+    matches!(
+        p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(),
+        Some("bmp" | "gif" | "jpg" | "jpeg" | "jfif" | "png" | "tif" | "tiff")
+    )
+}
+
+fn gdiplus_start() {
+    use windows_sys::Win32::Graphics::GdiPlus::{GdiplusStartup, GdiplusStartupInput};
+    static ON: std::sync::Once = std::sync::Once::new();
+    ON.call_once(|| unsafe {
+        let mut input: GdiplusStartupInput = zeroed();
+        input.GdiplusVersion = 1;
+        let mut token = 0usize;
+        GdiplusStartup(&mut token, &input, null_mut());
+    });
+}
+
+/// GDI+ decode of an image file into the same bytes a CF_DIB copy gives: a 40-byte
+/// BITMAPINFOHEADER followed by bottom-up BGRA pixels, so the preview and the paste-back
+/// keep one code path.
+unsafe fn dib_from_image_file(path: &str) -> Option<(Vec<u8>, i32, i32)> {
+    use windows_sys::Win32::Graphics::GdiPlus::{GdipCreateHBITMAPFromBitmap, GdipDisposeImage, GdipLoadImageFromFile, GpImage};
+    gdiplus_start();
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut img: *mut GpImage = null_mut();
+    if GdipLoadImageFromFile(wide.as_ptr(), &mut img) != 0 || img.is_null() {
+        return None;
+    }
+    let mut bmp: HBITMAP = null_mut();
+    let ok = GdipCreateHBITMAPFromBitmap(img as *mut _, &mut bmp, 0xFF00_0000u32) == 0 && !bmp.is_null();
+    GdipDisposeImage(img);
+    if !ok {
+        return None;
+    }
+    let out = (|| {
+        let mut b: BITMAP = zeroed();
+        if GetObjectW(bmp as _, size_of::<BITMAP>() as i32, &mut b as *mut _ as *mut _) == 0 {
+            return None;
+        }
+        let (w, hh) = (b.bmWidth, b.bmHeight);
+        if w <= 0 || hh <= 0 {
+            return None;
+        }
+        let mut bi: BITMAPINFO = zeroed();
+        bi.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -hh, biPlanes: 1, biBitCount: 32, ..zeroed() };
+        let mut px = vec![0u8; w as usize * hh as usize * 4];
+        let dc = GetDC(null_mut());
+        let lines = GetDIBits(dc, bmp, 0, hh as u32, px.as_mut_ptr().cast(), &mut bi, DIB_RGB_COLORS);
+        ReleaseDC(null_mut(), dc);
+        if lines != hh {
+            return None;
+        }
+        // top-down rows flipped to bottom-up under a plain 40-byte header
+        let stride = w as usize * 4;
+        let mut hdr: BITMAPINFOHEADER = zeroed();
+        hdr.biSize = 40;
+        hdr.biWidth = w;
+        hdr.biHeight = hh;
+        hdr.biPlanes = 1;
+        hdr.biBitCount = 32;
+        hdr.biSizeImage = px.len() as u32;
+        let mut out = Vec::with_capacity(40 + px.len());
+        out.extend_from_slice(std::slice::from_raw_parts(&hdr as *const BITMAPINFOHEADER as *const u8, 40));
+        for row in (0..hh as usize).rev() {
+            out.extend_from_slice(&px[row * stride..(row + 1) * stride]);
+        }
+        Some((out, w, hh))
+    })();
+    DeleteObject(bmp);
+    out
 }
 
 unsafe fn set_bytes(bar: HWND, fmt: u32, bytes: &[u8]) -> bool {
@@ -633,6 +787,82 @@ fn card_spans(v: &[Entry]) -> Vec<(i32, i32)> {
         .collect()
 }
 
+// ------------------------------------------------------------- the filter ---
+
+fn filter_btn_rect() -> RECT {
+    rc(PANEL_W - PAD_X - 124, 30, PANEL_W - PAD_X - 94, 56)
+}
+
+/// The unfolded filter drop-down, and the rect of each of its four rows.
+fn filter_popup_rect() -> RECT {
+    rc(PANEL_W - PAD_X - 170, 60, PANEL_W - PAD_X - 94, 60 + 4 * 30)
+}
+
+fn filter_item_rects() -> Vec<RECT> {
+    let base = filter_popup_rect();
+    (0..4)
+        .map(|k| RECT { top: base.top + k * crate::sc(30), bottom: base.top + (k + 1) * crate::sc(30), ..base })
+        .collect()
+}
+
+fn filter_of() -> u8 {
+    PANEL.with_borrow(|p| p.as_ref().map_or(0, |s| s.filter))
+}
+
+fn filter_open() -> bool {
+    PANEL.with_borrow(|p| p.as_ref().is_some_and(|s| s.filter_open))
+}
+
+/// The visible slice of the history as real indices (0 all, 1 pinned, 2 text, 3 images).
+fn view_indices(v: &[Entry], filter: u8) -> Vec<usize> {
+    match filter {
+        1 => v.iter().enumerate().filter(|(_, e)| e.pinned).map(|(i, _)| i).collect(),
+        2 => v.iter().enumerate().filter(|(_, e)| matches!(e.content, Content::Text(_))).map(|(i, _)| i).collect(),
+        3 => v.iter().enumerate().filter(|(_, e)| matches!(e.content, Content::Image { .. })).map(|(i, _)| i).collect(),
+        _ => (0..v.len()).collect(),
+    }
+}
+
+fn view_content_and_panel_h(view: &[usize], v: &[Entry]) -> (i32, i32) {
+    let cards: i32 = view.iter().map(|&i| v[i].card_height() + CARD_GAP).sum::<i32>() + 6;
+    let total = (HEAD_H + cards).clamp(HEAD_H + TEXT_CARD_H + 18, PANEL_MAX_H);
+    (cards, total)
+}
+
+fn view_max_scroll(view: &[usize], v: &[Entry], panel_h: i32) -> i32 {
+    let (content_h, _) = view_content_and_panel_h(view, v);
+    let view_h = (panel_h - HEAD_H).max(0);
+    (content_h - view_h).max(0)
+}
+
+/// Card spans over the filtered view.
+fn view_card_spans(view: &[usize], v: &[Entry]) -> Vec<(i32, i32)> {
+    let mut y = 2;
+    view.iter()
+        .map(|&i| {
+            let h = v[i].card_height();
+            let span = (y, y + h);
+            y += h + CARD_GAP;
+            span
+        })
+        .collect()
+}
+
+/// Device-px scrollbar thumb; the single source both the paint and the drag use.
+fn thumb_rect(view: &[usize], v: &[Entry], panel_h: i32, scroll: i32) -> Option<RECT> {
+    let ms = view_max_scroll(view, v, panel_h);
+    if ms <= 0 {
+        return None;
+    }
+    let (content_h, _) = view_content_and_panel_h(view, v);
+    let track_t = crate::sc(HEAD_H) + crate::sc(4);
+    let track_h = (crate::sc(panel_h) - crate::sc(6) - track_t - crate::sc(4)).max(1);
+    let view_h = crate::sc(panel_h - HEAD_H);
+    let thumb_h = ((track_h as f32 * view_h as f32 / content_h.max(1) as f32) as i32).clamp(crate::sc(24), track_h);
+    let thumb_y = track_t + ((track_h - thumb_h) as f32 * (scroll as f32 / ms as f32)) as i32;
+    Some(RECT { left: crate::sc(PANEL_W) - crate::sc(6), top: thumb_y, right: crate::sc(PANEL_W) - crate::sc(3), bottom: thumb_y + thumb_h })
+}
+
 fn card_rects(top: i32, bottom: i32, scroll: i32) -> (RECT, RECT, RECT) {
     let t = HEAD_H + top - scroll;
     let b = HEAD_H + bottom - scroll;
@@ -647,27 +877,52 @@ fn hit_test(v: &[Entry], scroll: i32, panel_h: i32, x: i32, y: i32) -> Option<Hi
     if pt_in(close_btn_rect(), x, y) {
         return Some(Hit::Close);
     }
+    if filter_open() {
+        // while the drop-down is up, only it and the button itself are clickable;
+        // a click anywhere else closes it (handled on BUTTONDOWN) and hits nothing
+        if pt_in(filter_btn_rect(), x, y) {
+            return Some(Hit::Filter);
+        }
+        for (k, fr) in filter_item_rects().into_iter().enumerate() {
+            if pt_in(fr, x, y) {
+                return Some(Hit::FilterPick(k as u8));
+            }
+        }
+        return None;
+    }
+    if pt_in(filter_btn_rect(), x, y) {
+        return Some(Hit::Filter);
+    }
     if v.iter().any(|e| !e.pinned) && pt_in(clear_btn_rect(), x, y) {
         return Some(Hit::Clear);
+    }
+    let filter = filter_of();
+    let view = view_indices(v, filter);
+    if let Some(bar) = thumb_rect(&view, v, panel_h, scroll) {
+        // a wide grab strip: the drawn thumb is 3 px, a thumb that cannot be caught is worse
+        if x >= bar.left - crate::sc(8) && y >= bar.top - 2 && y < bar.bottom + 2 {
+            return Some(Hit::Thumb);
+        }
     }
     let view_top = crate::sc(HEAD_H);
     let view_bot = crate::sc(panel_h);
     if y < view_top || y >= view_bot {
         return None;
     }
-    for (i, (top, bottom)) in card_spans(v).into_iter().enumerate() {
+    for (i, (top, bottom)) in view_card_spans(&view, v).into_iter().enumerate() {
+        let ri = view[i]; // hits carry the real history index, not the filtered position
         let (card, rem, pin) = card_rects(top, bottom, scroll);
         if card.bottom <= view_top || card.top >= view_bot {
             continue;
         }
         if pt_in(rem, x, y) {
-            return Some(Hit::Remove(i));
+            return Some(Hit::Remove(ri));
         }
         if pt_in(pin, x, y) {
-            return Some(Hit::Pin(i));
+            return Some(Hit::Pin(ri));
         }
         if pt_in(card, x, y) {
-            return Some(Hit::Card(i));
+            return Some(Hit::Card(ri));
         }
     }
     None
@@ -728,10 +983,11 @@ unsafe fn apply_window_style(hw: HWND, pw_px: i32, ph_px: i32) {
 /// Resizes the panel in place, preserving any position the user dragged it to (only clamping if growth overflows).
 unsafe fn resize_and_repaint(hw: HWND) {
     let ph = HIST.with_borrow(|v| {
-        let (_, ph) = content_and_panel_h(v);
+        let view = view_indices(v, filter_of());
+        let (_, ph) = view_content_and_panel_h(&view, v);
         PANEL.with_borrow_mut(|p| {
             let Some(st) = p.as_mut() else { return };
-            let ms = max_scroll(v, ph);
+            let ms = view_max_scroll(&view, v, ph);
             st.scroll = st.scroll.clamp(0, ms);
             if v.is_empty() {
                 st.sel = 0;
@@ -814,7 +1070,10 @@ pub unsafe fn show(bar: HWND, _cx: i32) {
         };
         RegisterClassW(&wc);
     }
-    let (_, ph) = HIST.with_borrow(|v| content_and_panel_h(v));
+    let (_, ph) = HIST.with_borrow(|v| {
+        let view = view_indices(v, filter_of());
+        view_content_and_panel_h(&view, v)
+    });
     let (pw_px, ph_px) = (crate::sc(PANEL_W), crate::sc(ph));
     let (x, y) = cursor_origin(pw_px, ph_px);
     let hw = CreateWindowExW(
@@ -836,7 +1095,7 @@ pub unsafe fn show(bar: HWND, _cx: i32) {
     }
     apply_window_style(hw, pw_px, ph_px);
 
-    PANEL.set(Some(PanelState { hwnd: hw, bar, target, scroll: 0, sel: 0, hover: None, tracking: false, dragging: false }));
+    PANEL.set(Some(PanelState { hwnd: hw, bar, target, scroll: 0, sel: 0, hover: None, tracking: false, dragging: false, thumb_grab: None, clear_armed: false, filter: 0, filter_open: false }));
     PANEL_HW.store(hw as isize, Ordering::SeqCst);
     ShowWindow(hw, SW_SHOWNOACTIVATE); // never take the foreground: Start (or any input window) stays active
     SetTimer(hw, CLOSE_TIMER, 120, None); // a no-activate panel gets no WA_INACTIVE: watch outside clicks instead
@@ -949,31 +1208,54 @@ unsafe fn paint(hw: HWND) {
     crate::text(dc, "\u{E77F}", rc(PAD_X, 30, PAD_X + 22, 56), p.accent, DT_CENTER);
     SelectObject(dc, f_title);
     let title = winrust_common::t!("Буфер обмена", "Clipboard", ja: "クリップボード", pt: "Área de transferência", zh: "剪贴板", es: "Portapapeles", de: "Zwischenablage", fr: "Presse-papiers", tr: "Pano", tw: "剪貼簿", uk: "Буфер обміну");
-    crate::text(dc, title, rc(PAD_X + 26, 30, PANEL_W - PAD_X - 96, 56), p.text, DT_LEFT);
+    crate::text(dc, title, rc(PAD_X + 26, 30, PANEL_W - PAD_X - 128, 56), p.text, DT_LEFT);
+
+    // the filter button: a small funnel in the header, tinted while a filter is active
+    let f_on = filter_of() != 0;
+    let flt_rc = filter_btn_rect();
+    let flt_hot = hover == Some(Hit::Filter);
+    if flt_hot || filter_open() {
+        crate::fill(dc, flt_rc, crate::mix(bg, p.text, 0.10), crate::sc(6));
+    }
+    SelectObject(dc, f_glyph);
+    crate::text(dc, "\u{E71C}", flt_rc, if f_on { p.accent } else if flt_hot { p.text } else { p.dim }, DT_CENTER);
 
     HIST.with_borrow(|v| {
+        let filter = filter_of();
+        let view = view_indices(v, filter);
+        let armed = PANEL.with_borrow(|p| p.as_ref().is_some_and(|s| s.clear_armed));
         if !v.is_empty() {
             let clr_rc = clear_btn_rect();
             let has_unpinned = v.iter().any(|e| !e.pinned);
-            let clr_label = winrust_common::t!("Очистить всё", "Clear all", ja: "すべてクリア", pt: "Limpar tudo", zh: "全部清除", es: "Borrar todo", de: "Alle löschen", fr: "Tout effacer", tr: "Hepsini temizle", tw: "全部清除", uk: "Очистити все");
+            let clr_label = if armed {
+                winrust_common::t!("Ещё раз — очистить", "Click again to clear", ja: "もう一度でクリア", pt: "Clique de novo para limpar", zh: "再次点击以清除", es: "Pulsa otra vez para borrar", de: "Erneut klicken zum Leeren", fr: "Recliquer pour effacer", tr: "Temizlemek için tekrar tıkla", tw: "再次點擊以清除", uk: "Ще раз — очистити")
+            } else {
+                winrust_common::t!("Очистить всё", "Clear all", ja: "すべてクリア", pt: "Limpar tudo", zh: "全部清除", es: "Borrar todo", de: "Alle löschen", fr: "Tout effacer", tr: "Hepsini temizle", tw: "全部清除", uk: "Очистити все")
+            };
             let hot = has_unpinned && hover == Some(Hit::Clear);
-            let cfill = if hot { crate::mix(card_bg, p.text, 0.08) } else { card_bg };
-            draw_card_border(dc, clr_rc, cfill, card_edge, 1, crate::sc(6));
+            let cfill = if armed { crate::mix(card_bg, crate::BAD, 0.22) } else if hot { crate::mix(card_bg, p.text, 0.08) } else { card_bg };
+            draw_card_border(dc, clr_rc, cfill, if armed { crate::BAD } else { card_edge }, if armed { 2 } else { 1 }, crate::sc(6));
             SelectObject(dc, f_btn);
-            crate::text(dc, clr_label, clr_rc, if has_unpinned { p.text } else { p.dim }, DT_CENTER);
+            crate::text(dc, clr_label, clr_rc, if armed { crate::BAD } else if has_unpinned { p.text } else { p.dim }, DT_CENTER);
         }
 
-        let (_, panel_h) = content_and_panel_h(v);
-        if v.is_empty() {
+        let (_, panel_h) = view_content_and_panel_h(&view, v);
+        if view.is_empty() {
             SelectObject(dc, f_glyph_lg);
             crate::text(dc, "\u{E77F}", rc(0, HEAD_H + 30, PANEL_W, HEAD_H + 62), p.dim, DT_CENTER);
             SelectObject(dc, f_title);
-            let empty_t = winrust_common::t!("Буфер обмена пуст", "Nothing here yet", ja: "履歴は空です", pt: "Nada aqui ainda", zh: "剪贴板为空", es: "El portapapeles está vacío", de: "Zwischenablage ist leer", fr: "Presse-papiers vide", tr: "Pano geçmişi boş", tw: "剪貼簿是空的", uk: "Буфер обміну порожній");
+            let empty_t = if v.is_empty() {
+                winrust_common::t!("Буфер обмена пуст", "Nothing here yet", ja: "履歴は空です", pt: "Nada aqui ainda", zh: "剪贴板为空", es: "El portapapeles está vacío", de: "Zwischenablage ist leer", fr: "Presse-papiers vide", tr: "Pano geçmişi boş", tw: "剪貼簿是空的", uk: "Буфер обміну порожній")
+            } else {
+                winrust_common::t!("Под фильтр ничего не подошло", "Nothing matches the filter", ja: "フィルタに一致なし", pt: "Nada corresponde ao filtro", zh: "没有符合筛选的内容", es: "Nada coincide con el filtro", de: "Nichts passt zum Filter", fr: "Rien ne correspond au filtre", tr: "Filtreyle eşleşen yok", tw: "沒有符合篩選的內容", uk: "Під фільтр нічого не підходить")
+            };
             crate::text(dc, empty_t, rc(PAD_X, HEAD_H + 66, PANEL_W - PAD_X, HEAD_H + 92), p.text, DT_CENTER);
-            SelectObject(dc, f_small);
-            let empty_s = empty_hint(winrust_common::shortcuts::get(winrust_common::shortcuts::Action::BarSnip));
-            let sr = rc(PAD_X + 12, HEAD_H + 96, PANEL_W - PAD_X - 12, HEAD_H + 146);
-            winrust_common::dwrite::draw_text(dc, &empty_s, sr, p.dim, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+            if v.is_empty() {
+                SelectObject(dc, f_small);
+                let empty_s = empty_hint(winrust_common::shortcuts::get(winrust_common::shortcuts::Action::BarSnip));
+                let sr = rc(PAD_X + 12, HEAD_H + 96, PANEL_W - PAD_X - 12, HEAD_H + 146);
+                winrust_common::dwrite::draw_text(dc, &empty_s, sr, p.dim, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+            }
             return;
         }
 
@@ -983,14 +1265,15 @@ unsafe fn paint(hw: HWND) {
         let saved = SaveDC(dc);
         IntersectClipRect(dc, 0, view_top, w, view_bot);
 
-        for (i, (top, bottom)) in card_spans(v).into_iter().enumerate() {
+        for (i, (top, bottom)) in view_card_spans(&view, v).into_iter().enumerate() {
+            let ri = view[i];
             let (card, rem_rc, pin_rc) = card_rects(top, bottom, scroll);
             if card.bottom <= view_top || card.top >= view_bot {
                 continue;
             }
-            let entry = &v[i];
-            let is_sel = i == sel;
-            let is_hot = matches!(hover, Some(Hit::Card(j) | Hit::Remove(j) | Hit::Pin(j)) if j == i);
+            let entry = &v[ri];
+            let is_sel = ri == sel;
+            let is_hot = matches!(hover, Some(Hit::Card(j) | Hit::Remove(j) | Hit::Pin(j)) if j == ri);
             let bg_c = if is_hot { card_hover } else { card_bg };
             let (b_col, b_px) = if is_sel { (p.accent, crate::sc(2).max(2)) } else { (card_edge, 1) };
             draw_card_border(dc, card, bg_c, b_col, b_px, crate::sc(10));
@@ -1035,19 +1318,32 @@ unsafe fn paint(hw: HWND) {
         }
 
         // Subtle scrollbar thumb when content exceeds viewport.
-        let ms = max_scroll(v, panel_h);
-        if ms > 0 {
-            let (content_h, _) = content_and_panel_h(v);
-            let track_t = view_top + crate::sc(4);
-            let track_h = (view_bot - track_t - crate::sc(4)).max(1);
-            let thumb_h = ((track_h as f32 * (panel_h - HEAD_H) as f32 / content_h.max(1) as f32) as i32).clamp(crate::sc(24), track_h);
-            let thumb_y = track_t + ((track_h - thumb_h) as f32 * (scroll as f32 / ms as f32)) as i32;
-            let bar_rc = RECT { left: w - crate::sc(6), top: thumb_y, right: w - crate::sc(3), bottom: thumb_y + thumb_h };
+        if let Some(bar_rc) = thumb_rect(&view, v, panel_h, scroll) {
             crate::fill(dc, bar_rc, crate::mix(bg, p.dim, 0.55), crate::sc(3));
         }
 
         RestoreDC(dc, saved);
     });
+
+    // the unfolded filter drop-down: drawn last so it sits on top of the cards
+    if filter_open() {
+        let pop = filter_popup_rect();
+        draw_card_border(dc, pop, bg, card_edge, 1, crate::sc(8));
+        let labels = [
+            winrust_common::t!("Все", "All", ja: "すべて", pt: "Tudo", zh: "全部", es: "Todo", de: "Alle", fr: "Tout", tr: "Tümü", tw: "全部", uk: "Усі"),
+            winrust_common::t!("Закреплённые", "Pinned", ja: "ピン留め", pt: "Fixados", zh: "已固定", es: "Fijados", de: "Angepinnt", fr: "Épinglés", tr: "Sabitlenenler", tw: "已釘選", uk: "Закріплені"),
+            winrust_common::t!("Текст", "Text", ja: "テキスト", pt: "Texto", zh: "文本", es: "Texto", de: "Text", fr: "Texte", tr: "Metin", tw: "文字", uk: "Текст"),
+            winrust_common::t!("Изображения", "Images", ja: "画像", pt: "Imagens", zh: "图片", es: "Imágenes", de: "Bilder", fr: "Images", tr: "Görseller", tw: "圖片", uk: "Зображення"),
+        ];
+        SelectObject(dc, f_btn);
+        for (k, (fr, label)) in filter_item_rects().into_iter().zip(labels).enumerate() {
+            let active = filter_of() as usize == k;
+            if hover == Some(Hit::FilterPick(k as u8)) {
+                crate::fill(dc, fr, crate::mix(bg, p.text, 0.08), 0);
+            }
+            crate::text(dc, label, RECT { left: fr.left + crate::sc(10), right: fr.right - crate::sc(10), ..fr }, if active { p.accent } else { p.text }, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
 
     BitBlt(wdc, 0, 0, w, h, dc, 0, 0, SRCCOPY);
     for f in [f_title, f_body, f_small, f_btn, f_glyph, f_glyph_lg] {
@@ -1137,6 +1433,29 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             0
         }
         WM_MOUSEMOVE => {
+            // a thumb drag moves the scroll with the pointer (device px here, logical ms below)
+            let thumb_drag = PANEL.with_borrow(|p| p.as_ref().is_some_and(|s| s.thumb_grab.is_some()));
+            if thumb_drag && (wp & 0x0001) != 0 { // MK_LBUTTON
+                PANEL.with_borrow_mut(|p| {
+                    if let Some(st) = p.as_mut() {
+                        let grab = st.thumb_grab.unwrap_or(0);
+                        HIST.with_borrow(|v| {
+                            let view = view_indices(v, st.filter);
+                            let (_, ph) = view_content_and_panel_h(&view, v);
+                            let ms = view_max_scroll(&view, v, ph);
+                            if let Some(bar) = thumb_rect(&view, v, ph, st.scroll) {
+                                let track_t = crate::sc(HEAD_H) + crate::sc(4);
+                                let track_h = (crate::sc(ph) - crate::sc(6) - track_t - crate::sc(4)).max(1);
+                                let th = (bar.bottom - bar.top).max(1);
+                                let ratio = ((y - track_t - grab) as f32 / (track_h - th).max(1) as f32).clamp(0.0, 1.0);
+                                st.scroll = (ratio * ms as f32) as i32;
+                            }
+                        });
+                    }
+                });
+                InvalidateRect(hw, null(), 0);
+                return 0;
+            }
             let hit = current_hit(x, y);
             let mut need_paint = false;
             PANEL.with_borrow_mut(|p| {
@@ -1168,8 +1487,38 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             0
         }
         WM_LBUTTONDOWN => {
+            let hit = current_hit(x, y);
+            // the scrollbar thumb: capture the pointer and follow it until the button goes up
+            if hit == Some(Hit::Thumb) {
+                PANEL.with_borrow_mut(|p| {
+                    if let Some(st) = p.as_mut() {
+                        HIST.with_borrow(|v| {
+                            let view = view_indices(v, st.filter);
+                            let (_, ph) = view_content_and_panel_h(&view, v);
+                            if let Some(bar) = thumb_rect(&view, v, ph, st.scroll) {
+                                st.thumb_grab = Some(y - bar.top);
+                                st.dragging = true; // hold the light-dismiss off while dragging
+                            }
+                        });
+                    }
+                });
+                SetCapture(hw);
+                return 0;
+            }
+            if filter_open() {
+                // any click that is not the drop-down itself closes it and hits nothing else
+                if !matches!(hit, Some(Hit::FilterPick(_)) | Some(Hit::Filter)) {
+                    PANEL.with_borrow_mut(|p| {
+                        if let Some(st) = p.as_mut() {
+                            st.filter_open = false;
+                        }
+                    });
+                    InvalidateRect(hw, null(), 0);
+                }
+                return 0;
+            }
             // Clicking empty space in the header lets the user drag the panel smoothly.
-            if current_hit(x, y).is_none() && y < crate::sc(HEAD_H) {
+            if hit.is_none() && y < crate::sc(HEAD_H) {
                 ReleaseCapture();
                 PANEL.with_borrow_mut(|p| {
                     if let Some(st) = p.as_mut() {
@@ -1186,11 +1535,64 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             0
         }
         WM_LBUTTONUP => {
-            match current_hit(x, y) {
+            if PANEL.with_borrow(|p| p.as_ref().is_some_and(|s| s.thumb_grab.is_some())) {
+                ReleaseCapture();
+                PANEL.with_borrow_mut(|p| {
+                    if let Some(st) = p.as_mut() {
+                        st.thumb_grab = None;
+                        st.dragging = false;
+                    }
+                });
+                InvalidateRect(hw, null(), 0);
+                return 0;
+            }
+            let hit = current_hit(x, y);
+            // any interaction that is not the Clear button itself disarms the double-check
+            if !matches!(hit, Some(Hit::Clear)) {
+                PANEL.with_borrow_mut(|p| {
+                    if let Some(st) = p.as_mut() {
+                        st.clear_armed = false;
+                    }
+                });
+            }
+            match hit {
                 Some(Hit::Close) => close_panel(),
-                Some(Hit::Clear) => {
-                    HIST.with_borrow_mut(clear);
+                Some(Hit::Filter) => {
+                    PANEL.with_borrow_mut(|p| {
+                        if let Some(st) = p.as_mut() {
+                            st.filter_open = !st.filter_open;
+                        }
+                    });
+                    InvalidateRect(hw, null(), 0);
+                }
+                Some(Hit::FilterPick(k)) => {
+                    PANEL.with_borrow_mut(|p| {
+                        if let Some(st) = p.as_mut() {
+                            st.filter_open = false;
+                            st.filter = k;
+                            st.scroll = 0;
+                        }
+                    });
                     resize_and_repaint(hw);
+                }
+                Some(Hit::Clear) => {
+                    let armed = PANEL.with_borrow(|p| p.as_ref().is_some_and(|s| s.clear_armed));
+                    if !armed {
+                        PANEL.with_borrow_mut(|p| {
+                            if let Some(st) = p.as_mut() {
+                                st.clear_armed = true; // the first press only asks: the button turns red
+                            }
+                        });
+                        InvalidateRect(hw, null(), 0);
+                    } else {
+                        PANEL.with_borrow_mut(|p| {
+                            if let Some(st) = p.as_mut() {
+                                st.clear_armed = false;
+                            }
+                        });
+                        HIST.with_borrow_mut(clear); // clear() keeps the pinned entries
+                        resize_and_repaint(hw);
+                    }
                 }
                 Some(Hit::Remove(i)) => {
                     HIST.with_borrow_mut(|v| remove(v, i));
@@ -1203,8 +1605,19 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     resize_and_repaint(hw);
                 }
                 Some(Hit::Card(i)) => paste_index(i),
-                None => {}
+                _ => {}
             }
+            0
+        }
+        WM_CAPTURECHANGED => {
+            // the drag lost the capture (a window opened over us): stop following the pointer
+            PANEL.with_borrow_mut(|p| {
+                if let Some(st) = p.as_mut() {
+                    st.thumb_grab = None;
+                    st.dragging = false;
+                }
+            });
+            InvalidateRect(hw, null(), 0);
             0
         }
         WM_RBUTTONUP => {
@@ -1226,8 +1639,9 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         WM_MOUSEWHEEL => {
             let delta = (wp >> 16) as i16 as i32;
             HIST.with_borrow(|v| {
-                let (_, ph) = content_and_panel_h(v);
-                let ms = max_scroll(v, ph);
+                let view = view_indices(v, filter_of());
+                let (_, ph) = view_content_and_panel_h(&view, v);
+                let ms = view_max_scroll(&view, v, ph);
                 PANEL.with_borrow_mut(|p| {
                     if let Some(st) = p.as_mut() {
                         st.scroll = (st.scroll - delta / 3).clamp(0, ms);
@@ -1245,8 +1659,9 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             if let Some(dy) = winrust_common::touch::vertical_pan_logical(hw, lp, crate::sc(96).max(96) as u32) {
                 if dy != 0 {
                     HIST.with_borrow(|v| {
-                        let (_, ph) = content_and_panel_h(v);
-                        let ms = max_scroll(v, ph);
+                        let view = view_indices(v, filter_of());
+                        let (_, ph) = view_content_and_panel_h(&view, v);
+                        let ms = view_max_scroll(&view, v, ph);
                         PANEL.with_borrow_mut(|p| {
                             if let Some(st) = p.as_mut() {
                                 st.scroll = st.scroll.saturating_add(dy).clamp(0, ms);
@@ -1363,6 +1778,23 @@ mod tests {
         clear(&mut v);
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].content, Content::Text("one".into()));
+    }
+
+    #[test]
+    fn filter_view_slices_and_hits_carry_real_indices() {
+        let mut v = vec![];
+        push(&mut v, Content::Text("t1".into())); // 0
+        push(&mut v, Content::Image { dib: vec![1, 2, 3], w: 1, h: 1 }); // 1
+        push(&mut v, Content::Text("t2".into())); // 2
+        toggle_pin(&mut v, 1);
+        assert_eq!(view_indices(&v, 0), vec![0, 1, 2]);
+        assert_eq!(view_indices(&v, 1), vec![1]); // pinned: the image card
+        assert_eq!(view_indices(&v, 2), vec![0, 2]); // text only
+        assert_eq!(view_indices(&v, 3), vec![1]); // images only
+        // the panel height follows the filtered slice, not the whole history
+        assert_eq!(view_content_and_panel_h(&view_indices(&v, 1), &v), content_and_panel_h(&v[1..2]));
+        // an unknown filter value degrades to the full list rather than an empty panel
+        assert_eq!(view_indices(&v, 9), vec![0, 1, 2]);
     }
 
     #[test]

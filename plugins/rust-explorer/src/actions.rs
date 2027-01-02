@@ -429,12 +429,19 @@ pub(super) unsafe fn activate(h: HWND, p: PathBuf, is_dir: bool) {
         _ => p,
     };
     let zip = !is_dir && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && p.is_file();
+    // a 7z the suite can handle but not browse: activate extracts it next to itself instead of
+    // handing the double-click to the system explorer (patch 2)
+    let sevenz = !is_dir && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("7z")) && p.is_file();
     if is_bin(&p) { let _ = std::process::Command::new(env::current_exe().unwrap_or_default()).arg("--bin").spawn(); }
     else if p.as_os_str() == PC { let _ = std::process::Command::new(env::current_exe().unwrap_or_default()).arg(THIS_PC).spawn(); } // This PC opens in our own window
-    else if (is_dir || zip) && desk() { let _ = std::process::Command::new(env::current_exe().unwrap_or_default()).arg(p).spawn(); }
+    else if (is_dir || zip || sevenz) && desk() { let _ = std::process::Command::new(env::current_exe().unwrap_or_default()).arg(p).spawn(); }
     else if is_dir { load(h, p) }
     else if sh::is_portable(&p) { let _ = sh::open_portable(h, &p); } // a file on a phone: the shell copies it out and opens it
     else if zip { load(h, p) } // a zip opens like a folder (on the desktop: in its own window, above, #738); "Extract here" is in its menu
+    else if sevenz { // a 7z has no folder view: extract next to itself, the archive's stem folder opens after
+        let dir = p.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let _ = jobs::extract(h as isize, vec![p.clone()], dir);
+    }
     else if let Some(exe) = tool("photoview").filter(|_| is_pic(&p)) { let _ = std::process::Command::new(exe).arg(&p).spawn(); }
     else if let Some((run, args)) = script_run(&p) { let _ = std::process::Command::new(run).args(args).current_dir(p.parent().unwrap_or_else(|| Path::new("."))).spawn(); }
     else {

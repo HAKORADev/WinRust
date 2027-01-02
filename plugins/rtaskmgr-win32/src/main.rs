@@ -169,9 +169,17 @@ fn main() {
 
     store::trim_history(10_080);
     let cfg = store::load();
-    // `taskmgr /0 /startup` (так «Параметры» открывают автозагрузку) — сразу на эту страницу
+    // `taskmgr /0 /startup` (так «Параметры» открывают автозагрузку) — сразу на эту страницу;
+    // иначе заданная в меню «…» страница при запуске (usize::MAX — как в прошлый раз, view)
     let startup_asked = ifeo.as_deref().is_some_and(|a| a.to_lowercase().contains("/startup"));
-    let page = if startup_asked { Page::Startup } else { NAV.get(cfg.view).map_or(Page::Processes, |n| n.0) };
+    let page = if startup_asked {
+        Page::Startup
+    } else {
+        match cfg.default_page {
+            usize::MAX => NAV.get(cfg.view).map_or(Page::Processes, |n| n.0),
+            i => NAV.get(i).map_or(Page::Processes, |n| n.0),
+        }
+    };
 
     // иконки из ресурса exe (id 1); если ресурса нет — системная
     let embed = nwg::EmbedResource::load(None).ok();
@@ -276,6 +284,7 @@ fn main() {
     }
     app.tick();
     app.apply_speed(); // сохранённая частота обновления (в том числе «Приостановлено»)
+    app.apply_topmost(); // сохранённый флажок «Поверх всех окон»
 
     // global hotkey (default Ctrl+Alt+T), changeable in rust-shortcuts
     let hwnd = app.win.handle.hwnd().unwrap();

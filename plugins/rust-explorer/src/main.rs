@@ -215,6 +215,8 @@ const MENU_OPEN_TAB: u32 = 0x901A;
 const MENU_EDIT: u32 = 0x901E;
 const MENU_WRT: u32 = 0x901F; // WinRTerminal, the suite's own terminal (round 24)
 const MENU_WISH: u32 = 0x9020; // wish, the suite's bash-like shell inside WinRTerminal (round 25)
+const MENU_IMG_EDIT: u32 = 0x9021; // image Edit: the edit verb (Paint), mspaint as the fallback (patch 2)
+const MENU_IMG_EDIT_WITH: u32 = 0x9022; // image Edit with…: the pick-app row for a preferred tool (patch 2)
 
 
 
