@@ -329,6 +329,36 @@ debloat plugin's `services` group (the kill list) plus the `hibernate` and `wate
 (printing, search indexing and shadow copies stop — the description says so). It shipped before
 round 22; it needs the user's test on the current build, not new code.
 
+## T. The 2027-01-02 report batch (the user's patch-1 findings) — done
+
+The user tested patch 1 against the day's build and filed the batch; every item landed in
+`b1e8044` (the clippy gate's nits fixed in `08ac9bc`), patch build run 53226735238 green
+on `08ac9bc`.
+
+| # | Request | State |
+|---|---------|-------|
+| T1 | Task manager: Always on top | done (a check item in the "…" menu, persisted as `alwaystop=`, applied at startup and on the toggle through SetWindowPos TOPMOST/NOTOPMOST) |
+| T2 | Task manager: a default tab choice instead of always the last one | done (a "Page on startup" submenu — "As last time" (the old behavior) or one of the NAV pages, persisted as `defpage=`, consumed at startup before the /0 /startup IFEO path) |
+| T3 | Net meter unreadable / heavy rows at the bottom | done (two causes: the fixed 5 MB/s heat scale saturated on fast links — net and disk now scale adaptively to the top consumer of the tick x1.15; and group children were hardcoded CPU-ordered inside a Network-sorted table — they now follow the active sort column, computed through the same sortv the rows carry) |
+| T4 | Clipboard scrollbar cannot be dragged | done (Hit::Thumb with a wide grab strip, SetCapture drag with a grab offset, WM_CAPTURECHANGED safety; the thumb geometry has one source both the paint and the drag read) |
+| T5 | Clear all must ask twice | done (an armed two-press in the panel: the first press turns the button red with "Click again to clear"; any other interaction disarms) |
+| T6 | Clear all must keep pinned entries | already true (`clear()` retains pinned and the existing test pins it; the confirm flow re-routes through the same clear()) |
+| T7 | Ctrl+C / Ctrl+V of images never reached the history | done (three new capture paths in hist.rs read(): CF_HDROP image files — the Explorer file-copy case, decoded GDI+ into a 32bpp DIB; CF_DIBV5 — the browsers' copy-image header, consumed through the same dib gate; the render side needed nothing) |
+| T8 | A filter for the clipboard panel (pinned / text / images) | done (a funnel button in the header, an in-panel drop-down (All/Pinned/Text/Images); the view slices the history as real indices so paste/pin/remove keep working, the panel height follows the slice, a test pins the index mapping) |
+| T9 | Image files need an Edit entry | done ("Edit" — the type's edit verb, mspaint.exe as the fallback — and "Edit with…" through the pick-app row, both in the quick and the full menu) |
+| T10 | After an external edit the explorer's Size stayed stale | done (the folder-mtime gate missed in-place writes: every 8th poll re-stats the rows even when the folder's own time stood still, and the existing rows_differ reload handles the size-only diff) |
+| T11 | Archives opened the system explorer | done (double-click: zip browses as before, a 7z now extracts next to itself instead of falling to ShellExecute; the installer writes the WinRustArchive ProgID as the default for .zip/.7z with OpenWithProgids so a browser download opens in rust-explorer; the Default apps page gained the row; uninstall restores the types only while they still point at us) |
+
+Not in this batch, queued with a hypothesis:
+- The click-and-hold z-order complaint (a press puts the clicked menu on top and drops the
+  rest while a drag-drop into a browser/terminal is in flight): the suspected lever is the
+  bar's activation path (fg::force on a button click) — it needs a drag-in-progress probe
+  before a fix; queued as its own item.
+- The picker companion (winrust-picker.exe) is still opt-in only: nothing autostarts it and
+  browsers' dialogs fail its heuristic gates (prefilled name, nonstandard masks,
+  AppContainer). Wiring an installer toggle next to the rs-overlay task pattern is the
+  natural move; queued.
+
 ## Handoff notes for the next tick
 
 - Round 35 shipped, green (2027-01-02, this tick): **wutils round 35 — the pipeline
